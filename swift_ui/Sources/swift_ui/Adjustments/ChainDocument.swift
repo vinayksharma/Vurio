@@ -52,6 +52,21 @@ struct ChainNode: Identifiable, Equatable {
         return String((0..<8).map { _ in alphabet[Int.random(in: 0..<alphabet.count)] })
     }
 
+    /// The node with new ids for itself, its lanes and their steps, so a
+    /// copy never collides with the chain it lands in.
+    func withFreshIDs() -> ChainNode {
+        var copy = self
+        copy.id = ChainNode.newID()
+        if var lanes = copy.lanes {
+            for li in lanes.indices {
+                lanes[li].id = ChainNode.newID()
+                for si in lanes[li].steps.indices { lanes[li].steps[si].id = ChainNode.newID() }
+            }
+            copy.lanes = lanes
+        }
+        return copy
+    }
+
     private static let knownKeys: Set<String> = ["id", "tool", "version", "enabled", "params", "blend", "strength", "lanes"]
 
     init?(json: [String: Any]) {

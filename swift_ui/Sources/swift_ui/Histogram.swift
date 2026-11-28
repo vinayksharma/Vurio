@@ -183,10 +183,14 @@ final class ViewerChrome: ObservableObject {
 // MARK: - Views
 
 /// The viewer's left panel, in the navigation pane's place while a photo is
-/// open: the histogram, its channel switches and the clipping indicators.
+/// open: the histogram, its channel switches and the clipping indicators,
+/// and the recipes under them.
 struct HistogramPanel: View {
     @ObservedObject var model: HistogramModel
     let width: CGFloat
+    /// The recipes section applies to this photo's chain.
+    let adjustments: AdjustmentsViewModel
+    let hasImage: Bool
     @AppStorage("histogram.channels") private var channelMask = 0b1111
     /// Folded to a rail, like the Chain panel on the other side.
     @AppStorage("histogram.collapsed") private var isCollapsed = false
@@ -217,6 +221,10 @@ struct HistogramPanel: View {
                           on: $model.showHighlightClip, shadows: false)
             ClipIndicator(lit: model.data.flatMap { HistogramData.indicatorColour($0.clippedLow) },
                           on: $model.showShadowClip, shadows: true)
+            Rectangle().fill(Theme.border).frame(width: 16, height: 1)
+            Button(action: { isCollapsed = false }) { Image(systemName: "book.closed") }
+                .buttonStyle(.vurioIcon)
+                .help("Show the histogram and recipes")
             Spacer()
         }
         .padding(.top, 9)
@@ -279,6 +287,8 @@ struct HistogramPanel: View {
                 }
             }
             .padding(10)
+            Divider().background(Theme.border)
+            RecipesBrowser(model: adjustments, hasImage: hasImage)
             Spacer(minLength: 0)
         }
     }

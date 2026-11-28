@@ -41,6 +41,39 @@ namespace MediaDedup::Adjustments
             return j;
         }
 
+        // FULLRES-1: rounded(), and a whole number always an integer. The
+        // revision hashes this text, and a value's JSON type is not its
+        // look: a recipe file says 0.0 where the client (Swift's JSON writer
+        // drops a whole number's ".0") says 0, so the same chain committed
+        // by the other side hashed to another revision and was rendered
+        // again. Integers stay integers, so the golden form (docs §3.5) and
+        // every revision without such a float are unchanged.
+        nlohmann::json canonicalValues(const nlohmann::json &j)
+        {
+            if (j.is_number_float())
+            {
+                double v = std::round(j.get<double>() * 1e6) / 1e6;
+                if (v == std::trunc(v) && std::fabs(v) < 9.0e15)
+                    return static_cast<int64_t>(v); // also folds -0
+                return v;
+            }
+            if (j.is_object())
+            {
+                nlohmann::json o = nlohmann::json::object();
+                for (auto it = j.begin(); it != j.end(); ++it)
+                    o[it.key()] = canonicalValues(it.value());
+                return o;
+            }
+            if (j.is_array())
+            {
+                nlohmann::json a = nlohmann::json::array();
+                for (const auto &v : j)
+                    a.push_back(canonicalValues(v));
+                return a;
+            }
+            return j;
+        }
+
         bool nodeEnabled(const nlohmann::json &node)
         {
             return !(node.contains("enabled") && node["enabled"].is_boolean() && !node["enabled"].get<bool>());
@@ -70,7 +103,7 @@ namespace MediaDedup::Adjustments
             nlohmann::json c = nlohmann::json::object();
             c["tool"] = node.value("tool", std::string());
             if (node.contains("params"))
-                c["params"] = rounded(node["params"]);
+                c["params"] = canonicalValues(node["params"]);
             if (node.contains("blend") && node["blend"].is_string() && node["blend"].get<std::string>() != "normal")
                 c["blend"] = node["blend"];
             if (node.contains("strength") && node["strength"].is_number())
@@ -88,10 +121,10 @@ namespace MediaDedup::Adjustments
                         continue;
                     nlohmann::json l = nlohmann::json::object();
                     if (lane.contains("mask"))
-                        l["mask"] = rounded(lane["mask"]);
+                        l["mask"] = canonicalValues(lane["mask"]);
                     l["steps"] = canonicalChainArray(lane.value("steps", nlohmann::json::array()));
                     if (lane.contains("merge"))
-                        l["merge"] = rounded(lane["merge"]);
+                        l["merge"] = canonicalValues(lane["merge"]);
                     lanes.push_back(l);
                 }
                 c["lanes"] = lanes;

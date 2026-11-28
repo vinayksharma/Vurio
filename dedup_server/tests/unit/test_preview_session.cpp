@@ -109,6 +109,53 @@ TEST(PreviewSessionTest, CacheStaysWithinItsByteLimit)
     EXPECT_LE(session.cachedBytes(), 20ull * 1024 * 1024);
 }
 
+// FULLRES-1: a session's base is made ready first (a RAW's developed
+// original), and a session standing on a stand-in gives way when the real
+// base lands (release): the next frame decodes again.
+TEST(PreviewSessionTest, SessionBaseIsPreparedFirstAndReplacedOnRelease)
+{
+    auto &mgr = PreviewSessionManager::instance();
+    std::vector<std::string> order;
+    mgr.configure(2, 64ull * 1024 * 1024, 60, 1280,
+                  [&](const std::string &path, int, Size &full) -> cv::Mat
+                  {
+                      order.push_back("load " + path);
+                      full = {4000, 3000};
+                      return base();
+                  },
+                  [](const std::string &) { return std::string(); });
+    mgr.setSessionPrepare([&](const std::string &path) { order.push_back("prepare " + path); });
+
+    PreviewRequest req;
+    req.document_json = docText(json::array({rotate(1)}));
+    req.max_side = 640;
+    ASSERT_EQ(mgr.render("/a.raf", req).outcome, PreviewSessionManager::Outcome::Ok);
+    ASSERT_EQ(order.size(), 2u);
+    EXPECT_EQ(order[0], "prepare /a.raf");
+    EXPECT_EQ(order[1], "load /a.raf");
+
+    // Frames of a live session prepare and decode nothing.
+    ASSERT_EQ(mgr.render("/a.raf", req).outcome, PreviewSessionManager::Outcome::Ok);
+    EXPECT_EQ(order.size(), 2u);
+
+    // The mask and signal services' own decode does not prepare (no develop
+    // for a strip's worth of scene signals).
+    Size full;
+    mgr.loadBase("/b.raf", 512, full);
+    ASSERT_EQ(order.size(), 3u);
+    EXPECT_EQ(order[2], "load /b.raf");
+
+    // The developed original landed: the session is dropped, the next frame
+    // stands on the new base.
+    mgr.release("/a.raf");
+    ASSERT_EQ(mgr.render("/a.raf", req).outcome, PreviewSessionManager::Outcome::Ok);
+    ASSERT_EQ(order.size(), 5u);
+    EXPECT_EQ(order[3], "prepare /a.raf");
+    EXPECT_EQ(order[4], "load /a.raf");
+
+    mgr.reset();
+}
+
 TEST(PreviewSessionTest, ManagerCreatesTruncatesExpiresAndRefuses)
 {
     auto &mgr = PreviewSessionManager::instance();

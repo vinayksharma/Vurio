@@ -107,3 +107,118 @@ private func monoDescriptor() -> ToolDescriptor {
     tool.load(params: ["preset": "custom", "red": 0.33, "green": 0.1])
     #expect(tool.numbers["red"] == 0.33)
 }
+
+/// FULLRES-1: a recipe stores only the params it sets. Muting and unmuting
+/// must commit the same params back, or the same look gets a new render
+/// revision and the viewer waits for a second full-size render.
+@MainActor
+@Test func anUntouchedToolCommitsTheParamsItCameWith() {
+    let model = AdjustmentsViewModel()
+    var doc = ChainDocument()
+    doc.nodes = [ChainNode(id: "mono0001", tool: "monochrome", params: ["preset": "red_filter", "version": 1])]
+    model.installForTesting(descriptors: [monoDescriptor()], document: doc, baseSize: CGSize(width: 100, height: 100))
+
+    func sent() -> [String: Any] { model.committedDocumentForTesting().nodes[0].params }
+    let original = sent()
+    #expect(NSDictionary(dictionary: original).isEqual(to: ["preset": "red_filter", "version": 1]))
+
+    model.toggleChainEnabled()
+    #expect(model.chainIsMuted)
+    #expect(NSDictionary(dictionary: sent()).isEqual(to: original), "a mute keeps the stored params")
+    model.toggleChainEnabled()
+    #expect(!model.chainIsMuted)
+    #expect(NSDictionary(dictionary: sent()).isEqual(to: original), "so the unmute is the revision rendered before")
+
+    // A moved value commits the editor's encoding.
+    (model.tool(for: "mono0001") as? GenericToolUI)?.numbers["tint_amount"] = 0.5
+    #expect(sent()["tint_amount"] as? Double == 0.5)
+}
+
+/// FULLRES-1: while the photo's full size is on its way nothing is muted or
+/// unmuted, by button, menu or key.
+@MainActor
+@Test func mutingWaitsForTheFullSize() {
+    let model = AdjustmentsViewModel()
+    var doc = ChainDocument()
+    doc.nodes = [ChainNode(id: "mono0001", tool: "monochrome", params: ["preset": "red_filter", "version": 1])]
+    model.installForTesting(descriptors: [monoDescriptor()], document: doc, baseSize: CGSize(width: 100, height: 100))
+
+    model.isFullResPending = true
+    model.toggleChainEnabled()
+    model.toggleNodeEnabled("mono0001")
+    #expect(!model.chainIsMuted)
+    #expect(model.document.nodes[0].enabled)
+
+    model.isFullResPending = false
+    model.toggleNodeEnabled("mono0001")
+    #expect(model.chainIsMuted)
+}
+
+/// FULLRES-1: the photo on screen is the foreground load; the ones left
+/// behind go on, at most three of them, oldest out first.
+@Test func fullResLoadsKeepThePhotoOnScreenFirstAndTheRestBounded() {
+    func load(_ path: String, _ revision: Int = 0) -> FullResLoadPolicy.Load {
+        .init(key: "\(path)#\(revision)", filePath: path, revision: revision)
+    }
+    var policy = FullResLoadPolicy()
+    policy.setFocus("/a")
+    #expect(policy.request(load("/a", 7)).isEmpty)
+    #expect(policy.isForeground("/a#7"))
+
+    // The user pages on: /a keeps loading in the background.
+    for path in ["/b", "/c", "/d"] {
+        policy.setFocus(path)
+        #expect(policy.request(load(path, 7)).isEmpty)
+    }
+    #expect(policy.isForeground("/d#7") && !policy.isForeground("/a#7"))
+    #expect(policy.loads.count == 4)
+
+    // A fifth: the oldest background load goes, never the one on screen.
+    policy.setFocus("/e")
+    #expect(policy.request(load("/e", 7)) == [load("/a", 7)])
+    #expect(policy.isForeground("/e#7"))
+
+    // Back on /b while it still loads: foreground again, nothing dropped.
+    policy.setFocus("/b")
+    #expect(policy.request(load("/b", 7)).isEmpty)
+    #expect(policy.isForeground("/b#7"))
+
+    // A newer look of the same photo (a slider moved again): it leads, and
+    // the look it replaces is background, the oldest of which goes.
+    #expect(policy.request(load("/b", 8)) == [load("/b", 7)])
+    #expect(policy.isForeground("/b#8"))
+    policy.finish(key: "/b#8")
+    #expect(!policy.isForeground("/b#8") && policy.loads.count == 3)
+}
+
+/// FULLRES-1: a run of edits costs one full-size render, asked for once the
+/// chain has rested.
+@Test func theFullSizeWaitsForARunOfEditsToSettle() {
+    let now = Date(timeIntervalSinceReferenceDate: 1_000)
+    let settle = FullResLoadPolicy.editSettle
+    #expect(FullResLoadPolicy.settleRemaining(lastEdit: nil, now: now) == 0, "a photo just opened: ask at once")
+    #expect(abs(FullResLoadPolicy.settleRemaining(lastEdit: now, now: now) - settle) < 1e-9)
+    #expect(abs(FullResLoadPolicy.settleRemaining(lastEdit: now.addingTimeInterval(-0.2), now: now) - (settle - 0.2)) < 1e-9)
+    #expect(FullResLoadPolicy.settleRemaining(lastEdit: now.addingTimeInterval(-settle), now: now) == 0)
+    #expect(FullResLoadPolicy.settleRemaining(lastEdit: now.addingTimeInterval(-60), now: now) == 0)
+    #expect(FullResLoadPolicy.settleRemaining(lastEdit: now.addingTimeInterval(30), now: now) == 0, "a clock set back never holds the render")
+}
+
+/// FULLRES-1: the chain runs only on the full-resolution original; a RAW is
+/// developed on opening it; the tools wait for it once and never lock for good.
+@Test func toolsWaitForTheFullResolutionOriginalOncePerPhoto() {
+    #expect(!FullResLoadPolicy.needsOriginal(hasChain: false, isRaw: false), "an unedited JPEG waits for a zoom")
+    #expect(FullResLoadPolicy.needsOriginal(hasChain: true, isRaw: false))
+    #expect(FullResLoadPolicy.needsOriginal(hasChain: false, isRaw: true), "a RAW is always developed from its sensor data")
+
+    #expect(!FullResLoadPolicy.toolsLocked(hasChain: false, originalLoaded: false, originalFailed: false),
+            "nothing in the chain: the first tool can always be added")
+    #expect(FullResLoadPolicy.toolsLocked(hasChain: true, originalLoaded: false, originalFailed: false))
+    #expect(!FullResLoadPolicy.toolsLocked(hasChain: true, originalLoaded: true, originalFailed: false))
+    #expect(!FullResLoadPolicy.toolsLocked(hasChain: true, originalLoaded: false, originalFailed: true),
+            "a failed load is announced, not a lock")
+
+    #expect(ServerImageLoader.isRaw("/photos/_DSF7984.RAF"))
+    #expect(ServerImageLoader.isRaw("/photos/a.dng"))
+    #expect(!ServerImageLoader.isRaw("/photos/a.jpg"))
+}

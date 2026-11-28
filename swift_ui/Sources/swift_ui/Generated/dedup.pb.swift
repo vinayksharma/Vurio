@@ -1364,6 +1364,11 @@ struct Vurio_Dedup_GetMediaRequest: Sendable {
   /// itself and echoes it in MediaPathResponse.render_revision.
   var renderRevision: Int32 = 0
 
+  /// FULLRES-1: nobody is looking at this file right now (the viewer moved on
+  /// while its full size was loading). The generation queues behind the ones
+  /// a user is waiting on instead of jumping to the front.
+  var background: Bool = false
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -1380,6 +1385,8 @@ struct Vurio_Dedup_CancelMediaRequest: Sendable {
 
   /// STRIP-2: thumbnail generations are queued per (path, size bucket); 0
   /// targets the legacy path-only key.
+  /// FULLRES-1: for "fullres_generator" this is the render revision (full
+  /// sizes are queued per (path, revision)).
   var size: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1403,6 +1410,10 @@ struct Vurio_Dedup_MediaPathResponse: Sendable {
   /// native renders carry the edits; the QHD preview is base pixels and the
   /// viewer applies the chain itself).
   var renderRevision: Int32 = 0
+
+  /// FULLRES-1: the RAW's sensor data could not be developed; this full size
+  /// is (or was rendered on) the camera's embedded preview. The client says so.
+  var developFallback: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -5082,7 +5093,7 @@ extension Vurio_Dedup_SetUserThemeRequest: SwiftProtobuf.Message, SwiftProtobuf.
 
 extension Vurio_Dedup_GetMediaRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetMediaRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{1}size\0\u{1}regenerate\0\u{3}render_revision\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{1}size\0\u{1}regenerate\0\u{3}render_revision\0\u{1}background\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5094,6 +5105,7 @@ extension Vurio_Dedup_GetMediaRequest: SwiftProtobuf.Message, SwiftProtobuf._Mes
       case 2: try { try decoder.decodeSingularStringField(value: &self.size) }()
       case 3: try { try decoder.decodeSingularBoolField(value: &self.regenerate) }()
       case 4: try { try decoder.decodeSingularInt32Field(value: &self.renderRevision) }()
+      case 5: try { try decoder.decodeSingularBoolField(value: &self.background) }()
       default: break
       }
     }
@@ -5112,6 +5124,9 @@ extension Vurio_Dedup_GetMediaRequest: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if self.renderRevision != 0 {
       try visitor.visitSingularInt32Field(value: self.renderRevision, fieldNumber: 4)
     }
+    if self.background != false {
+      try visitor.visitSingularBoolField(value: self.background, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5120,6 +5135,7 @@ extension Vurio_Dedup_GetMediaRequest: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.size != rhs.size {return false}
     if lhs.regenerate != rhs.regenerate {return false}
     if lhs.renderRevision != rhs.renderRevision {return false}
+    if lhs.background != rhs.background {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -5167,7 +5183,7 @@ extension Vurio_Dedup_CancelMediaRequest: SwiftProtobuf.Message, SwiftProtobuf._
 
 extension Vurio_Dedup_MediaPathResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MediaPathResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{3}is_full_resolution\0\u{3}render_revision\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{3}is_full_resolution\0\u{3}render_revision\0\u{3}develop_fallback\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5178,6 +5194,7 @@ extension Vurio_Dedup_MediaPathResponse: SwiftProtobuf.Message, SwiftProtobuf._M
       case 1: try { try decoder.decodeSingularStringField(value: &self.filePath) }()
       case 2: try { try decoder.decodeSingularBoolField(value: &self.isFullResolution) }()
       case 3: try { try decoder.decodeSingularInt32Field(value: &self.renderRevision) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.developFallback) }()
       default: break
       }
     }
@@ -5193,6 +5210,9 @@ extension Vurio_Dedup_MediaPathResponse: SwiftProtobuf.Message, SwiftProtobuf._M
     if self.renderRevision != 0 {
       try visitor.visitSingularInt32Field(value: self.renderRevision, fieldNumber: 3)
     }
+    if self.developFallback != false {
+      try visitor.visitSingularBoolField(value: self.developFallback, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5200,6 +5220,7 @@ extension Vurio_Dedup_MediaPathResponse: SwiftProtobuf.Message, SwiftProtobuf._M
     if lhs.filePath != rhs.filePath {return false}
     if lhs.isFullResolution != rhs.isFullResolution {return false}
     if lhs.renderRevision != rhs.renderRevision {return false}
+    if lhs.developFallback != rhs.developFallback {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

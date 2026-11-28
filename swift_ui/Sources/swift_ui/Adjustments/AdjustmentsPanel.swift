@@ -18,6 +18,8 @@ struct AdjustmentsPanel: View {
     @State private var renamingSnapshotID: String?
     @FocusState private var snapshotFieldFocused: Bool
     @ObservedObject private var recipes = RecipesModel.shared
+    /// The paste buttons follow what the clipboard holds.
+    @ObservedObject private var clipboard = ChainClipboard.shared
     @State private var saveRecipeShown = false
     @State private var testStripShown = false
     @State private var recipeName = ""
@@ -59,11 +61,11 @@ struct AdjustmentsPanel: View {
             // The whole chain on or off, as in the header: the before and
             // after of the edit without unfolding the panel.
             Button(action: { model.toggleChainEnabled() }) {
-                Image(systemName: model.chainIsMuted ? "eye.slash" : "eye")
+                MuteGlyph(muted: model.chainIsMuted, waiting: model.isFullResPending && !model.document.nodes.isEmpty)
             }
             .buttonStyle(.vurioIcon(tint: model.chainIsMuted ? Theme.warning : Theme.textPrimary))
-            .disabled(!hasImage || model.document.nodes.isEmpty)
-            .help(model.chainIsMuted ? "Unmute the whole chain" : "Mute the whole chain (show the original)")
+            .disabled(!hasImage || model.document.nodes.isEmpty || model.isFullResPending)
+            .help(model.muteHelp(model.chainIsMuted ? "Unmute the whole chain" : "Mute the whole chain (show the original)"))
             if !model.document.nodes.isEmpty {
                 Rectangle().fill(Theme.border).frame(width: 16, height: 1)
             }
@@ -91,6 +93,21 @@ struct AdjustmentsPanel: View {
 
     // MARK: - Expanded
 
+    /// The paste button's help on the tool `node`, from the clipboard.
+    private func pasteNodeHelp(_ node: ChainNode) -> String {
+        guard let tools = clipboard.tools, let first = tools.first else { return "Nothing to paste: copy a tool or a chain first" }
+        func name(_ tool: String) -> String { model.descriptor(for: tool)?.label ?? tool }
+        if tools.count == 1, first == node.tool { return "Paste the copied \(name(first)) settings onto this one" }
+        return tools.count == 1 ? "Insert the copied \(name(first)) after this tool"
+                                : "Insert the copied \(tools.count) tools after this one"
+    }
+
+    private var pasteChainHelp: String {
+        guard let tools = clipboard.tools else { return "Nothing to paste: copy a chain or a tool first" }
+        let what = tools.count == 1 ? (model.descriptor(for: tools[0])?.label ?? tools[0]) : "\(tools.count) tools"
+        return "Paste the copied chain (\(what)), replacing this one (⇧⌘V); hold for appending (⌥⇧⌘V)"
+    }
+
     private var expanded: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -113,27 +130,48 @@ struct AdjustmentsPanel: View {
                 // everything below it, so a tool with many controls (Color
                 // Mixer, a lane) is not squeezed under an empty list. With
                 // nothing selected the chain keeps the room.
-                if model.selectedNodeID == nil {
-                    ChainListView(model: model, hasImage: hasImage)
-                        .frame(maxHeight: .infinity)
-                } else {
-                    ChainListView(model: model, hasImage: hasImage)
-                        .frame(minHeight: 44, maxHeight: Self.chainHeight(rows: model.visibleRows.count))
-                        .layoutPriority(1)
+                // FULLRES-1: the chain runs on the photo's full-resolution
+                // image (a RAW developed from its sensor data). Until that
+                // is loaded, once per photo, nothing here can be used.
+                if model.isFullResPending {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(AdjustmentsViewModel.fullResPendingNotice)
+                            .font(.caption)
+                            .foregroundColor(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    Divider().background(Theme.border)
                 }
-                Divider().background(Theme.border)
-                // The inspector scrolls when a tool has more controls than
-                // the panel has height.
-                if model.selectedNodeID == nil {
-                    inspector
-                } else {
-                    ScrollView(.vertical) { inspector }
-                        .frame(minHeight: 200, maxHeight: .infinity)
+                Group {
+                    if model.selectedNodeID == nil {
+                        ChainListView(model: model, hasImage: hasImage)
+                            .frame(maxHeight: .infinity)
+                    } else {
+                        ChainListView(model: model, hasImage: hasImage)
+                            .frame(minHeight: 44, maxHeight: Self.chainHeight(rows: model.visibleRows.count))
+                            .layoutPriority(1)
+                    }
+                    Divider().background(Theme.border)
+                    // The inspector scrolls when a tool has more controls than
+                    // the panel has height.
+                    if model.selectedNodeID == nil {
+                        inspector
+                    } else {
+                        ScrollView(.vertical) { inspector }
+                            .frame(minHeight: 200, maxHeight: .infinity)
+                    }
+                    Divider().background(Theme.border)
+                    CatalogueView(model: model, hasImage: hasImage)
                 }
-                Divider().background(Theme.border)
-                CatalogueView(model: model, hasImage: hasImage)
+                .disabled(model.isFullResPending)
+                .opacity(model.isFullResPending ? 0.55 : 1)
             }
         }
+        // Polls only while the panel is unfolded; ends when it folds.
+        .task { await clipboard.watch() }
     }
 
     /// The chain list's height for `rows` rows: a row is 28 pt plus its
@@ -161,15 +199,21 @@ struct AdjustmentsPanel: View {
             if model.isSpooled { spooledGlyph }
             Spacer()
             Button(action: { model.toggleChainEnabled() }) {
-                Image(systemName: model.chainIsMuted ? "eye.slash" : "eye")
+                MuteGlyph(muted: model.chainIsMuted, waiting: model.isFullResPending && !model.document.nodes.isEmpty)
             }
             .buttonStyle(.vurioIcon(tint: model.chainIsMuted ? Theme.warning : Theme.textPrimary))
-            .disabled(!hasImage || model.document.nodes.isEmpty)
-            .help(model.chainIsMuted ? "Unmute the whole chain" : "Mute the whole chain (show the original)")
+            .disabled(!hasImage || model.document.nodes.isEmpty || model.isFullResPending)
+            .help(model.muteHelp(model.chainIsMuted ? "Unmute the whole chain" : "Mute the whole chain (show the original)"))
             Button(action: { model.removeAllNodes() }) { Image(systemName: "trash") }
                 .buttonStyle(.vurioIcon)
                 .disabled(!hasImage || model.document.nodes.isEmpty)
                 .help("Remove every step (undo brings them back)")
+            Button(action: { model.copyChain() }) { Image(systemName: "doc.on.doc") }
+                .buttonStyle(.vurioIcon)
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(!hasImage || !model.hasEdits)
+                .help("Copy the whole chain (⇧⌘C)")
+            pasteChainMenu
             recipesMenu
             Button(action: { model.undo() }) { Image(systemName: "arrow.uturn.backward") }
                 .buttonStyle(.vurioIcon)
@@ -189,7 +233,27 @@ struct AdjustmentsPanel: View {
         .padding(.vertical, 6)
     }
 
-    /// CHAIN-3 (docs §9.2): save, apply, copy and paste chains.
+    /// Paste a copied chain: a click replaces this photo's chain; the menu
+    /// (hold or right-click) offers appending as well.
+    private var pasteChainMenu: some View {
+        Menu {
+            Button("Paste chain, replacing") { model.pasteChain(append: false) }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+            Button("Paste chain, appending") { model.pasteChain(append: true) }
+                .keyboardShortcut("v", modifiers: [.command, .shift, .option])
+        } label: {
+            Image(systemName: "doc.on.clipboard")
+        } primaryAction: {
+            model.pasteChain(append: false)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .frame(width: 22)
+        .disabled(!hasImage || clipboard.tools == nil)
+        .help(pasteChainHelp)
+    }
+
+    /// CHAIN-3 (docs §9.2): save and apply recipes.
     private var recipesMenu: some View {
         Menu {
             Button("Save chain as recipe…") {
@@ -216,16 +280,6 @@ struct AdjustmentsPanel: View {
                 }
             }
             .disabled(!hasImage)
-            Divider()
-            Button("Copy chain") { model.copyChain() }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(!hasImage || !model.hasEdits)
-            Button("Paste chain, replacing") { model.pasteChain(append: false) }
-                .keyboardShortcut("v", modifiers: [.command, .shift])
-                .disabled(!hasImage)
-            Button("Paste chain, appending") { model.pasteChain(append: true) }
-                .keyboardShortcut("v", modifiers: [.command, .shift, .option])
-                .disabled(!hasImage)
             Divider()
             // LOOK-6: the chain on photos across the range it follows.
             Button("Test strip…") { testStripShown = true }
@@ -447,7 +501,20 @@ struct AdjustmentsPanel: View {
                         Image(systemName: node.enabled ? "eye" : "eye.slash")
                     }
                     .buttonStyle(.vurioIcon)
-                    .help(node.enabled ? "Mute (⌘E)" : "Unmute (⌘E)")
+                    .disabled(model.isFullResPending)
+                    .help(model.muteHelp(node.enabled ? "Mute (⌘E)" : "Unmute (⌘E)"))
+                    Button(action: { model.copyNode(node.id) }) {
+                        Image(systemName: "doc.on.doc")
+                    }
+                    .buttonStyle(.vurioIcon)
+                    .disabled(!hasImage)
+                    .help("Copy this tool's settings")
+                    Button(action: { model.pasteNode(onto: node.id) }) {
+                        Image(systemName: "doc.on.clipboard")
+                    }
+                    .buttonStyle(.vurioIcon)
+                    .disabled(!hasImage || clipboard.tools == nil)
+                    .help(pasteNodeHelp(node))
                     Button(action: { model.resetNode(node.id) }) {
                         Image(systemName: "arrow.counterclockwise")
                     }
@@ -571,6 +638,7 @@ private struct ChainListView: View {
     @ViewBuilder
     private func nodeMenu(_ node: ChainNode) -> some View {
         Button(node.enabled ? "Mute" : "Unmute") { model.toggleNodeEnabled(node.id) }
+            .disabled(model.isFullResPending)
         Button("Duplicate") { model.duplicateNode(node.id) }
         if !node.isSplit { Button("Reset") { model.resetNode(node.id) } }
         if node.isSplit { Button("Add lane") { model.addLane(toSplit: node.id) } }
@@ -585,6 +653,7 @@ private struct ChainListView: View {
     @ViewBuilder
     private func groupMenu(_ group: ChainGroup) -> some View {
         Button(group.enabled ? "Mute" : "Unmute") { model.toggleNodeEnabled(group.id) }
+            .disabled(model.isFullResPending)
         Button(model.expandedGroups.contains(group.id) ? "Hide steps" : "Show steps") { model.toggleGroupExpanded(group.id) }
         Button("Ungroup") { model.ungroup(group.id) }
         Divider()
@@ -598,6 +667,7 @@ private struct ChainListView: View {
     private func laneMenu(_ lane: Lane, splitID: String) -> some View {
         Button("Rename…") { model.beginRenamingLane(lane.id) }
         Button(lane.enabled ? "Mute lane" : "Unmute lane") { model.setLaneEnabled(lane.id, !lane.enabled) }
+            .disabled(model.isFullResPending)
         Button(model.soloLaneID == lane.id ? "Unsolo" : "Solo") {
             model.setSolo(model.soloLaneID == lane.id ? nil : lane.id)
         }
@@ -638,8 +708,8 @@ private struct ChainListView: View {
             if text.hasPrefix(CatalogueView.dragPrefix) {
                 let toolID = String(text.dropFirst(CatalogueView.dragPrefix.count))
                 Task { @MainActor in model.insertTool(toolID, at: index) }
-            } else if text.hasPrefix(CatalogueView.recipeDragPrefix) {
-                let recipeID = String(text.dropFirst(CatalogueView.recipeDragPrefix.count))
+            } else if text.hasPrefix(RecipesBrowser.dragPrefix) {
+                let recipeID = String(text.dropFirst(RecipesBrowser.dragPrefix.count))
                 Task { @MainActor in model.applyRecipe(recipeID, mode: "insert", index: index) }
             } else if text.hasPrefix(ChainListView.nodeDragPrefix) {
                 let nodeID = String(text.dropFirst(ChainListView.nodeDragPrefix.count))
@@ -670,9 +740,30 @@ private struct RowDeleteButton: View {
 
 /// The mute toggle at the trailing edge of a chain row: an open eye while
 /// the row takes part in the render, a struck-through one while muted.
+/// The chain's eye. FULLRES-1: while the photo's full size is on its way the
+/// eye cannot be used, and says why: a spinner in its place (a greyed-out eye
+/// alone reads as "nothing to mute").
+private struct MuteGlyph: View {
+    let muted: Bool
+    let waiting: Bool
+
+    var body: some View {
+        if waiting {
+            ProgressView()
+                .controlSize(.small)
+                .scaleEffect(0.6)
+                .frame(width: 16, height: 14)
+        } else {
+            Image(systemName: muted ? "eye.slash" : "eye")
+        }
+    }
+}
+
 private struct RowMuteButton: View {
     let enabled: Bool
     let what: String
+    /// FULLRES-1: no muting while the photo's full size is on its way.
+    var locked = false
     let action: () -> Void
 
     var body: some View {
@@ -684,7 +775,9 @@ private struct RowMuteButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(enabled ? "Mute \(what)" : "Unmute \(what)")
+        .disabled(locked)
+        .opacity(locked ? 0.35 : 1)
+        .help(locked ? AdjustmentsViewModel.fullResPendingHelp : (enabled ? "Mute \(what)" : "Unmute \(what)"))
     }
 }
 
@@ -732,7 +825,7 @@ private struct ChainRow: View {
                     .foregroundColor(Theme.success)
                     .help("Being edited")
             }
-            RowMuteButton(enabled: node.enabled, what: node.isSplit ? "the split" : "this tool") {
+            RowMuteButton(enabled: node.enabled, what: node.isSplit ? "the split" : "this tool", locked: model.isFullResPending) {
                 model.toggleNodeEnabled(node.id)
             }
             RowDeleteButton(help: node.isSplit ? "Remove the split and its lanes" : "Remove from the chain") {
@@ -797,7 +890,7 @@ private struct GroupRow: View {
                 .font(.custom("Menlo", size: 9))
                 .foregroundColor(Theme.textSecondary)
                 .lineLimit(1)
-            RowMuteButton(enabled: group.enabled, what: "the recipe") { model.toggleNodeEnabled(group.id) }
+            RowMuteButton(enabled: group.enabled, what: "the recipe", locked: model.isFullResPending) { model.toggleNodeEnabled(group.id) }
             RowDeleteButton(help: "Remove the recipe and its steps") { model.removeNode(group.id) }
         }
         .padding(.horizontal, 6)
@@ -835,7 +928,8 @@ private struct GroupInspector: View {
                     Image(systemName: group.enabled ? "eye" : "eye.slash")
                 }
                 .buttonStyle(.vurioIcon)
-                .help(group.enabled ? "Mute the recipe (⌘E)" : "Unmute the recipe (⌘E)")
+                .disabled(model.isFullResPending)
+                .help(model.muteHelp(group.enabled ? "Mute the recipe (⌘E)" : "Unmute the recipe (⌘E)"))
                 Button(action: { model.removeNode(group.id) }) {
                     Image(systemName: "trash")
                 }
@@ -936,7 +1030,7 @@ private struct LaneRow: View {
             }
             .buttonStyle(.plain)
             .help("Show the mask as a red tint")
-            RowMuteButton(enabled: lane.enabled, what: "the lane") { model.setLaneEnabled(lane.id, !lane.enabled) }
+            RowMuteButton(enabled: lane.enabled, what: "the lane", locked: model.isFullResPending) { model.setLaneEnabled(lane.id, !lane.enabled) }
             RowDeleteButton(help: "Remove the lane and its steps") { model.removeLane(lane.id) }
         }
         .padding(.horizontal, 6)
@@ -991,7 +1085,8 @@ private struct SplitInspector: View {
                     Image(systemName: node.enabled ? "eye" : "eye.slash")
                 }
                 .buttonStyle(.vurioIcon)
-                .help(node.enabled ? "Mute (⌘E)" : "Unmute (⌘E)")
+                .disabled(model.isFullResPending)
+                .help(model.muteHelp(node.enabled ? "Mute (⌘E)" : "Unmute (⌘E)"))
                 Button(action: { model.removeNode(node.id) }) {
                     Image(systemName: "trash")
                 }
@@ -1077,7 +1172,8 @@ private struct LaneInspector: View {
                     Image(systemName: lane.enabled ? "eye" : "eye.slash")
                 }
                 .buttonStyle(.vurioIcon)
-                .help(lane.enabled ? "Mute lane (⌘E)" : "Unmute lane (⌘E)")
+                .disabled(model.isFullResPending)
+                .help(model.muteHelp(lane.enabled ? "Mute lane (⌘E)" : "Unmute lane (⌘E)"))
                 Button(action: { model.removeLane(lane.id) }) {
                     Image(systemName: "trash")
                 }
@@ -1536,8 +1632,6 @@ private struct CatalogueView: View {
     @ObservedObject var model: AdjustmentsViewModel
     let hasImage: Bool
     static let dragPrefix = "vurio-tool:"
-    static let recipeDragPrefix = "vurio-recipe:"
-    @ObservedObject private var recipes = RecipesModel.shared
 
     private var grouped: [(ToolCategory, [ToolDescriptor])] {
         let order: [ToolCategory] = [.geometry, .raster, .layer, .mask, .split]
@@ -1579,50 +1673,8 @@ private struct CatalogueView: View {
                             WrappingChips(tools: tools, hasImage: hasImage, intoLane: model.targetLaneID != nil) { tool in model.addTool(tool.id) }
                         }
                     }
-                    // CHAIN-3: recipes sit in the catalogue like tools —
-                    // click appends, drag inserts at the drop line. They
-                    // keep their names, one full-width row each, in a pane
-                    // that stays collapsed until opened.
-                    if !recipes.recipes.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Button(action: { withAnimation { model.isRecipesCollapsed.toggle() } }) {
-                                HStack(spacing: 6) {
-                                    Text("Recipes")
-                                        .font(.system(size: 10))
-                                        .foregroundColor(Theme.textSecondary)
-                                    Spacer()
-                                    Image(systemName: model.isRecipesCollapsed ? "chevron.right" : "chevron.down")
-                                        .font(.system(size: 9))
-                                        .foregroundColor(Theme.textSecondary)
-                                }
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.top, 4)
-                            .help(model.isRecipesCollapsed ? "Show recipes" : "Hide recipes")
-                            if !model.isRecipesCollapsed {
-                                ForEach(recipes.recipes) { recipe in
-                                    Button(action: { model.applyRecipe(recipe.id, mode: "append") }) {
-                                        HStack(spacing: 4) {
-                                            Image(systemName: "book.closed")
-                                            Text(recipe.name)
-                                                .lineLimit(1)
-                                                .truncationMode(.tail)
-                                            Spacer(minLength: 0)
-                                        }
-                                        .font(.system(size: 10))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 3)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                    .vurioButtonStyle(tint: Theme.textAccent)
-                                    .disabled(!hasImage)
-                                    .hoverCallout(recipe.description.uppercased())
-                                    .onDrag { NSItemProvider(object: NSString(string: CatalogueView.recipeDragPrefix + recipe.id)) }
-                                }
-                            }
-                        }
-                    }
+                    // CHAIN-3: the recipes live in the viewer's left panel
+                    // (RecipesBrowser), under the histogram.
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 10)

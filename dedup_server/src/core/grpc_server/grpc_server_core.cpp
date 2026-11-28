@@ -28,6 +28,8 @@
 #include "database/preview_cache_ops.hpp"
 #include "media_processors/image/backends/transcoding_pipeline.hpp"
 #include "utils/thumbnail_generator.hpp"
+#include "core/grpc_server/full_res_cache_registry.hpp"
+#include "media_processors/image/backends/raw_file_detector.hpp"
 #include "search/text_search_engine.hpp"
 
 #include <grpcpp/grpcpp.h>
@@ -130,6 +132,26 @@ void GrpcServerCore::start(const std::string& instance_dir,
     {
         auto cfg = config_manager;
         auto db_shared = database_manager;
+        // FULLRES-1: a session built on the stand-in preview gives way to
+        // the developed original the moment that is stored.
+        ThumbnailGenerator::setDevelopedOriginalStoredHook([](const std::string& file_path) {
+            MediaDedup::Adjustments::PreviewSessionManager::instance().release(file_path);
+        });
+        // A RAW's session stands on its developed original. The viewer has
+        // it developed before any tool can be used, so normally it is in the
+        // store; if it was evicted since, it is developed again here rather
+        // than let the live frames run on the camera's embedded JPEG.
+        {
+            auto prepare_cfg = cfg;
+            MediaDedup::Adjustments::PreviewSessionManager::instance().setSessionPrepare([prepare_cfg](const std::string& file_path) {
+                if (!MediaDedup::RawFileDetector::IsRawFile(file_path)) return;
+                int timeout_ms = prepare_cfg
+                    ? prepare_cfg->getPropertyValue<int>("media.image.transcoding.timeoutMs", ThumbnailGenerator::DEFAULT_TIMEOUT_MS)
+                    : ThumbnailGenerator::DEFAULT_TIMEOUT_MS;
+                ThumbnailGenerator::FullSizeRender developed;
+                ThumbnailGenerator::renderFullSize(file_path, MediaDedup::Adjustments::RenderPlan::identity(), timeout_ms, developed);
+            });
+        }
         MediaDedup::Adjustments::PreviewSessionManager::instance().configure(
             cfg ? cfg->getPropertyValue<int>("media.adjustments.preview.sessions", 3) : 3,
             static_cast<size_t>(cfg ? cfg->getPropertyValue<int>("media.adjustments.preview.cacheBytes", 402653184) : 402653184),
@@ -141,6 +163,23 @@ void GrpcServerCore::start(const std::string& instance_dir,
                     if (auto row = MediaDedup::ScannedFilesOps::getByPath(*db_shared, file_path); row && row->exif_resolution) {
                         auto dims = MediaDedup::displayDimensionsFromExifResolution(*row->exif_resolution);
                         base_full = {static_cast<double>(dims.width), static_cast<double>(dims.height)};
+                    }
+                }
+                // FULLRES-1: a RAW's live frames (and its masks and scene
+                // signals) stand on the image developed from its sensor data,
+                // the same one the full-size render runs the chain on — not
+                // on the QHD preview, which is the camera's embedded JPEG
+                // with the camera's own look. The viewer develops it before
+                // any tool can be used; until it is in the store the preview
+                // below stands in, and the session is dropped when it lands
+                // (the hook above).
+                if (MediaDedup::RawFileDetector::IsRawFile(file_path)) {
+                    using MediaDedup::FullResLruCache;
+                    if (auto developed = MediaDedup::Core::fullResCache().getFresh(
+                            FullResLruCache::storeKey(file_path, 0), MediaDedup::Core::fullResSourceMtime(file_path), 0);
+                        developed && !developed->develop_fallback) {
+                        cv::Mat img = MediaDedup::Adjustments::ChainEngine::decodeBgr8(developed->temp_path, max_side);
+                        if (!img.empty()) return img;
                     }
                 }
                 if (!TranscodingPipeline::NeedsQhdPreviewCache(file_path, cfg))

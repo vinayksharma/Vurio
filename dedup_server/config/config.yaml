@@ -196,3 +196,6 @@ media.video.ogv: false
 media.video.m2ts: false
 scheduler.drift.mode: anchored
 media.face.enabled: true
+cache.fullres.location: /Users/vinaysharma/developer/vurio/dedup_server/data/cache.fullres
+cache.fullres.size_limit_mb: 2048
+cache.fullres.clearOnStartup: false

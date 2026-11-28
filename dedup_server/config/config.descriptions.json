@@ -533,6 +533,27 @@
       "text": "The maximum amount of disk space in Megabytes the general disk cache can consume."
     }
   ],
+  "cache.fullres.location": "Full-Resolution Cache Directory",
+  "cache.fullres.location.long": [
+    {
+      "type": "paragraph",
+      "text": "The physical directory path where full-resolution images for the viewer are stored: the developed original of each RAW photo and the full-size render of each look applied to it. Kept across restarts. A new location takes effect at the next start."
+    }
+  ],
+  "cache.fullres.size_limit_mb": "Full-Resolution Cache Size Limit (MB)",
+  "cache.fullres.size_limit_mb.long": [
+    {
+      "type": "paragraph",
+      "text": "The maximum amount of disk space in Megabytes the full-resolution cache is allowed to use. One image is roughly 15 to 25 MB. The least recently used images are removed when this limit is reached; a photo's looks go before its original."
+    }
+  ],
+  "cache.fullres.clearOnStartup": "Clear Full-Resolution Cache on Startup",
+  "cache.fullres.clearOnStartup.long": [
+    {
+      "type": "paragraph",
+      "text": "Automatically empties the full-resolution cache directory every time the server starts. Images are generated again when a photo is next opened with tools in its chain."
+    }
+  ],
   "thumbnail.default.size": "Default Thumbnail Size",
   "thumbnail.default.size.long": [
     {

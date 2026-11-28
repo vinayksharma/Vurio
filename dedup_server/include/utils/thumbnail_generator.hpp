@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <opencv2/core.hpp>
 #include <cstdint>
@@ -20,6 +21,64 @@ namespace MediaDedup
     class ThumbnailGenerator
     {
     public:
+        /**
+         * @brief FULLRES-1: the developed original of a RAW, shared between
+         * the renders of its looks.
+         *
+         * A native-resolution render of an edited RAW develops the sensor
+         * data (seconds) and then runs the chain on the result. The developed
+         * image is the same for every look of the file, so the caller keeps
+         * it: pass the path of one made earlier in `cached_path` and the
+         * develop step is skipped (`used_cache`); when it had to be made, it
+         * comes back in `developed` (JPEG at the requested quality — exactly
+         * what the chain ran on) for the caller to keep. Only the RAW
+         * develop path takes part; other formats decode cheaply or lossless
+         * and are left as they were.
+         */
+        struct DevelopedOriginal
+        {
+            std::string cached_path;
+            std::vector<uint8_t> developed;
+            bool used_cache = false;
+            /// The develop failed and the camera's embedded preview stood
+            /// in. The result is not the developed image; say so to the user.
+            bool used_fallback = false;
+        };
+
+        /**
+         * @brief FULLRES-1: one full-size render, where it is, and what it
+         * was made from.
+         */
+        struct FullSizeRender
+        {
+            std::string path;
+            /// Rendered on the embedded preview: the RAW could not be developed.
+            bool develop_fallback = false;
+            /// Not kept in the store: the caller deletes the file.
+            bool temporary = false;
+        };
+
+        /**
+         * @brief FULLRES-1: THE full-size render of a file under a plan —
+         * the original (identity plan: a RAW developed from its sensor data)
+         * or a look. Served from the full-resolution store when it is there;
+         * otherwise rendered (on the stored developed original when there is
+         * one, else developing it and storing it too) and stored. One render
+         * per (file, revision) at a time: the viewer's request and the
+         * strip's thumbnail for the same edit share it.
+         */
+        static bool renderFullSize(const std::string &source_path,
+                                   const Adjustments::RenderPlan &plan,
+                                   int timeout_ms,
+                                   FullSizeRender &out);
+
+        /**
+         * @brief Called (off the caller's locks) whenever a file's developed
+         * original lands in the store: whatever holds a stand-in base for
+         * that file (the live preview session) drops it for the real one.
+         */
+        static void setDevelopedOriginalStoredHook(std::function<void(const std::string &)> hook);
+
         /**
          * @brief Generate a thumbnail to a blob in memory
          *
@@ -43,7 +102,21 @@ namespace MediaDedup
                                     Magick::Blob &blob,
                                     int quality = 85,
                                     int timeout_ms = DEFAULT_TIMEOUT_MS,
-                                    const Adjustments::RenderPlan &plan = Adjustments::RenderPlan::identity());
+                                    const Adjustments::RenderPlan &plan = Adjustments::RenderPlan::identity(),
+                                    DevelopedOriginal *original = nullptr);
+
+        /**
+         * @brief FULLRES-1: run `plan` on a developed original kept from an
+         * earlier render (see DevelopedOriginal) instead of developing the
+         * RAW again. False when the file is missing or unreadable, or the
+         * chain fails; the caller then develops as usual.
+         */
+        static bool renderOnDevelopedOriginal(const std::string &source_path,
+                                              const std::string &developed_path,
+                                              int size,
+                                              int quality,
+                                              const Adjustments::RenderPlan &plan,
+                                              Magick::Blob &blob);
 
 
         /**
@@ -100,6 +173,10 @@ namespace MediaDedup
         static int getClosestValidSize(int requested_size);
 
     private:
+        static void notifyDevelopedOriginalStored(const std::string &source_path);
+        static bool thumbnailFromFullSize(const std::string &source_path, int size, int quality, int timeout_ms,
+                                          const Adjustments::RenderPlan &plan, Magick::Blob &blob);
+
         // Supported CACHED thumbnail sizes (native resolution is the
         // kNativeResolution sentinel, never cached)
         static constexpr int VALID_SIZES[] = {128, 256, 512, 1024};

@@ -6,6 +6,7 @@
 #include <fstream>
 #include <sstream>
 #include <thread>
+#include <unistd.h>
 #include <chrono>
 
 using namespace MediaDedup;
@@ -949,6 +950,7 @@ TEST_F(DiskCacheTest, ShardedLayout_ClearAndAccountingWork)
 // MP-4: bounded LRU for the viewer's full-resolution temp renders.
 // ---------------------------------------------------------------------------
 #include "utils/full_res_lru_cache.hpp"
+#include "core/grpc_server/full_res_cache_registry.hpp"
 
 namespace
 {
@@ -1029,6 +1031,169 @@ TEST(FullResLruCacheTest, ReplacingEntryUnlinksOldRender)
     ASSERT_TRUE(hit.has_value());
     EXPECT_EQ(hit->temp_path, new_render);
     cache.clear();
+}
+
+// FULLRES-1: the original and an edited look of one file live side by side,
+// so muting and unmuting the chain find their render instead of unlinking the
+// other's file (which a client may be about to read).
+TEST(FullResLruCacheTest, RevisionsOfOneFileCoexist)
+{
+    FullResLruCache cache;
+    std::string base = writeTempRender("fullres_rev_base.jpg", 64);
+    std::string look = writeTempRender("fullres_rev_look.jpg", 64);
+    const std::string base_key = FullResLruCache::revisionKey("/p/raw", 0);
+    const std::string look_key = FullResLruCache::revisionKey("/p/raw", 4242);
+    EXPECT_NE(base_key, look_key);
+
+    FullResEntry b{base, 1};
+    FullResEntry l{look, 1};
+    l.render_revision = 4242;
+    cache.put(base_key, b);
+    cache.put(look_key, l);
+
+    auto look_hit = cache.getFresh(look_key, 1, 4242);
+    ASSERT_TRUE(look_hit.has_value());
+    EXPECT_EQ(look_hit->temp_path, look);
+    auto base_hit = cache.getFresh(base_key, 1, 0);
+    ASSERT_TRUE(base_hit.has_value()) << "asking for the original must not evict the look, nor the reverse";
+    EXPECT_EQ(base_hit->temp_path, base);
+    EXPECT_TRUE(std::filesystem::exists(look));
+    EXPECT_TRUE(std::filesystem::exists(base));
+    cache.clear();
+}
+
+// FULLRES-1: a render asked for stays renderable after the chain moves on.
+TEST(FullResLruCacheTest, RequestedRenderPlansOutliveTheChain)
+{
+    MediaDedup::Core::RequestedRenderPlans plans;
+    const std::string key = FullResLruCache::revisionKey("/p/raw", 4242);
+    EXPECT_FALSE(plans.find(key).has_value());
+
+    MediaDedup::Adjustments::RenderPlan plan;
+    plan.setRevision(4242);
+    plans.remember(key, plan);
+    auto found = plans.find(key);
+    ASSERT_TRUE(found.has_value()) << "a poll after a mute still finds the plan it asked for";
+    EXPECT_EQ(found->revision(), 4242);
+
+    for (int r = 0; r < static_cast<int>(MediaDedup::Core::RequestedRenderPlans::kMaxPlans); ++r)
+        plans.remember(FullResLruCache::revisionKey("/p/other", r + 1), plan);
+    EXPECT_FALSE(plans.find(key).has_value()) << "bounded: the oldest plan goes first";
+}
+
+// FULLRES-1: the on-disk store. A render's file name is its identity.
+TEST(FullResLruCacheTest, StoreFileNamesRoundTrip)
+{
+    const std::string key = FullResLruCache::storeKey("/Volumes/x/Photos/_DSF7984.RAF", 1997425901);
+    EXPECT_EQ(key.size(), 16u + std::string("_r1997425901").size());
+    EXPECT_NE(key, FullResLruCache::storeKey("/Volumes/x/Photos/_DSF7985.RAF", 1997425901));
+    EXPECT_NE(key, FullResLruCache::storeKey("/Volumes/x/Photos/_DSF7984.RAF", 0));
+    EXPECT_EQ(key, FullResLruCache::storeKey("/Volumes/x/Photos/_DSF7984.RAF", 1997425901)) << "stable across runs";
+
+    std::string parsed_key;
+    int rev = -1;
+    int64_t mtime = -1;
+    ASSERT_TRUE(FullResLruCache::parseFileName(FullResLruCache::fileName(key, 1713600000), parsed_key, rev, mtime));
+    EXPECT_EQ(parsed_key, key);
+    EXPECT_EQ(rev, 1997425901);
+    EXPECT_EQ(mtime, 1713600000);
+
+    // A render made on the embedded-preview fallback says so in its name,
+    // so the client is still told after a restart.
+    bool fallback = false;
+    ASSERT_TRUE(FullResLruCache::parseFileName(FullResLruCache::fileName(key, 1713600000, true), parsed_key, rev, mtime, &fallback));
+    EXPECT_TRUE(fallback);
+    EXPECT_EQ(parsed_key, key);
+    EXPECT_EQ(mtime, 1713600000);
+    ASSERT_TRUE(FullResLruCache::parseFileName(FullResLruCache::fileName(key, 1713600000), parsed_key, rev, mtime, &fallback));
+    EXPECT_FALSE(fallback);
+
+    for (const char *bad : {"notes.txt", "x.jpg", "0123456789abcdef_r1_m2.jpg.tmp", "0123456789abcdeZ_r1_m2.jpg",
+                            "0123456789abcdef_r_m2.jpg", "0123456789abcdef_r1_m.jpg", "0123456789abcdef_r99999999999_m2.jpg"})
+        EXPECT_FALSE(FullResLruCache::parseFileName(bad, parsed_key, rev, mtime)) << bad;
+}
+
+TEST(FullResLruCacheTest, StoreSurvivesARestartAndHonoursItsBudget)
+{
+    namespace fs = std::filesystem;
+    fs::path dir = fs::temp_directory_path() / ("mds_fullres_store_" + std::to_string(::getpid()));
+    fs::remove_all(dir);
+    std::vector<char> render(300 * 1024, 'x');
+    auto temp_path = []() { return std::string(); };
+
+    size_t adopted = 99;
+    ASSERT_TRUE(MediaDedup::Core::configureFullResStore(dir.string(), 1, false, &adopted));
+    EXPECT_EQ(adopted, 0u);
+    EXPECT_EQ(MediaDedup::Core::fullResDirectory(), dir.string());
+
+    auto &cache = MediaDedup::Core::fullResCache();
+    const std::string original = MediaDedup::Core::storeFullRes("/p/a.raf", 0, 7, render.data(), render.size(), temp_path);
+    const std::string look1 = MediaDedup::Core::storeFullRes("/p/a.raf", 11, 7, render.data(), render.size(), temp_path);
+    ASSERT_FALSE(original.empty());
+    ASSERT_FALSE(look1.empty());
+    EXPECT_EQ(fs::path(original).parent_path(), dir) << "under the configured directory, not a temp file";
+    EXPECT_TRUE(fs::exists(original));
+
+    // Rendering a look reads the original (the chain runs on it): that marks
+    // it used, so with the budget full the older LOOK goes, not the original.
+    ASSERT_TRUE(cache.getFresh(FullResLruCache::storeKey("/p/a.raf", 0), 7, 0).has_value());
+    const std::string look2 = MediaDedup::Core::storeFullRes("/p/a.raf", 12, 7, render.data(), render.size(), temp_path);
+    const std::string look3 = MediaDedup::Core::storeFullRes("/p/a.raf", 13, 7, render.data(), render.size(), temp_path);
+    EXPECT_FALSE(fs::exists(look1)) << "1 MB holds three 300 KB renders: the least recently used look was evicted";
+    EXPECT_TRUE(fs::exists(original)) << "a photo's looks go before its original";
+    EXPECT_TRUE(fs::exists(look2));
+    EXPECT_TRUE(fs::exists(look3));
+    EXPECT_LE(cache.totalBytes(), 1024u * 1024u);
+
+    // The same render written again replaces itself in place.
+    ASSERT_EQ(MediaDedup::Core::storeFullRes("/p/a.raf", 13, 7, render.data(), render.size(), temp_path), look3);
+    EXPECT_TRUE(fs::exists(look3));
+
+    // A crash mid-write leaves a .tmp; a stranger's file is not ours.
+    { std::ofstream(dir / "half.jpg.tmp") << "partial"; }
+    { std::ofstream(dir / "notes.txt") << "keep"; }
+
+    // "Restart": the index is rebuilt from the directory.
+    MediaDedup::Core::resetFullResStoreForTesting();
+    EXPECT_EQ(cache.size(), 0u);
+    EXPECT_TRUE(fs::exists(look3)) << "closing the store keeps its files";
+    ASSERT_TRUE(MediaDedup::Core::configureFullResStore(dir.string(), 1, false, &adopted));
+    EXPECT_EQ(adopted, 3u);
+    EXPECT_FALSE(fs::exists(dir / "half.jpg.tmp"));
+    EXPECT_TRUE(fs::exists(dir / "notes.txt"));
+    auto hit = cache.getFresh(FullResLruCache::storeKey("/p/a.raf", 13), 7, 13);
+    ASSERT_TRUE(hit.has_value()) << "a render from the last run is served without rendering again";
+    EXPECT_EQ(hit->temp_path, look3);
+    // The source changed since: stale, dropped and unlinked.
+    EXPECT_FALSE(cache.getFresh(FullResLruCache::storeKey("/p/a.raf", 12), 8, 12).has_value());
+    EXPECT_FALSE(fs::exists(look2));
+
+    // The limit is live: shrinking it evicts at once.
+    MediaDedup::Core::setFullResLimitMB(1);
+    cache.setLimits(MediaDedup::Core::kFullResStoreMaxEntries, 350 * 1024);
+    EXPECT_EQ(cache.size(), 1u);
+
+    // Clear-on-startup empties the directory of renders.
+    MediaDedup::Core::resetFullResStoreForTesting();
+    ASSERT_TRUE(MediaDedup::Core::configureFullResStore(dir.string(), 1, true, &adopted));
+    EXPECT_EQ(adopted, 0u);
+
+    MediaDedup::Core::resetFullResStoreForTesting();
+    fs::remove_all(dir);
+}
+
+TEST(FullResLruCacheTest, UnconfiguredStoreFallsBackToTempFiles)
+{
+    MediaDedup::Core::resetFullResStoreForTesting();
+    std::string temp = writeTempRender("fullres_fallback.jpg", 16);
+    std::filesystem::remove(temp);
+    const char bytes[] = "jpeg";
+    const std::string out = MediaDedup::Core::storeFullRes("/p/b.raf", 5, 1, bytes, sizeof(bytes), [temp]() { return temp; });
+    EXPECT_EQ(out, temp);
+    EXPECT_TRUE(std::filesystem::exists(temp));
+    EXPECT_TRUE(MediaDedup::Core::fullResCache().getFresh(FullResLruCache::storeKey("/p/b.raf", 5), 1, 5).has_value());
+    MediaDedup::Core::fullResCache().clear();
+    EXPECT_FALSE(std::filesystem::exists(temp));
 }
 
 TEST(FullResLruCacheTest, DestructorUnlinksEverything)

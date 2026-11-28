@@ -816,6 +816,65 @@ TEST(ThreadPoolManagerTest, UrgentSubmitJumpsQueueAndPromotesDuplicates)
     tpm.shutdownAndDrain(std::chrono::milliseconds(500));
 }
 
+// FULLRES-1: the full-size backlog is bounded; what was asked for least
+// recently goes first, and can be asked for again.
+TEST(ThreadPoolManagerTest, TrimQueueDropsTheLeastRecentlyRequested)
+{
+    auto cfg = std::make_shared<UnifiedObservableConfigManager>("/dev/null", false);
+    ASSERT_TRUE(cfg->initialize());
+    cfg->createProperty("tpm.pool.max", std::string("1"));
+    cfg->createProperty("tpm.killTimeoutMs", 100);
+
+    ThreadPoolManager tpm(cfg);
+    tpm.initialize();
+
+    std::atomic<bool> release{false};
+    std::atomic<bool> blocker_started{false};
+    std::mutex order_mutex;
+    std::vector<std::string> order;
+    auto record = [&order, &order_mutex](const std::string &name)
+    {
+        std::lock_guard<std::mutex> lock(order_mutex);
+        order.push_back(name);
+    };
+
+    tpm.submit("media_processor", [&]()
+               {
+        blocker_started.store(true);
+        while (!release.load())
+            std::this_thread::sleep_for(std::chrono::milliseconds(5)); },
+               "/blocker");
+    ASSERT_TRUE(TestUtils::waitForCondition([&]()
+                                            { return blocker_started.load(); },
+                                            std::chrono::milliseconds(2000), std::chrono::milliseconds(10)));
+
+    // Four photos visited in turn: each urgent request goes to the front.
+    for (int i = 0; i < 4; ++i)
+        tpm.submit("media_processor", [&record, i]()
+                   { record("/photo/" + std::to_string(i)); },
+                   "/photo/" + std::to_string(i), /*urgent=*/true);
+    EXPECT_EQ(tpm.trimQueue("media_processor", 2), 2u);
+    EXPECT_EQ(tpm.trimQueue("media_processor", 2), 0u);
+    // A dropped one is not stuck as "already queued": it can come back.
+    tpm.submit("media_processor", [&record]()
+               { record("/photo/0-again"); },
+               "/photo/0", /*urgent=*/true);
+
+    release.store(true);
+    ASSERT_TRUE(TestUtils::waitForCondition([&]()
+                                            {
+        std::lock_guard<std::mutex> lock(order_mutex);
+        return order.size() == 3; },
+                                            std::chrono::milliseconds(5000), std::chrono::milliseconds(10)));
+    std::lock_guard<std::mutex> lock(order_mutex);
+    ASSERT_EQ(order.size(), 3u);
+    EXPECT_EQ(order[0], "/photo/0-again");
+    EXPECT_EQ(order[1], "/photo/3") << "the photo asked for last was kept";
+    EXPECT_EQ(order[2], "/photo/2");
+
+    tpm.shutdownAndDrain(std::chrono::milliseconds(500));
+}
+
 // Slow-viewer fix: bulk media work runs at media_generation_cap_ - 1 so the
 // last slot is always free for a user-visible request. Front-of-queue
 // placement could not deliver this on its own — nothing preempts a running

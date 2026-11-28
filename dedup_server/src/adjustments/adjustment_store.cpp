@@ -3,7 +3,6 @@
 #include "adjustments/sidecar_store.hpp"
 #include "adjustments/tool_registry.hpp"
 #include "config/unified_observable_config.hpp"
-#include "core/grpc_server/full_res_cache_registry.hpp"
 #include "core/media_generation_failures.hpp"
 #include "core/media_ready_bus.hpp"
 #include "database/database_manager.hpp"
@@ -430,7 +429,11 @@ namespace MediaDedup::Adjustments
             }
             ThumbnailCacheOps::deleteThumbnail(*db, file_path, 0);
         }
-        Core::fullResCache().erase(file_path);
+        // FULLRES-1: full-size renders are NOT dropped here. Each is keyed by
+        // the revision it shows (a hash of the chain), so it stays right for
+        // as long as the source is unchanged (the cache checks its mtime):
+        // muting and unmuting come back to it, and a client reading one is
+        // never left with a deleted file. The LRU bounds the disk they use.
         for (const char *type : {"thumbnail", "preview", "preview_full"})
             MediaGenerationFailures::instance().recordSuccess(file_path, type);
     }

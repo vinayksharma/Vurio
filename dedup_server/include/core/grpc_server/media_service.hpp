@@ -58,6 +58,11 @@ public:
         MediaDedup::MediaReadyBus::instance().publish({path, media_type, false, message, size});
     }
 
+    // FULLRES-1: full-size renders that may wait for a slot (the running
+    // ones are bounded by the pool's media cap).
+    static constexpr std::size_t kMaxQueuedFullRes = 4;
+    static constexpr int kDefaultFullResLimitMB = 2048;
+
     // STRIP-2: thumbnail generations are queued per (path, bucket). The pool
     // dedupes submits by key, so with a path-only key a 512 request arriving
     // while the 256 pre-warm of the same file was queued was silently dropped
@@ -201,48 +206,81 @@ public:
 
             // CHAIN-1 (docs/todo_tool_chain.md §5.5): the full-size render
             // IS the edited image, produced by the engine at scale 1 and
-            // keyed by the file's revision. The viewer asks for it only on
-            // edited files (an un-edited non-RAW it decodes locally) and
-            // shows the upscaled preview frame until it lands.
-            const MediaDedup::Adjustments::RenderPlan plan =
-                MediaDedup::Adjustments::AdjustmentStore::instance().planFor(file_path);
-            const int revision = plan.revision();
+            // keyed by the file's revision.
+            //
+            // FULLRES-1: the revision asked for is the one rendered. 0 is the
+            // original (what a muted or cleared chain shows), even on an
+            // edited file. Any other is the file's current revision (the
+            // hash of its chain) or one already asked for this run: a render
+            // once started is finished and served even after the chain moved
+            // on (muted, undone, edited) while it was generating. Only a
+            // revision never seen is refused, rather than answered with a
+            // different look the client would file under the one it asked for.
+            const int revision = request->render_revision();
             response->set_render_revision(revision);
 
+            // One entry per revision: the original and each look coexist, so
+            // muting and unmuting find their render instead of evicting the
+            // other's file while the client is about to read it.
+            // `cache_key` names the generation task (and its plan);
+            // `store_key` names the render in the on-disk store.
+            const std::string cache_key = MediaDedup::FullResLruCache::revisionKey(file_path, revision);
+            const std::string store_key = MediaDedup::FullResLruCache::storeKey(file_path, revision);
+            if (config_)
+                setFullResLimitMB(static_cast<std::size_t>(std::max(1, config_->getPropertyValue<int>("cache.fullres.size_limit_mb", kDefaultFullResLimitMB))));
             int64_t full_mtime = sourceModifiedTime(file_path);
-            if (auto hit = fullResCache().getFresh(file_path, full_mtime, revision)) {
+            if (auto hit = fullResCache().getFresh(store_key, full_mtime, revision)) {
                 response->set_file_path(hit->temp_path);
                 response->set_is_full_resolution(true);
+                response->set_develop_fallback(hit->develop_fallback);
                 return grpc::Status::OK;
+            }
+
+            MediaDedup::Adjustments::RenderPlan plan = MediaDedup::Adjustments::RenderPlan::identity();
+            if (revision != 0) {
+                auto current = MediaDedup::Adjustments::AdjustmentStore::instance().planFor(file_path);
+                if (current.revision() == revision) {
+                    plan = current;
+                    requestedRenderPlans().remember(cache_key, plan);
+                } else if (auto earlier = requestedRenderPlans().find(cache_key)) {
+                    plan = *earlier;
+                } else {
+                    response->set_render_revision(current.revision());
+                    return grpc::Status(grpc::StatusCode::ABORTED, "Revision superseded");
+                }
             }
 
             if (tpm_) {
                 auto db_copy = db_owner_; // CC-5: owning share
                 auto config_copy = config_;
                 std::string path_copy = file_path;
+                // FULLRES-1: a photo nobody is looking at any more queues
+                // behind the ones a user is waiting on (and does not hold the
+                // media slot reserved for urgent work).
+                const bool urgent = !request->background();
                 tpm_->submit("fullres_generator", [db_copy, config_copy, path_copy, plan = plan, revision]() {
                     int timeout_ms = config_copy
                         ? config_copy->getPropertyValue<int>("media.image.transcoding.timeoutMs", ThumbnailGenerator::DEFAULT_TIMEOUT_MS)
                         : ThumbnailGenerator::DEFAULT_TIMEOUT_MS;
-                    Magick::Blob blob;
-                    // size 0 = native resolution, quality 95 — matches the web endpoint
-                    if (ThumbnailGenerator::generateToBlob(path_copy, ThumbnailGenerator::kNativeResolution, blob, 95, timeout_ms, plan)) {
-                        std::string out_path = MediaDedup::makeTempFilePath("fullres", ".jpg");
-                        std::ofstream out(out_path, std::ios::binary);
-                        out.write(static_cast<const char*>(blob.data()), static_cast<std::streamsize>(blob.length()));
-                        out.close();
-                        if (!out.fail()) {
-                            MediaDedup::FullResEntry entry{out_path, sourceModifiedTime(path_copy)};
-                            entry.render_revision = revision;
-                            fullResCache().put(path_copy, entry);
-                            MediaDedup::MediaGenerationFailures::instance().recordSuccess(path_copy, "preview_full");
-                            MediaDedup::MediaReadyBus::instance().publish({path_copy, "preview_full", true, ""});
-                            return;
-                        }
+                    // FULLRES-1: the one door to a full-size render (the
+                    // strip's thumbnails of edited files come through it
+                    // too): the store, the developed original, the gate.
+                    ThumbnailGenerator::FullSizeRender full;
+                    if (ThumbnailGenerator::renderFullSize(path_copy, plan, timeout_ms, full) && !full.temporary) {
+                        MediaDedup::MediaGenerationFailures::instance().recordSuccess(path_copy, "preview_full");
+                        MediaDedup::MediaReadyBus::instance().publish({path_copy, "preview_full", true, ""});
+                        return;
                     }
                     recordGenerationFailure(db_copy.get(), path_copy, "preview_full",
                                             "Full-resolution generation failed (unsupported or corrupted file)");
-                }, file_path, /*urgent=*/true);
+                }, cache_key, urgent); // per revision: the original queues beside a look
+                // Bounded backlog: a user paging through edited photos leaves
+                // a render waiting behind each. The one a user is waiting on
+                // is at the front, so what goes is what was asked for least
+                // recently (background first); its client asks again if it
+                // still wants it. Running renders are never dropped: they
+                // finish and are cached.
+                tpm_->trimQueue("fullres_generator", kMaxQueuedFullRes);
             }
             return grpc::Status(grpc::StatusCode::UNAVAILABLE, "Full resolution generating");
         }
@@ -332,6 +370,11 @@ public:
             std::string key = request->type() == "thumbnail_generator"
                 ? thumbnailTaskKey(request->file_path(), size)
                 : request->file_path();
+            // FULLRES-1: full-size renders are queued per (path, revision);
+            // `size` carries the revision. Only a queued render is dropped:
+            // one already running finishes and is cached.
+            if (request->type() == "fullres_generator")
+                key = MediaDedup::FullResLruCache::revisionKey(request->file_path(), request->size());
             tpm_->cancelTask(request->type(), key);
         }
         return grpc::Status::OK;

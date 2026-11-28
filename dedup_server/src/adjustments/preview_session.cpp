@@ -258,10 +258,17 @@ namespace MediaDedup::Adjustments
         sessions_.clear();
     }
 
+    void PreviewSessionManager::setSessionPrepare(SessionPrepare prepare)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        prepare_ = std::move(prepare);
+    }
+
     void PreviewSessionManager::reset()
     {
         std::lock_guard<std::mutex> lock(mutex_);
         sessions_.clear();
+        prepare_ = nullptr;
         loader_ = nullptr;
         documents_ = nullptr;
     }
@@ -275,6 +282,7 @@ namespace MediaDedup::Adjustments
     std::shared_ptr<PreviewSession> PreviewSessionManager::sessionFor(const std::string &file_path, std::string &error)
     {
         BaseLoader loader;
+        SessionPrepare prepare;
         int side;
         size_t cache_bytes;
         {
@@ -286,6 +294,7 @@ namespace MediaDedup::Adjustments
                 return it->second;
             }
             loader = loader_;
+            prepare = prepare_;
             side = session_side_;
             cache_bytes = cache_bytes_;
         }
@@ -294,6 +303,8 @@ namespace MediaDedup::Adjustments
             error = "preview sessions are not configured";
             return nullptr;
         }
+        if (prepare)
+            prepare(file_path);
         Size base_full;
         cv::Mat base = loader(file_path, side, base_full);
         if (base.empty())

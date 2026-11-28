@@ -76,3 +76,37 @@ private func makeModel(_ nodes: [ChainNode]) -> AdjustmentsViewModel {
             "the crop after the first rotate was re-fitted inside its rotated content")
     #expect(model.rotatePreceding(model.document.nodes[3].id) == "rotate02")
 }
+
+/// FULLRES-1: the viewer holds the picture on a user's edit until the full
+/// size of the new chain lands, so the model must say which changes are
+/// edits, whether the base was on screen before, and which end a drag.
+@MainActor
+@Test func editsAreAnnouncedWithWhatWasOnScreen() {
+    // A quarter turn, muted: the chain renders nothing yet.
+    var turn = ChainNode(id: "rotate01", tool: "rotate", params: ["version": 1, "quarter_turns": 1, "angle": 0])
+    turn.enabled = false
+    let model = makeModel([turn])
+    #expect(model.isIdentityChain)
+    #expect(model.lastEdit.generation == 0, "installing (loading) a chain is not an edit")
+
+    model.toggleNodeEnabled("rotate01")
+    #expect(model.lastEdit.generation == 1)
+    #expect(model.lastEdit.fromBase, "the base was on screen before the first edit that renders")
+    #expect(!model.lastEdit.afterGesture)
+
+    model.toggleNodeEnabled("rotate01")
+    #expect(model.lastEdit.generation == 2)
+    #expect(!model.lastEdit.fromBase, "the turned picture was on screen before muting it")
+
+    model.toggleNodeEnabled("rotate01")
+    // A drag: the ticks are not edits; the release is, and says so.
+    model.paramChanged(nodeID: "rotate01", label: "", interactive: true)
+    model.paramChanged(nodeID: "rotate01", label: "", interactive: true)
+    #expect(model.lastEdit.generation == 3, "drag ticks do not announce edits")
+    model.paramChanged(nodeID: "rotate01", label: "Angle", interactive: false)
+    #expect(model.lastEdit.generation == 4)
+    #expect(model.lastEdit.afterGesture, "the release of a drag keeps the live frame up")
+
+    model.paramChanged(nodeID: "rotate01", label: "Angle", interactive: false)
+    #expect(!model.lastEdit.afterGesture, "a typed or clicked value is a plain edit")
+}

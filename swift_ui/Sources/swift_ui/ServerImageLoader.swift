@@ -10,6 +10,14 @@ struct MediaUnreadableError: Error {
     let message: String
 }
 
+/// FULLRES-1: a full-size render was asked for a revision the file no longer
+/// has (or the server answered with another). Not a failure of the file: the
+/// caller asks again for the revision it now shows.
+struct StaleRenderRevisionError: Error {
+    let requested: Int
+    let current: Int?
+}
+
 actor ServerImageLoader {
     static let shared = ServerImageLoader()
 
@@ -79,8 +87,13 @@ actor ServerImageLoader {
         let token: UUID // identifies this particular task for finished()
         let task: Task<NSImage, Error>
         var waiters: Set<UUID>
+        /// FULLRES-1: a full-size load runs to the end with nobody waiting
+        /// (the photo switched away from, the chain muted): it lands in the
+        /// image cache for the next visit or the unmute.
+        var runsToEnd = false
     }
     private var inFlight: [String: InFlight] = [:]
+    private var fullResPolicy = FullResLoadPolicy()
 
     // MARK: Media-ready push events
     // The server answers UNAVAILABLE ("generating") on a cache miss and pushes
@@ -113,9 +126,10 @@ actor ServerImageLoader {
     /// existing one has been cancelled by its last waiter leaving and has not
     /// unwound yet). The caller's cancellation is forwarded to the shared task
     /// only when it was the last waiter.
-    nonisolated private func joinInFlight(key: String, operation: @escaping @Sendable () async throws -> NSImage) async throws -> NSImage {
+    nonisolated private func joinInFlight(key: String, runsToEnd: Bool = false,
+                                          operation: @escaping @Sendable () async throws -> NSImage) async throws -> NSImage {
         let waiterID = UUID()
-        let task = await register(key: key, waiterID: waiterID, operation: operation)
+        let task = await register(key: key, waiterID: waiterID, runsToEnd: runsToEnd, operation: operation)
         return try await withTaskCancellationHandler {
             let outcome: Result<NSImage, Error>
             do { outcome = .success(try await task.value) } catch { outcome = .failure(error) }
@@ -126,7 +140,8 @@ actor ServerImageLoader {
         }
     }
 
-    private func register(key: String, waiterID: UUID, operation: @escaping @Sendable () async throws -> NSImage) -> Task<NSImage, Error> {
+    private func register(key: String, waiterID: UUID, runsToEnd: Bool,
+                          operation: @escaping @Sendable () async throws -> NSImage) -> Task<NSImage, Error> {
         if var entry = inFlight[key], !entry.task.isCancelled {
             entry.waiters.insert(waiterID)
             inFlight[key] = entry
@@ -139,7 +154,7 @@ actor ServerImageLoader {
             }
             return try await operation()
         }
-        inFlight[key] = InFlight(token: token, task: task, waiters: [waiterID])
+        inFlight[key] = InFlight(token: token, task: task, waiters: [waiterID], runsToEnd: runsToEnd)
         return task
     }
 
@@ -149,7 +164,10 @@ actor ServerImageLoader {
     private func leave(key: String, waiterID: UUID, task: Task<NSImage, Error>) {
         guard var entry = inFlight[key], entry.task == task else { return }
         entry.waiters.remove(waiterID)
-        if entry.waiters.isEmpty {
+        if entry.waiters.isEmpty, entry.runsToEnd {
+            // Kept (and joinable) until it finishes; finished() drops it.
+            inFlight[key] = entry
+        } else if entry.waiters.isEmpty {
             inFlight.removeValue(forKey: key)
             task.cancel()
         } else {
@@ -164,6 +182,9 @@ actor ServerImageLoader {
     private func finished(key: String, token: UUID) {
         if let entry = inFlight[key], entry.token == token {
             inFlight.removeValue(forKey: key)
+            // FULLRES-1: same identity check, so a load dropped and asked
+            // for again is not struck off by the dropped task unwinding.
+            fullResPolicy.finish(key: key)
         }
     }
 
@@ -442,6 +463,17 @@ actor ServerImageLoader {
     // RAW formats the local decode path should not attempt — mirror of the
     // server's RawFileDetector extension list. These route through the
     // server's consolidated RAW decoder instead.
+    /// FULLRES-1: a RAW is always shown developed from its sensor data,
+    /// which only the server does; the viewer asks for it on opening one.
+    nonisolated static func isRaw(_ filePath: String) -> Bool {
+        rawExtensions.contains((filePath as NSString).pathExtension.lowercased())
+    }
+
+    /// FULLRES-1: files whose sensor data the server could not develop: the
+    /// full size it served is (or stands on) the camera's embedded preview.
+    private var developFallbacks: Set<String> = []
+    func usedDevelopFallback(filePath: String) -> Bool { developFallbacks.contains(filePath) }
+
     private static let rawExtensions: Set<String> = [
         "3fr", "arw", "bay", "cr2", "dcr", "dng", "fff", "iiq", "kdc", "mef",
         "mos", "mrw", "nef", "nrw", "orf", "pef", "raf", "raw", "rw2", "rwl",
@@ -464,14 +496,57 @@ actor ServerImageLoader {
         let currentPriority = Task.currentPriority
         let key = renderRevision == 0 ? "\(filePath)_fullres" : "\(filePath)_fullres_r\(renderRevision)"
 
-        return try await joinInFlight(key: key) {
+        // FULLRES-1: once asked for, a full size is carried through whatever
+        // the caller does next; the server finishes its render either way.
+        // The policy keeps the photo on screen first and the rest bounded.
+        await noteFullResRequest(.init(key: key, filePath: filePath, revision: renderRevision))
+        return try await joinInFlight(key: key, runsToEnd: true) {
             return try await self.performLoadFullResolution(filePath: filePath, priority: currentPriority,
-                                                            renderRevision: renderRevision)
+                                                            renderRevision: renderRevision, key: key)
         }
     }
 
+    /// The photo the viewer shows: its full size is the one served first.
+    func setFullResFocus(_ filePath: String?) {
+        fullResPolicy.setFocus(filePath)
+    }
+
+    private func noteFullResRequest(_ load: FullResLoadPolicy.Load) {
+        let wasForeground = fullResPolicy.isForeground(load.key)
+        let dropped = fullResPolicy.request(load)
+        for old in dropped {
+            // Too many behind the photo on screen: the oldest is given up,
+            // here and (if still only queued) on the server.
+            if let entry = inFlight.removeValue(forKey: old.key) { entry.task.cancel() }
+            logDebug("Full-resolution load dropped (background limit): \(old.filePath) r\(old.revision)")
+            Task {
+                var cancelReq = Vurio_Dedup_CancelMediaRequest()
+                cancelReq.filePath = old.filePath
+                cancelReq.type = "fullres_generator"
+                cancelReq.size = Int32(old.revision) // the server's task key is (path, revision)
+                if let client = VurioGrpcClient.shared.mediaStreaming {
+                    _ = try? await client.cancelMediaGeneration(cancelReq)
+                }
+            }
+        }
+        // Back on a photo whose load was idling in the background: ask the
+        // server now, which moves its render to the front of the queue.
+        if !wasForeground, fullResPolicy.isForeground(load.key) {
+            wakeReadyWaiters(key: "preview_full|\(load.filePath)")
+        }
+    }
+
+    private func isForegroundFullRes(key: String) -> Bool {
+        fullResPolicy.isForeground(key)
+    }
+
+    private func wakeReadyWaiters(key: String) {
+        guard let waiters = readyWaiters.removeValue(forKey: key) else { return }
+        for waiter in waiters.values { waiter.continuation.resume() }
+    }
+
     private func performLoadFullResolution(filePath: String, priority: TaskPriority?,
-                                           renderRevision: Int) async throws -> NSImage {
+                                           renderRevision: Int, key: String? = nil) async throws -> NSImage {
         if let reason = unreadableReason(type: "preview_full", filePath: filePath) {
             throw MediaUnreadableError(message: reason)
         }
@@ -495,27 +570,16 @@ actor ServerImageLoader {
         }
 
         ensureMediaReadySubscription()
-        try await waitForToken(priority: Self.viewerImagePriority)
-        defer { Task { await self.releaseToken(priority: Self.viewerImagePriority) } }
+        // FULLRES-1: no download token. This load is a wait for the server's
+        // render (then a decode of a file it names), minutes long for a RAW
+        // through a chain. Holding a viewer-priority token for it kept every
+        // strip thumbnail waiting (a lower tier never starts while a higher
+        // one is active), and eight photos' worth held every slot there is.
 
-        defer {
-            if Task.isCancelled {
-                Task {
-                    do {
-                        var cancelReq = Vurio_Dedup_CancelMediaRequest()
-                        cancelReq.filePath = filePath
-                        cancelReq.type = "fullres_generator"
-                        if let client = VurioGrpcClient.shared.mediaStreaming {
-                            _ = try await client.cancelMediaGeneration(cancelReq)
-                        }
-                    } catch {
-                        logDebug("Failed to send server cancellation: \(error)")
-                    }
-                }
-            }
-        }
-
-        let deadline = Date().addingTimeInterval(60)
+        // FULLRES-1: no server-side cancel — a full size once started is
+        // rendered to the end. A native-resolution RAW render through the
+        // chain can outlast a minute, so the wait does too.
+        let deadline = Date().addingTimeInterval(300)
         var decodeFailures = 0
 
         while true {
@@ -530,10 +594,23 @@ actor ServerImageLoader {
                 request.filePath = filePath
                 request.size = "full"
                 request.renderRevision = Int32(renderRevision)
+                // FULLRES-1: a photo left behind says so; the server queues
+                // its render behind the ones a user is waiting on. (No key:
+                // the preview path's own direct call, for the photo being
+                // opened.)
+                request.background = !(key.map(isForegroundFullRes(key:)) ?? true)
 
                 let response = try await client.getPreview(request)
 
                 try Task.checkCancellation()
+
+                // FULLRES-1: never file one look under another's key. A server
+                // that answers with a different revision (an older build that
+                // served the current one whatever was asked) is a miss.
+                if Int(response.renderRevision) != renderRevision {
+                    throw StaleRenderRevisionError(requested: renderRevision, current: Int(response.renderRevision))
+                }
+                if response.developFallback { developFallbacks.insert(filePath) }
 
                 if let image = await self.decodeImageInBackground(filePath: response.filePath, priority: priority) {
                     if renderRevision != 0 {
@@ -561,13 +638,22 @@ actor ServerImageLoader {
                 if let grpcError = error as? GRPCStatus {
                     if grpcError.code == .unavailable {
                         if Date() >= deadline { break }
-                        await waitForReadySignal(type: "preview_full", filePath: filePath, timeoutNs: 2_000_000_000)
+                        // The photo on screen asks often (each ask keeps
+                        // its render at the front of the server's queue);
+                        // the ones left behind wait for the server's push.
+                        let foreground = key.map(isForegroundFullRes(key:)) ?? true
+                        await waitForReadySignal(type: "preview_full", filePath: filePath,
+                                                 timeoutNs: foreground ? 2_000_000_000 : 20_000_000_000)
                         continue
                     }
                     if grpcError.code == .failedPrecondition {
                         let message = grpcError.message ?? "File unreadable (unsupported or corrupted)"
                         markUnreadable(type: "preview_full", filePath: filePath, message: message)
                         throw MediaUnreadableError(message: message)
+                    }
+                    if grpcError.code == .aborted {
+                        // The chain moved on: this revision is not the file's any more.
+                        throw StaleRenderRevisionError(requested: renderRevision, current: nil)
                     }
                 }
                 throw error

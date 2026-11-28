@@ -87,7 +87,10 @@ namespace MediaDedup
 
             // Generate thumbnail to blob using ThumbnailGenerator (handles all validation and error handling)
             Magick::Blob blob;
-            std::string source_for_generation = transcoded_path.empty() ? file_path : transcoded_path;
+            // FULLRES-1: an edited file is rendered from the file itself
+            // (its full-size look, a RAW's developed sensor data), never
+            // from the transcoded QHD preview.
+            std::string source_for_generation = (transcoded_path.empty() || !plan.isIdentity()) ? file_path : transcoded_path;
             int timeout_ms = config_manager.getPropertyValue<int>("media.image.transcoding.timeoutMs", ThumbnailGenerator::DEFAULT_TIMEOUT_MS);
             if (!ThumbnailGenerator::generateToBlob(source_for_generation, size, blob, quality, timeout_ms, plan))
             {

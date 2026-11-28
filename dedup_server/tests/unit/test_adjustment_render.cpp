@@ -9,6 +9,8 @@
 #include <gtest/gtest.h>
 #include <Magick++.h>
 #include <filesystem>
+#include <fstream>
+#include <cstring>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <string>
@@ -19,6 +21,7 @@
 #include "adjustments/render_plan.hpp"
 #include "adjustments/tool_registry.hpp"
 #include "utils/thumbnail_generator.hpp"
+#include "core/grpc_server/full_res_cache_registry.hpp"
 
 namespace fs = std::filesystem;
 using namespace MediaDedup;
@@ -114,6 +117,129 @@ TEST(AdjustmentRenderTest, RotatedCroppedRenderMatchesPredictedGeometry)
     EXPECT_EQ(base.cols, 256);
     EXPECT_EQ(base.rows, 205);
 
+    fs::remove_all(dir);
+}
+
+// FULLRES-1: a look of a RAW rendered on the developed original kept from
+// an earlier render is the same picture as one rendered on a fresh develop.
+TEST(AdjustmentRenderTest, LookOnAStoredDevelopedOriginalMatchesAFreshOne)
+{
+    fs::path dir = fs::temp_directory_path() / ("mds_adj_developed_" + std::to_string(::getpid()));
+    fs::create_directories(dir);
+    // What a develop hands the chain: the original as JPEG bytes.
+    std::vector<uint8_t> developed;
+    ASSERT_TRUE(cv::imencode(".jpg", testImage(), developed, {cv::IMWRITE_JPEG_QUALITY, 95}));
+    std::string stored = (dir / "developed.jpg").string();
+    {
+        std::ofstream out(stored, std::ios::binary);
+        out.write(reinterpret_cast<const char *>(developed.data()), static_cast<std::streamsize>(developed.size()));
+    }
+
+    AdjustmentDocument doc = rotateCropDoc(largestInscribedRect({1000, 800}, 1, 3, 0));
+    RenderPlan plan;
+    std::string error;
+    ASSERT_TRUE(doc.compile(ToolRegistry::instance(), plan, error)) << error;
+
+    // The fresh route (generateToBlob's develop branch): decode, run, encode.
+    std::vector<uint8_t> fresh;
+    ASSERT_TRUE(ChainEngine::renderToJpeg(ChainEngine::decodeBgr8(developed), plan, ThumbnailGenerator::kNativeResolution, 95, fresh));
+
+    Magick::Blob from_store;
+    ASSERT_TRUE(ThumbnailGenerator::renderOnDevelopedOriginal("/photos/a.raf", stored, ThumbnailGenerator::kNativeResolution, 95, plan, from_store));
+    ASSERT_EQ(from_store.length(), fresh.size());
+    EXPECT_EQ(0, std::memcmp(from_store.data(), fresh.data(), fresh.size())) << "byte for byte the same render";
+
+    DisplayDims predicted = plan.displayDims(1000, 800);
+    cv::Mat out = decodeBlob(from_store);
+    EXPECT_EQ(out.cols, predicted.width);
+    EXPECT_EQ(out.rows, predicted.height);
+
+    // Nothing usable in the store: the caller is told, and develops instead.
+    Magick::Blob none;
+    EXPECT_FALSE(ThumbnailGenerator::renderOnDevelopedOriginal("/photos/a.raf", (dir / "missing.jpg").string(), ThumbnailGenerator::kNativeResolution, 95, plan, none));
+    { std::ofstream(dir / "garbage.jpg") << "not a jpeg"; }
+    EXPECT_FALSE(ThumbnailGenerator::renderOnDevelopedOriginal("/photos/a.raf", (dir / "garbage.jpg").string(), ThumbnailGenerator::kNativeResolution, 95, plan, none));
+    fs::remove_all(dir);
+}
+
+// FULLRES-1: one door to a full-size render. The viewer's request and the
+// strip's thumbnail for the same edit share one render; the thumbnail of an
+// edited file is that full-size look scaled down.
+TEST(AdjustmentRenderTest, FullSizeLookIsRenderedOnceAndThumbnailsComeFromIt)
+{
+    MediaDedup::Core::resetFullResStoreForTesting();
+    fs::path dir = fs::temp_directory_path() / ("mds_adj_fullsize_" + std::to_string(::getpid()));
+    fs::create_directories(dir);
+    fs::path store = dir / "store";
+    ASSERT_TRUE(MediaDedup::Core::configureFullResStore(store.string(), 256, false));
+    std::string src = (dir / "source.png").string();
+    ASSERT_TRUE(cv::imwrite(src, testImage()));
+
+    AdjustmentDocument doc = rotateCropDoc(largestInscribedRect({1000, 800}, 1, 3, 0));
+    RenderPlan plan;
+    std::string error;
+    ASSERT_TRUE(doc.compile(ToolRegistry::instance(), plan, error)) << error;
+    plan.setRevision(4242);
+    DisplayDims predicted = plan.displayDims(1000, 800);
+
+    std::vector<std::string> stored_originals;
+    ThumbnailGenerator::setDevelopedOriginalStoredHook([&](const std::string &path) { stored_originals.push_back(path); });
+
+    ThumbnailGenerator::FullSizeRender first;
+    ASSERT_TRUE(ThumbnailGenerator::renderFullSize(src, plan, ThumbnailGenerator::DEFAULT_TIMEOUT_MS, first));
+    EXPECT_FALSE(first.temporary);
+    EXPECT_FALSE(first.develop_fallback);
+    EXPECT_EQ(fs::path(first.path).parent_path(), store) << "kept in the full-resolution store";
+    cv::Mat look = cv::imread(first.path, cv::IMREAD_COLOR);
+    ASSERT_FALSE(look.empty());
+    EXPECT_EQ(look.cols, predicted.width);
+    EXPECT_EQ(look.rows, predicted.height);
+
+    // Asked again (the strip, the viewer coming back): the same file, not a
+    // second render.
+    const auto written = fs::last_write_time(first.path);
+    ThumbnailGenerator::FullSizeRender second;
+    ASSERT_TRUE(ThumbnailGenerator::renderFullSize(src, plan, ThumbnailGenerator::DEFAULT_TIMEOUT_MS, second));
+    EXPECT_EQ(second.path, first.path);
+    EXPECT_EQ(fs::last_write_time(first.path), written);
+
+    // The thumbnail of the edited file: the full-size look, scaled to fit.
+    Magick::Blob thumb_blob;
+    ASSERT_TRUE(ThumbnailGenerator::generateToBlob(src, 256, thumb_blob, 85, ThumbnailGenerator::DEFAULT_TIMEOUT_MS, plan));
+    EXPECT_EQ(fs::last_write_time(first.path), written) << "the thumbnail used the stored look";
+    cv::Mat thumb = decodeBlob(thumb_blob);
+    ASSERT_FALSE(thumb.empty());
+    EXPECT_EQ(std::max(thumb.cols, thumb.rows), 256);
+    cv::Mat expected;
+    cv::resize(look, expected, thumb.size(), 0, 0, cv::INTER_AREA);
+    cv::Mat diff;
+    cv::absdiff(thumb, expected, diff);
+    EXPECT_LT(cv::mean(diff)[0] + cv::mean(diff)[1] + cv::mean(diff)[2], 12.0) << "the same picture, smaller";
+
+    // The original (what a muted chain shows) through the same door; a
+    // stored original is announced so a stand-in base can give way to it.
+    ThumbnailGenerator::FullSizeRender original;
+    ASSERT_TRUE(ThumbnailGenerator::renderFullSize(src, RenderPlan::identity(), ThumbnailGenerator::DEFAULT_TIMEOUT_MS, original));
+    EXPECT_NE(original.path, first.path);
+    cv::Mat base = cv::imread(original.path, cv::IMREAD_COLOR);
+    EXPECT_EQ(base.cols, 1000);
+    EXPECT_EQ(base.rows, 800);
+    ASSERT_EQ(stored_originals.size(), 1u);
+    EXPECT_EQ(stored_originals[0], src);
+
+    // A plan with no revision has no name to be kept under: rendered, handed
+    // back as a temp file, nothing added to the store.
+    RenderPlan unnamed = plan;
+    unnamed.setRevision(0);
+    const size_t before = MediaDedup::Core::fullResCache().size();
+    ThumbnailGenerator::FullSizeRender loose;
+    ASSERT_TRUE(ThumbnailGenerator::renderFullSize(src, unnamed, ThumbnailGenerator::DEFAULT_TIMEOUT_MS, loose));
+    EXPECT_TRUE(loose.temporary);
+    EXPECT_EQ(MediaDedup::Core::fullResCache().size(), before);
+    fs::remove(loose.path);
+
+    ThumbnailGenerator::setDevelopedOriginalStoredHook(nullptr);
+    MediaDedup::Core::resetFullResStoreForTesting();
     fs::remove_all(dir);
 }
 

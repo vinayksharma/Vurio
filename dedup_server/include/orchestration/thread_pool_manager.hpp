@@ -61,6 +61,12 @@ namespace MediaDedup
                     bool urgent = false);
         bool canSubmit(const std::string &type, size_t max_queue_size = 10000) const;
         bool cancelTask(const std::string &type, const std::string &file_path);
+        /// FULLRES-1: bound a type's backlog. Drops queued (never running)
+        /// tasks from the BACK of the queue until at most `max_queued`
+        /// remain, and returns how many went. An urgent submit puts its task
+        /// at the front, so the back is whatever was asked for least
+        /// recently. A dropped task can be submitted again.
+        size_t trimQueue(const std::string &type, size_t max_queued);
 
         void pause() { paused_.store(true); }
         void resume();

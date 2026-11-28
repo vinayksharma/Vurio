@@ -1,4 +1,5 @@
 #include "core/server_initializer.hpp"
+#include "core/grpc_server/full_res_cache_registry.hpp"
 #include "adjustments/adjustment_store.hpp"
 #include "adjustments/recipe_store.hpp"
 #include "adjustments/sidecar_store.hpp"
@@ -186,6 +187,21 @@ namespace MediaDedup
                 return false;
             }
             logger.information("Transcoding disk cache initialized successfully");
+
+            // FULLRES-1: the full-size store (the developed originals and
+            // the renders of each look). Not fatal: without it full sizes
+            // fall back to per-run temp files.
+            {
+                std::string dir = config_manager_->getPropertyValue<std::string>("cache.fullres.location", "data/cache.fullres");
+                int limit_mb = config_manager_->getPropertyValue<int>("cache.fullres.size_limit_mb", 2048);
+                bool clear = config_manager_->getPropertyValue<bool>("cache.fullres.clearOnStartup", false);
+                std::size_t adopted = 0;
+                if (Core::configureFullResStore(dir, static_cast<std::size_t>(std::max(1, limit_mb)), clear, &adopted))
+                    logger.information("Full-resolution cache initialized at %s (%d MB limit, %lu renders kept from the last run)",
+                                       dir, limit_mb, (unsigned long)adopted);
+                else
+                    logger.warning("Full-resolution cache directory unusable (%s); using temp files for this run", dir);
+            }
 
             // Ensure thumbnail_cache database table exists
             if (!ThumbnailCacheOps::ensureTable(*database_manager_))

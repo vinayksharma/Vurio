@@ -1,4 +1,5 @@
 #include "utils/thumbnail_generator.hpp"
+#include "core/grpc_server/full_res_cache_registry.hpp"
 #include "adjustments/chain_engine.hpp"
 #include "media_processors/image/backends/tiff_validator.hpp"
 #include "media_processors/image/backends/raw_file_detector.hpp"
@@ -11,6 +12,10 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <unordered_map>
 #include <vector>
 #include <Magick++.h>
 #include <opencv2/imgcodecs.hpp>
@@ -100,23 +105,21 @@ namespace MediaDedup
                 {
                     cleanup.path = embedded->jpeg_path;
 
-                    // At native resolution the embedded preview is only an
-                    // acceptable answer when it already carries the sensor's
-                    // full resolution. Often it does not — 1616x1080 out of
-                    // 5496x3672 is an ordinary Sony ARW — and taking it anyway
-                    // made the viewer's zoom-time "full resolution" upgrade
-                    // hand back an image SMALLER than the 2560px QHD preview it
-                    // was replacing. Develop the sensor data instead.
-                    if (size != ThumbnailGenerator::kNativeResolution || embedded->isFullSize())
+                    // FULLRES-1: at native resolution a RAW is always
+                    // developed from its sensor data. The embedded JPEG is
+                    // the camera's own rendering (a Fuji RAF's carries its
+                    // film simulation and in-camera adjustments), which is
+                    // not the image the edit chain is meant to stand on, even
+                    // when it has the sensor's full resolution; and often it
+                    // has not (1616x1080 out of 5496x3672 is an ordinary Sony
+                    // ARW). It stays as the fallback if the develop fails,
+                    // and the caller is told (DevelopedOriginal::used_fallback).
+                    if (size != ThumbnailGenerator::kNativeResolution)
                     {
                         read_path = "jpeg:" + embedded->jpeg_path;
                     }
                     else
                     {
-                        logger.debug("Embedded preview %dx%d is sub-full-size (sensor %dx%d), "
-                                     "demosaicing for native resolution: %s",
-                                     embedded->width, embedded->height,
-                                     embedded->source_width, embedded->source_height, source_path);
                         read_path.clear();
                         input.demosaic_source = source_path;
                         input.fallback_read_path = "jpeg:" + embedded->jpeg_path;
@@ -368,7 +371,8 @@ namespace MediaDedup
                                              Magick::Blob &blob,
                                              int quality,
                                              int timeout_ms,
-                                             const Adjustments::RenderPlan &plan)
+                                             const Adjustments::RenderPlan &plan,
+                                             DevelopedOriginal *original)
     {
         try
         {
@@ -382,6 +386,12 @@ namespace MediaDedup
                 size = getClosestValidSize(size);
             }
 
+            // FULLRES-1: an edited file's thumbnail is its full-size look,
+            // scaled down: the chain runs on the full-resolution image (a
+            // RAW's developed sensor data), never on a preview of it.
+            if (!plan.isIdentity() && size != kNativeResolution)
+                return thumbnailFromFullSize(source_path, size, quality, timeout_ms, plan, blob);
+
             TempFileCleanup cleanup;
             ResolvedInput input;
             if (!resolveInputPath(source_path, size, input, cleanup, logger))
@@ -393,6 +403,17 @@ namespace MediaDedup
             TempFileCleanup demosaic_cleanup;
             if (!input.demosaic_source.empty())
             {
+                // FULLRES-1: a look of a RAW whose developed original the
+                // caller already has: run the chain on that, no develop.
+                if (original && !plan.isIdentity() && !original->cached_path.empty())
+                {
+                    if (renderOnDevelopedOriginal(source_path, original->cached_path, size, quality, plan, blob))
+                    {
+                        original->used_cache = true;
+                        return true;
+                    }
+                    logger.warning("Cached developed RAW unusable, developing again: %s", source_path);
+                }
                 if (RawDemosaicRenderer::renderToBlob(input.demosaic_source, quality, timeout_ms, blob))
                 {
                     if (plan.isIdentity())
@@ -400,6 +421,8 @@ namespace MediaDedup
                     // CHAIN-1: the developed RAW is the engine's base.
                     std::vector<uint8_t> developed(static_cast<const uint8_t *>(blob.data()),
                                                    static_cast<const uint8_t *>(blob.data()) + blob.length());
+                    if (original)
+                        original->developed = developed;
                     cv::Mat base = Adjustments::ChainEngine::decodeBgr8(developed);
                     std::vector<uint8_t> jpeg;
                     if (!Adjustments::ChainEngine::renderToJpeg(base, plan, size, quality, jpeg, nullptr, nullptr, editOptions(source_path)))
@@ -418,6 +441,8 @@ namespace MediaDedup
                 // file drift into the negative cache.
                 logger.warning("RAW demosaic failed, falling back to the embedded preview for: %s", source_path);
                 input.read_path = input.fallback_read_path;
+                if (original)
+                    original->used_fallback = true;
                 }
             }
 
@@ -506,6 +531,203 @@ namespace MediaDedup
         catch (const std::exception &e)
         {
             Poco::Logger::get("ThumbnailGenerator").error("Exception in generateToBlob: %s", std::string(e.what()));
+            return false;
+        }
+    }
+
+    namespace
+    {
+        // One full-size render of a (file, revision) at a time: the viewer's
+        // request and the strip's thumbnail for the same edit arrive
+        // together, and the second must find the first's render, not repeat it.
+        std::mutex &fullSizeRenderGate(const std::string &key)
+        {
+            static std::mutex table_mutex;
+            static std::unordered_map<std::string, std::unique_ptr<std::mutex>> table;
+            std::lock_guard<std::mutex> lock(table_mutex);
+            if (table.size() > 4096)
+            {
+                for (auto it = table.begin(); it != table.end();)
+                {
+                    if (it->second->try_lock())
+                    {
+                        it->second->unlock();
+                        it = table.erase(it);
+                    }
+                    else
+                        ++it;
+                }
+            }
+            auto &slot = table[key];
+            if (!slot)
+                slot = std::make_unique<std::mutex>();
+            return *slot;
+        }
+
+        std::mutex g_hook_mutex;
+        std::function<void(const std::string &)> g_original_stored_hook;
+    }
+
+    void ThumbnailGenerator::setDevelopedOriginalStoredHook(std::function<void(const std::string &)> hook)
+    {
+        std::lock_guard<std::mutex> lock(g_hook_mutex);
+        g_original_stored_hook = std::move(hook);
+    }
+
+    bool ThumbnailGenerator::renderFullSize(const std::string &source_path,
+                                            const Adjustments::RenderPlan &plan,
+                                            int timeout_ms,
+                                            FullSizeRender &out)
+    {
+        using MediaDedup::FullResLruCache;
+        namespace Store = MediaDedup::Core;
+        const int revision = plan.isIdentity() ? 0 : plan.revision();
+        // A chain with no revision (a plan compiled outside the store) has
+        // no name to be kept under: rendered, handed back in a temp file.
+        const bool keyed = plan.isIdentity() || revision != 0;
+        const int64_t mtime = Store::fullResSourceMtime(source_path);
+        auto temp_path = []() { return makeTempFilePath("fullres", ".jpg"); };
+
+        std::unique_lock<std::mutex> gate;
+        if (keyed)
+        {
+            gate = std::unique_lock<std::mutex>(fullSizeRenderGate(FullResLruCache::revisionKey(source_path, revision)));
+            if (auto hit = Store::fullResCache().getFresh(FullResLruCache::storeKey(source_path, revision), mtime, revision))
+            {
+                out.path = hit->temp_path;
+                out.develop_fallback = hit->develop_fallback;
+                out.temporary = false;
+                return true;
+            }
+        }
+
+        // A look runs on the developed original. Developing is most of the
+        // wait and the same for every look of the file, so the original is
+        // kept in the store (it is also what a muted chain shows): found
+        // there, the develop step is skipped; made here, it is stored for
+        // the next look. Reading it also marks it used, so the store drops
+        // a photo's looks before its original.
+        DevelopedOriginal original;
+        bool on_fallback = false;
+        if (revision != 0)
+        {
+            if (auto base = Store::fullResCache().getFresh(FullResLruCache::storeKey(source_path, 0), mtime, 0))
+            {
+                // An original that is itself the fallback is not a developed
+                // one: try to develop again rather than build on it.
+                if (!base->develop_fallback)
+                    original.cached_path = base->temp_path;
+            }
+            // Not there yet: develop it through the same door (and gate) as
+            // the viewer's own request for the original, so the two arriving
+            // together develop the RAW once. Other formats decode directly.
+            if (original.cached_path.empty() && RawFileDetector::IsRawFile(source_path))
+            {
+                FullSizeRender developed;
+                if (renderFullSize(source_path, Adjustments::RenderPlan::identity(), timeout_ms, developed) &&
+                    !developed.develop_fallback && !developed.temporary)
+                    original.cached_path = developed.path;
+            }
+        }
+
+        Magick::Blob blob;
+        // size 0 = native resolution, quality 95
+        if (!generateToBlob(source_path, kNativeResolution, blob, 95, timeout_ms, plan, &original))
+            return false;
+        on_fallback = original.used_fallback;
+
+        if (!original.developed.empty())
+        {
+            Store::storeFullRes(source_path, 0, mtime, original.developed.data(), original.developed.size(), temp_path);
+            notifyDevelopedOriginalStored(source_path);
+        }
+
+        if (!keyed)
+        {
+            out.path = temp_path();
+            std::ofstream file(out.path, std::ios::binary);
+            file.write(static_cast<const char *>(blob.data()), static_cast<std::streamsize>(blob.length()));
+            file.close();
+            if (file.fail())
+                return false;
+            out.temporary = true;
+            out.develop_fallback = on_fallback;
+            return true;
+        }
+
+        out.path = Store::storeFullRes(source_path, revision, mtime, blob.data(), blob.length(), temp_path, on_fallback);
+        if (out.path.empty())
+            return false;
+        if (revision == 0)
+            notifyDevelopedOriginalStored(source_path);
+        out.develop_fallback = on_fallback;
+        out.temporary = false;
+        return true;
+    }
+
+    void ThumbnailGenerator::notifyDevelopedOriginalStored(const std::string &source_path)
+    {
+        std::function<void(const std::string &)> hook;
+        {
+            std::lock_guard<std::mutex> lock(g_hook_mutex);
+            hook = g_original_stored_hook;
+        }
+        if (hook)
+            hook(source_path);
+    }
+
+    bool ThumbnailGenerator::thumbnailFromFullSize(const std::string &source_path,
+                                                   int size,
+                                                   int quality,
+                                                   int timeout_ms,
+                                                   const Adjustments::RenderPlan &plan,
+                                                   Magick::Blob &blob)
+    {
+        Poco::Logger &logger = Poco::Logger::get("ThumbnailGenerator");
+        FullSizeRender full;
+        if (!renderFullSize(source_path, plan, timeout_ms, full))
+        {
+            logger.error("Full-size look could not be rendered for the thumbnail of: %s", source_path);
+            return false;
+        }
+        TempFileCleanup cleanup;
+        if (full.temporary)
+            cleanup.path = full.path;
+        if (!encodeThumbnailWithOpenCv(full.path, size, quality, blob, logger))
+        {
+            logger.error("Thumbnail could not be scaled from the full-size look of: %s", source_path);
+            return false;
+        }
+        return true;
+    }
+
+    bool ThumbnailGenerator::renderOnDevelopedOriginal(const std::string &source_path,
+                                                       const std::string &developed_path,
+                                                       int size,
+                                                       int quality,
+                                                       const Adjustments::RenderPlan &plan,
+                                                       Magick::Blob &blob)
+    {
+        try
+        {
+            // Through the same decoder as freshly developed bytes, so both
+            // routes hand the chain one and the same base.
+            std::ifstream cached(developed_path, std::ios::binary);
+            std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(cached)), std::istreambuf_iterator<char>());
+            if (bytes.empty())
+                return false;
+            cv::Mat base = Adjustments::ChainEngine::decodeBgr8(bytes);
+            if (base.empty())
+                return false;
+            std::vector<uint8_t> jpeg;
+            if (!Adjustments::ChainEngine::renderToJpeg(base, plan, size, quality, jpeg, nullptr, nullptr, editOptions(source_path)))
+                return false;
+            blob.update(jpeg.data(), jpeg.size());
+            return true;
+        }
+        catch (const std::exception &e)
+        {
+            Poco::Logger::get("ThumbnailGenerator").error("Exception in renderOnDevelopedOriginal: %s", std::string(e.what()));
             return false;
         }
     }

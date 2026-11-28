@@ -306,6 +306,15 @@ TEST(AdjustmentDocumentTest, RevisionIsStableAcrossFormattingKeyOrderIdsAndBypas
     AdjustmentDocument c = chainDoc(json::array({node("rotate", {{"version", 1}, {"quarter_turns", 1}, {"angle", 2.6}})}));
     EXPECT_NE(a.revision(), c.revision());
 
+    // FULLRES-1: a recipe's 0.0 and the client's 0 (Swift writes whole
+    // numbers without ".0") are one look, so one revision and one render.
+    AdjustmentDocument recipe = chainDoc(json::array({node("bright_contrast", {{"version", 1}, {"brightness", 0.0}, {"contrast", 0.15}})}));
+    AdjustmentDocument client = chainDoc(json::array({node("bright_contrast", {{"version", 1}, {"brightness", 0}, {"contrast", 0.15}})}));
+    EXPECT_EQ(recipe.revision(), client.revision());
+    EXPECT_EQ(recipe.canonicalChain(), R"([{"params":{"brightness":0,"contrast":0.15,"version":1},"tool":"bright_contrast"}])");
+    AdjustmentDocument negative_zero = chainDoc(json::array({node("bright_contrast", {{"version", 1}, {"brightness", -0.0}, {"contrast", 0.15}})}));
+    EXPECT_EQ(negative_zero.revision(), client.revision());
+
     // A bypassed node is not in the canonical form; disabling and
     // re-enabling returns to the same revision and the same tiles.
     AdjustmentDocument with_bypassed = chainDoc(json::array({

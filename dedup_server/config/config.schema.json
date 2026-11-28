@@ -7,6 +7,18 @@
     "type": "int",
     "default": 2048
   },
+  "cache.fullres.clearOnStartup": {
+    "type": "bool",
+    "default": false
+  },
+  "cache.fullres.location": {
+    "type": "string",
+    "default": "data/cache.fullres"
+  },
+  "cache.fullres.size_limit_mb": {
+    "type": "int",
+    "default": 2048
+  },
   "cache.thumbnail.clearOnStartup": {
     "type": "bool",
     "default": false

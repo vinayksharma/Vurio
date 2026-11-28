@@ -646,6 +646,10 @@ message GetMediaRequest {
   // ADJ-1: informational; the server resolves the file's current revision
   // itself and echoes it in MediaPathResponse.render_revision.
   int32 render_revision = 4;
+  // FULLRES-1: nobody is looking at this file right now (the viewer moved on
+  // while its full size was loading). The generation queues behind the ones
+  // a user is waiting on instead of jumping to the front.
+  bool background = 5;
 }
 
 message CancelMediaRequest {
@@ -653,6 +657,8 @@ message CancelMediaRequest {
   string type = 2;
   // STRIP-2: thumbnail generations are queued per (path, size bucket); 0
   // targets the legacy path-only key.
+  // FULLRES-1: for "fullres_generator" this is the render revision (full
+  // sizes are queued per (path, revision)).
   int32 size = 3;
 }
 
@@ -666,6 +672,9 @@ message MediaPathResponse {
   // native renders carry the edits; the QHD preview is base pixels and the
   // viewer applies the chain itself).
   int32 render_revision = 3;
+  // FULLRES-1: the RAW's sensor data could not be developed; this full size
+  // is (or was rendered on) the camera's embedded preview. The client says so.
+  bool develop_fallback = 4;
 }
 
 message MediaReadyEvent {

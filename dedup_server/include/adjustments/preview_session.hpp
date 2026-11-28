@@ -113,6 +113,12 @@ namespace MediaDedup::Adjustments
         void configure(int max_sessions, size_t cache_bytes_per_session, int idle_seconds, int session_side,
                        BaseLoader loader, DocumentLookup documents);
         void reset();
+        // FULLRES-1: run before a session's base is decoded (never for the
+        // mask or signal services' own decodes): the place to make sure the
+        // image the session should stand on exists — a RAW's developed
+        // original — so live frames never run on a stand-in.
+        using SessionPrepare = std::function<void(const std::string &file_path)>;
+        void setSessionPrepare(SessionPrepare prepare);
         // CHAIN-5: the same decode the sessions use, for the mask service.
         cv::Mat loadBase(const std::string &file_path, int max_side, Size &base_full) const;
 
@@ -154,6 +160,7 @@ namespace MediaDedup::Adjustments
         int idle_seconds_ = 120;
         int session_side_ = 2560;
         BaseLoader loader_;
+        SessionPrepare prepare_;
         DocumentLookup documents_;
         std::unordered_map<std::string, std::shared_ptr<PreviewSession>> sessions_;
     };

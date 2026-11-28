@@ -506,3 +506,59 @@ private let groupedChain = """
     #expect(bytes[3] > 0 && bytes[0] > bytes[2], "the white pixel is painted red")
     #expect(bytes[7] == 0, "the grey one is left clear")
 }
+
+@Test func aCopiedNodeGetsFreshIdsAllTheWayDown() {
+    let text = """
+    [{"id":"split001","tool":"split","strength":0.5,"lanes":[
+      {"id":"lane0001","name":"Sky","steps":[{"id":"step0001","tool":"exposure","params":{"version":1,"ev":0.4}}]}
+    ]}]
+    """
+    let original = ChainDocument.parseChainText(text)!.nodes[0]
+    let copy = original.withFreshIDs()
+    #expect(copy.id != original.id)
+    #expect(copy.lanes?[0].id != original.lanes?[0].id)
+    #expect(copy.lanes?[0].steps[0].id != original.lanes?[0].steps[0].id)
+    // Everything but the ids is the same.
+    #expect(copy.strength == 0.5)
+    #expect(copy.lanes?[0].name == "Sky")
+    #expect(copy.lanes?[0].steps[0].params["ev"] as? Double == 0.4)
+}
+
+/// The paste buttons are enabled from what `ChainClipboard.read` finds.
+@MainActor @Test func theClipboardCountsOnlyChainsAsPasteable() {
+    let board = NSPasteboard(name: NSPasteboard.Name("vurio-test-\(UUID().uuidString)"))
+    defer { board.releaseGlobally() }
+    func holding(_ text: String, as type: NSPasteboard.PasteboardType = .string) -> [String]? {
+        board.clearContents()
+        board.setString(text, forType: type)
+        return ChainClipboard.read(board)?.nodes.map(\.tool)
+    }
+    let chain = #"[{"id":"aaaaaaaa","tool":"grain","params":{"version":1,"amount":0.38}}]"#
+    #expect(holding(chain, as: ChainClipboard.pasteboardType) == ["grain"])
+    #expect(holding(chain) == ["grain"])                      // pasted in as plain text
+    #expect(holding("  \n" + chain) == ["grain"])             // leading whitespace
+    #expect(holding("Hello there") == nil)                    // ordinary text
+    #expect(holding(#"{"name":"not a chain"}"#) == nil)       // JSON, but no chain format
+    #expect(holding("[]") == nil)                             // an empty chain
+    #expect(holding(#"[{"no":"tool"}]"#) == nil)              // nodes without a tool
+    board.clearContents()
+    #expect(ChainClipboard.read(board) == nil)                // empty clipboard
+}
+
+/// The recipe search: every word, anywhere in the name or description, in
+/// any case and order.
+@Test func recipeSearchMatchesEveryWordInNameOrDescription() {
+    let cinestill = Recipe(Vurio_Dedup_Recipe.with {
+        $0.id = "1"
+        $0.name = "Cinestill 800T"
+        $0.description_p = "Tungsten film with red halation"
+    })
+    func match(_ q: String) -> Bool { RecipesBrowser.matches(cinestill, query: q) }
+    #expect(match(""))                    // no query shows everything
+    #expect(match("   "))
+    #expect(match("cine"))                // part of the name, any case
+    #expect(match("HALATION"))            // the description
+    #expect(match("red 800"))             // words from both, any order
+    #expect(!match("red mono"))           // every word must be found
+    #expect(!match("portra"))
+}

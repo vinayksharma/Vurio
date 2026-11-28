@@ -32,6 +32,10 @@ struct ViewerView: View {
     /// What the histogram counts: the picture as displayed, chain applied.
     private var histogramSource: NSImage? {
         guard isActive, !isPlaceholderImage else { return nil }
+        // FULLRES-1: the picture on screen, whatever that is — at rest the
+        // full-size look (or the full-resolution original), a live frame
+        // only while one is being shown.
+        if let shown = restingImage { return shown }
         if adjustments.usesServerFrame, let frame = adjustments.preview.frame { return frame.image }
         return currentImage
     }
@@ -85,10 +89,39 @@ struct ViewerView: View {
     // next zoom retries.
     @State private var fullResLoadedFor: String? = nil
     @State private var fullResRequestFor: String? = nil
-    /// CHAIN-1 (docs §5.5): the server's full-size EDITED render for the
-    /// current revision, shown in place of the preview frame once it lands.
-    @State private var renderedFullRes: NSImage? = nil
-    @State private var renderedFullResRevision = 0
+    /// CHAIN-1 (docs §5.5) / FULLRES-1: the server's full-size EDITED renders
+    /// of this photo, by revision. The revision is a hash of the chain, so
+    /// muting and unmuting come back to one already here: once loaded, a
+    /// render is kept for as long as the photo is open (the oldest go past
+    /// `maxFullRenders`), never dropped because the chain moved on.
+    @State private var fullRenders: [Int: NSImage] = [:]
+    @State private var fullRenderOrder: [Int] = []
+    private static let maxFullRenders = 8
+    /// FULLRES-1: with tools in the chain, the photo at rest shows only full
+    /// sizes: the one for the chain as it is (the original when the chain
+    /// renders nothing), else, until that lands, the one shown before. So a
+    /// new tool or recipe appears in the chain at once but on the picture
+    /// only with its full-size render.
+    @State private var heldImage: NSImage? = nil
+    /// After a drag the live frame stays up (its look is the new one) until
+    /// the full size of the dragged chain lands.
+    @State private var followFrame = false
+    /// FULLRES-1: when the chain was last edited on this photo, and the
+    /// pending ask for its full size once the edits settle.
+    @State private var lastEditAt: Date? = nil
+    /// FULLRES-1: the photo whose full-resolution image failed to load, and
+    /// the one whose RAW could not be developed (each said on the picture).
+    @State private var fullResFailedFor: String? = nil
+    @State private var developFallbackFor: String? = nil
+    @State private var settleTask: Task<Void, Never>? = nil
+    /// The edited full-size render in flight, and the one that failed (not
+    /// retried: the live frame is shown instead).
+    @State private var editedRenderRequest: EditedRender? = nil
+    @State private var editedRenderFailed: EditedRender? = nil
+    private struct EditedRender: Equatable {
+        let filePath: String
+        let revision: Int
+    }
 
     // True while `currentImage` is only the file's strip thumbnail, standing in
     // for a preview that is still being generated. It is a real bitmap on
@@ -122,7 +155,10 @@ struct ViewerView: View {
     var body: some View {
         HStack(spacing: 0) {
             // HIST-1: in the navigation pane's place while a photo is open.
-            HistogramPanel(model: histogram, width: chrome.panelWidth)
+            // CHAIN-3: with the recipes under the histogram.
+            HistogramPanel(model: histogram, width: chrome.panelWidth,
+                           adjustments: adjustments,
+                           hasImage: currentImage != nil && !isPlaceholderImage)
             VStack(spacing: 0) {
                 // The path bar (and its close button) stays up even when the strip
                 // is empty so the viewer can always be dismissed.
@@ -163,12 +199,11 @@ struct ViewerView: View {
             model.applyAdjustments(filePath: filePath, renderRevision: Int32(revision),
                                    displayWidth: Int32(note.userInfo?["displayWidth"] as? Int ?? 0),
                                    displayHeight: Int32(note.userInfo?["displayHeight"] as? Int ?? 0))
-            // The full-size render of the old revision is stale; a zoom
-            // fetches the new one.
-            if filePath == model.selectedImage?.filePath, renderedFullResRevision != revision {
-                renderedFullRes = nil
-                renderedFullResRevision = 0
-                if revision != 0 { fullResLoadedFor = nil }
+            // FULLRES-1: nothing loaded is dropped. The edit is saved: if its
+            // full size is already here (a mute undone, a drag let go where
+            // it started), the live frame after a drag gives way to it now.
+            if filePath == model.selectedImage?.filePath, followFrame, fullResImage(for: displayKey) != nil {
+                followFrame = false
             }
         }
         // CHAIN-1: hold `\` for the un-edited image.
@@ -197,15 +232,50 @@ struct ViewerView: View {
             }
             fullResLoadedFor = nil
             fullResRequestFor = nil
-            renderedFullRes = nil
-            renderedFullResRevision = 0
+            fullRenders = [:]
+            fullRenderOrder = []
+            heldImage = nil
+            followFrame = false
+            editedRenderRequest = nil
+            lastEditAt = nil
+            fullResFailedFor = nil
+            developFallbackFor = nil
+            settleTask?.cancel()
+            settleTask = nil
         }
         .onChange(of: scale) { _, newScale in
             maybeLoadFullResolution(zoomScale: newScale)
         }
+        // FULLRES-1: the full size follows the chain, not the zoom. A load
+        // of the photo's own chain, a commit, an undo: each new revision
+        // fetches its render; an edit holds the picture until it lands.
+        .onChange(of: adjustments.renderRevision) { _, _ in preloadFullResolution() }
+        .onChange(of: adjustments.hasEdits) { _, has in
+            // Chain cleared: the base again, nothing to hold.
+            if !has {
+                heldImage = nil
+                followFrame = false
+            }
+            preloadFullResolution()
+        }
+        .onChange(of: adjustments.filePath) { _, _ in preloadFullResolution() }
+        .onChange(of: adjustments.lastEdit) { _, edit in holdForEdit(edit) }
+        // The chain's state moved to one whose full size is not here yet:
+        // keep the one that was on screen.
+        .onChange(of: displayKey) { old, _ in
+            if let shown = fullResImage(for: old) { heldImage = shown }
+            preloadFullResolution()
+        }
+        .onChange(of: adjustments.isInteracting) { was, now in
+            if was && !now { followFrame = true }
+        }
         .task(id: model.selectedID) {
+            // FULLRES-1: this photo's full size is served before the ones
+            // still loading for photos left behind.
+            await ServerImageLoader.shared.setFullResFocus(model.selectedImage?.filePath)
             await loadPreview()
         }
+        .onChange(of: fullResPending) { _, pending in adjustments.isFullResPending = pending }
         .onDisappear { cancelZoom() }
     }
 
@@ -376,11 +446,21 @@ struct ViewerView: View {
             .overlay(alignment: .bottomTrailing) {
                 if isPlaceholderImage && isLoadingImage {
                     loadingBadge("LOADING PREVIEW")
+                } else if let selected = model.selectedImage, editedRenderRequest?.filePath == selected.filePath {
+                    // FULLRES-1: the chain's edit waits for this.
+                    loadingBadge("APPLYING AT FULL RES")
                 } else if let selected = model.selectedImage, fullResRequestFor == selected.filePath {
-                    loadingBadge("LOADING FULL RES")
+                    loadingBadge(ServerImageLoader.isRaw(selected.filePath) ? "DEVELOPING RAW" : "LOADING FULL RES")
                 }
             }
+            // FULLRES-1: when something stands in for the full-resolution
+            // image, the picture says so for as long as it does.
+            .overlay(alignment: .bottomLeading) {
+                if let warning = fullResWarning { warningBadge(warning) }
+            }
+            .animation(.easeInOut(duration: 0.2), value: fullResWarning)
             .animation(.easeInOut(duration: 0.2), value: fullResRequestFor)
+            .animation(.easeInOut(duration: 0.2), value: editedRenderRequest)
             .animation(.easeInOut(duration: 0.2), value: isPlaceholderImage)
             .onAppear { mainAreaSize = geometry.size }
             .onChange(of: geometry.size) { _, newSize in
@@ -404,19 +484,26 @@ struct ViewerView: View {
         // bitmap, fitted. The strip-tile placeholder is shown as is.
         let frame = (adjustments.usesServerFrame && !isPlaceholderImage) ? adjustments.preview.frame : nil
         let editing = adjustments.isCropEditing && !isPlaceholderImage && frame != nil
+        // FULLRES-1: at rest a chain's look is the held full size (or what
+        // was up before the edit, until that lands); the live frame only
+        // while something is being dragged or edited in place.
+        let held = restingImage
         return ZStack(alignment: .topLeading) {
             if let frame, let layout = AdjustmentLayout.compute(frame: frame.size, area: area,
                                                                 crop: adjustments.crop?.rect ?? .full,
                                                                 editing: editing) {
-                let bitmap = (renderedFullRes != nil && renderedFullResRevision == adjustments.renderRevision
-                              && !editing && !adjustments.showBefore) ? renderedFullRes! : frame.image
-                Image(nsImage: bitmap)
+                // The held picture may predate a crop or rotation in the
+                // edit, so it is fitted by its own shape.
+                let shownLayout = held.flatMap {
+                    AdjustmentLayout.compute(frame: $0.pixelDimensions ?? $0.size, area: area, editing: false)
+                } ?? layout
+                Image(nsImage: held ?? frame.image)
                     .resizable()
-                    .frame(width: layout.frameSize.width, height: layout.frameSize.height)
+                    .frame(width: shownLayout.frameSize.width, height: shownLayout.frameSize.height)
                     .frame(width: area.width, height: area.height)
                     .scaleEffect(editing ? 1 : scale)
                     .offset(editing ? .zero : panOffset)
-                clipOverlay(width: layout.frameSize.width, height: layout.frameSize.height)
+                clipOverlay(width: shownLayout.frameSize.width, height: shownLayout.frameSize.height)
                     .frame(width: area.width, height: area.height)
                     .scaleEffect(editing ? 1 : scale)
                     .offset(editing ? .zero : panOffset)
@@ -467,15 +554,17 @@ struct ViewerView: View {
                         .frame(width: area.width, height: area.height)
                 }
             } else {
-                Image(nsImage: image)
+                // No frame yet: the held full size if there is one.
+                let shown = held ?? image
+                Image(nsImage: shown)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(width: area.width, height: area.height)
                     .scaleEffect(scale)
                     .offset(panOffset)
-                if image.size.width > 0, image.size.height > 0 {
-                    let fit = min(area.width / image.size.width, area.height / image.size.height)
-                    clipOverlay(width: image.size.width * fit, height: image.size.height * fit)
+                if shown.size.width > 0, shown.size.height > 0 {
+                    let fit = min(area.width / shown.size.width, area.height / shown.size.height)
+                    clipOverlay(width: shown.size.width * fit, height: shown.size.height * fit)
                         .frame(width: area.width, height: area.height)
                         .scaleEffect(scale)
                         .offset(panOffset)
@@ -526,6 +615,25 @@ struct ViewerView: View {
         .padding(.vertical, 5)
         .background(Capsule().fill(Theme.surfaceElevated.opacity(0.9)))
         .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
+        .padding(12)
+        .allowsHitTesting(false)
+        .transition(.opacity)
+    }
+
+    private func warningBadge(_ text: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 9))
+                .foregroundColor(Theme.warning)
+            Text(text)
+                .font(.custom("Menlo", size: 9))
+                .fontWeight(.bold)
+                .foregroundColor(Theme.warning)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(Theme.surfaceElevated.opacity(0.9)))
+        .overlay(Capsule().stroke(Theme.warning.opacity(0.6), lineWidth: 1))
         .padding(12)
         .allowsHitTesting(false)
         .transition(.opacity)
@@ -951,7 +1059,7 @@ struct ViewerView: View {
                         .keyboardShortcut("e", modifiers: [.command, .shift])
                         .hidden()
                 }
-                if adjustments.selectedNodeID != nil {
+                if adjustments.selectedNodeID != nil, !adjustments.isFullResPending {
                     // The selection is read when the key fires, not when
                     // this body was built: a row clicked just before ⌘⌫
                     // must be the row that goes (seen 2026-10-12: a lane
@@ -1130,13 +1238,36 @@ struct ViewerView: View {
     /// (beyond added sharpness) because the image is laid out aspect-fit — the
     /// fitted frame, and thus every transform, is identical for both bitmaps.
     private func maybeLoadFullResolution(zoomScale: CGFloat) {
+        // A zoom is also the retry of a full size that failed to load.
+        if zoomScale > 1.2, let selected = model.selectedImage, fullResFailedFor == selected.filePath {
+            fullResFailedFor = nil
+        }
+        // FULLRES-1: with tools in the chain, or on a RAW, the full sizes
+        // are already on their way (or here) whatever the zoom.
+        if needsOriginalNow {
+            preloadFullResolution()
+            return
+        }
+        guard zoomScale > 1.2 else { return }
+        loadBaseFullResolution()
+    }
+
+    /// The photo's full-resolution image is wanted without waiting for a
+    /// zoom: the chain runs on it, and a RAW is only ever shown developed
+    /// from its sensor data (the preview is the camera's embedded JPEG).
+    private var needsOriginalNow: Bool {
+        guard let selected = model.selectedImage else { return false }
+        return FullResLoadPolicy.needsOriginal(hasChain: hasChainHere, isRaw: ServerImageLoader.isRaw(selected.filePath))
+    }
+
+    /// The original at full size, into `currentImage` (where it stays).
+    private func loadBaseFullResolution() {
         // Never off the placeholder: the preview it stands in for is already
         // being generated, and on a RAW that would put a second (much heavier)
         // render in the queue behind it for the same file. loadPreview() calls
         // back here the moment the real preview lands, so a zoom during the
         // wait is honoured, just not acted on twice.
-        guard zoomScale > 1.2,
-              currentImage != nil,
+        guard currentImage != nil,
               !isPlaceholderImage,
               let selected = model.selectedImage,
               fullResLoadedFor != selected.filePath,
@@ -1145,37 +1276,228 @@ struct ViewerView: View {
         let filePath = selected.filePath
         fullResRequestFor = filePath
         // CHAIN-1 (docs §5.5): an edited file's full-size image is the
-        // server's render of the chain, kept apart from the base bitmap.
-        let revision = adjustments.renderRevision
-
+        // server's render of the chain (preloadFullResolution); a chain
+        // that renders nothing shows the base, so that is what is fetched.
         Task { @MainActor in
             do {
-                let image = try await ServerImageLoader.shared.loadFullResolution(filePath: filePath,
-                                                                                   renderRevision: revision)
+                // FULLRES-1: runs to the end even after a switch away; the
+                // loader files it under the photo's "_preview" slot, which
+                // the next visit opens straight onto.
+                let image = try await ServerImageLoader.shared.loadFullResolution(filePath: filePath)
+                let fallback = await ServerImageLoader.shared.usedDevelopFallback(filePath: filePath)
                 if model.selectedImage?.filePath == filePath {
-                    if revision != 0 {
-                        if adjustments.renderRevision == revision {
-                            renderedFullRes = image
-                            renderedFullResRevision = revision
-                        }
-                    } else {
-                        currentImage = image
-                        if adjustments.baseSize == .zero { adjustments.baseSize = image.pixelDimensions ?? image.size }
-                    }
+                    currentImage = image
+                    if adjustments.baseSize == .zero { adjustments.baseSize = image.pixelDimensions ?? image.size }
+                    fullResLoadedFor = filePath
+                    noteDevelopFallback(fallback, filePath: filePath)
+                    // The server's live session now stands on this image
+                    // too: a frame made before it landed is replaced.
+                    if hasChainHere { adjustments.requestPreview() }
                 }
-                fullResLoadedFor = filePath
                 if fullResRequestFor == filePath { fullResRequestFor = nil }
+                // Next: the look of the chain on it.
+                if model.selectedImage?.filePath == filePath { preloadFullResolution() }
             } catch is MediaUnreadableError {
                 // Terminal for this file: keep showing the preview, never retry.
-                fullResLoadedFor = filePath
+                if model.selectedImage?.filePath == filePath { fullResLoadedFor = filePath }
                 if fullResRequestFor == filePath { fullResRequestFor = nil }
             } catch {
                 // Transient (timeout, cancellation, connection): unlock so the
                 // next zoom change retries — mirrors the web viewer's onerror.
                 if fullResRequestFor == filePath { fullResRequestFor = nil }
                 logDebug("Full-resolution load failed for \(filePath): \(error)")
+                // FULLRES-1: said out loud, and the tools unlock: better to
+                // work on the preview, knowingly, than to be locked out.
+                if model.selectedImage?.filePath == filePath, !(error is CancellationError), needsOriginalNow {
+                    fullResFailedFor = filePath
+                    MessageCenter.shared.post("The full-resolution image could not be loaded. Showing the preview; zoom in to try again.")
+                    preloadFullResolution()
+                }
             }
         }
+    }
+
+    // MARK: - Full resolution with a chain (FULLRES-1)
+
+    /// The adjustments loaded are this photo's, and its chain has tools.
+    private var hasChainHere: Bool {
+        guard let selected = model.selectedImage else { return false }
+        return adjustments.filePath == selected.filePath && adjustments.hasEdits
+    }
+
+    /// The chain on this photo renders something: its look on screen comes
+    /// from full-resolution renders, never from the live preview at rest.
+    private var chainRenders: Bool { hasChainHere && !adjustments.isIdentityChain }
+
+    /// Which full size shows the chain as it is: the edited render of the
+    /// current revision, or 0 for the original (a muted or untouched chain,
+    /// or one not committed yet — the revision comes with the commit).
+    private var displayKey: Int { chainRenders ? adjustments.renderRevision : 0 }
+
+    /// A full size already in memory: the original once loaded, an edited
+    /// render by revision.
+    private func fullResImage(for key: Int) -> NSImage? {
+        if key == 0 {
+            guard let selected = model.selectedImage, fullResLoadedFor == selected.filePath,
+                  fullResRequestFor != selected.filePath, !isPlaceholderImage else { return nil }
+            return currentImage
+        }
+        return fullRenders[key]
+    }
+
+    /// What the photo shows at rest with tools in the chain: the full size of
+    /// the chain as it is, else the full size that was on screen before. Nil
+    /// leaves the usual picture (the live frame, or the base).
+    private var restingImage: NSImage? {
+        guard hasChainHere, !isPlaceholderImage, !showsLiveFrame, !followFrame else { return nil }
+        // Last, the unedited picture: a photo opened with a chain already on
+        // it shows no look at all until the full size of that look lands,
+        // never the chain run on the preview (the live frame).
+        return fullResImage(for: displayKey) ?? heldImage ?? currentImage
+    }
+
+    /// The chain has tools and the full-resolution image it runs on (a RAW
+    /// developed from its sensor data) is not loaded yet. Once per photo:
+    /// every tool, adjustment and mute waits for it. The full-size render of
+    /// each look afterwards locks nothing.
+    private var fullResPending: Bool {
+        guard let selected = model.selectedImage else { return false }
+        return FullResLoadPolicy.toolsLocked(hasChain: hasChainHere,
+                                             originalLoaded: fullResLoadedFor == selected.filePath,
+                                             originalFailed: fullResFailedFor == selected.filePath)
+    }
+
+    private func noteDevelopFallback(_ fallback: Bool, filePath: String) {
+        guard fallback, developFallbackFor != filePath else { return }
+        developFallbackFor = filePath
+        MessageCenter.shared.post("This RAW could not be developed from its sensor data. Showing the camera's embedded preview instead.")
+    }
+
+    /// FULLRES-1: what stands in for the full-resolution image, said in so
+    /// many words on the picture for as long as it is the case.
+    private var fullResWarning: String? {
+        guard let selected = model.selectedImage, !isPlaceholderImage else { return nil }
+        if developFallbackFor == selected.filePath { return "RAW DEVELOP FAILED · CAMERA'S EMBEDDED PREVIEW" }
+        if fullResFailedFor == selected.filePath { return "FULL RES FAILED TO LOAD · SHOWING PREVIEW" }
+        if hasChainHere, chainRenders,
+           editedRenderFailed == EditedRender(filePath: selected.filePath, revision: adjustments.renderRevision) {
+            return "FULL-RES RENDER FAILED · SHOWING PREVIEW QUALITY"
+        }
+        return nil
+    }
+
+    private func keepRender(_ image: NSImage, revision: Int) {
+        fullRenders[revision] = image
+        fullRenderOrder.removeAll { $0 == revision }
+        fullRenderOrder.append(revision)
+        while fullRenderOrder.count > Self.maxFullRenders {
+            let oldest = fullRenderOrder.removeFirst()
+            if oldest != adjustments.renderRevision { fullRenders[oldest] = nil }
+        }
+    }
+
+    /// Fetch the full sizes without waiting for a zoom. First the original
+    /// (a RAW developed from its sensor data): it is what the chain runs on,
+    /// what a muted chain shows, and what unlocks the tools. Then the look of
+    /// the chain as it is. Each is fetched once; a zoom, a mute or an undo
+    /// then finds it here.
+    private func preloadFullResolution() {
+        guard let selected = model.selectedImage, needsOriginalNow,
+              !isPlaceholderImage, currentImage != nil else { return }
+        if fullResLoadedFor != selected.filePath, fullResFailedFor != selected.filePath {
+            loadBaseFullResolution()
+            return
+        }
+        guard hasChainHere else { return }
+        let revision = adjustments.renderRevision
+        if chainRenders, revision != 0, fullRenders[revision] == nil {
+            let key = EditedRender(filePath: selected.filePath, revision: revision)
+            if editedRenderFailed != key {
+                // Let a run of edits settle: one render for the look the
+                // user stops on, none for the ones passed through.
+                let wait = FullResLoadPolicy.settleRemaining(lastEdit: lastEditAt, now: Date())
+                if wait > 0 {
+                    settleTask?.cancel()
+                    settleTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000) + 10_000_000)
+                        guard !Task.isCancelled else { return }
+                        preloadFullResolution()
+                    }
+                    return
+                }
+                loadEditedRender(key)
+                return
+            }
+        }
+    }
+
+    private func loadEditedRender(_ key: EditedRender) {
+        guard editedRenderRequest != key else { return }
+        editedRenderRequest = key
+        Task { @MainActor in
+            do {
+                let image = try await ServerImageLoader.shared.loadFullResolution(filePath: key.filePath,
+                                                                                   renderRevision: key.revision)
+                // Kept whatever the chain is now: a later undo may want it.
+                let fallback = await ServerImageLoader.shared.usedDevelopFallback(filePath: key.filePath)
+                if model.selectedImage?.filePath == key.filePath {
+                    keepRender(image, revision: key.revision)
+                    if displayKey == key.revision { followFrame = false }
+                    noteDevelopFallback(fallback, filePath: key.filePath)
+                }
+            } catch let stale as StaleRenderRevisionError {
+                // The chain moved on server side. If this client still shows
+                // the revision it asked for, the two disagree: stop asking
+                // (the live frame stands in) rather than loop.
+                if model.selectedImage?.filePath == key.filePath, displayKey == key.revision {
+                    editedRenderFailed = key
+                    heldImage = nil
+                    followFrame = true
+                }
+                logDebug("Full-resolution render r\(stale.requested) superseded (server at \(stale.current.map(String.init) ?? "?"))")
+            } catch {
+                if !(error is CancellationError) {
+                    editedRenderFailed = key
+                    // Better the live frame than a look that never updates.
+                    if model.selectedImage?.filePath == key.filePath, displayKey == key.revision {
+                        heldImage = nil
+                        followFrame = true
+                        MessageCenter.shared.post("The full-resolution render of this look failed. Showing it at preview quality.")
+                    }
+                    logDebug("Full-resolution render failed for \(key.filePath) r\(key.revision): \(error)")
+                }
+            }
+            if editedRenderRequest == key { editedRenderRequest = nil }
+            // Next: a newer revision, or the original.
+            if model.selectedImage?.filePath == key.filePath { preloadFullResolution() }
+        }
+    }
+
+    /// An edit: keep what is on screen until the new full size lands. The
+    /// end of a drag keeps the live frame instead (its look is already up).
+    private func holdForEdit(_ edit: AdjustmentsViewModel.ChainEdit) {
+        lastEditAt = Date()
+        if !hasChainHere || isPlaceholderImage {
+            heldImage = nil
+        } else if !edit.afterGesture {
+            if followFrame {
+                // The frame of the drag before is what is on screen.
+                heldImage = adjustments.preview.frame?.image ?? heldImage
+                followFrame = false
+            } else if fullResImage(for: displayKey) == nil, heldImage == nil {
+                // Nothing at full size to keep: the unedited picture, not
+                // the previous look run on the preview.
+                heldImage = currentImage
+            }
+        }
+        preloadFullResolution()
+    }
+
+    /// The live preview, not the held full size: a drag, the crop editor,
+    /// the before view and the lane views follow every change as it is made.
+    private var showsLiveFrame: Bool {
+        adjustments.isInteracting || adjustments.isCropEditing || adjustments.showBefore
+            || adjustments.soloLaneID != nil || adjustments.shownOverlayLaneID != nil
     }
 
     // MARK: - Preview loading
@@ -1203,6 +1525,8 @@ struct ViewerView: View {
             if await ServerImageLoader.shared.isFullResolutionKnown(filePath: filePath) {
                 fullResLoadedFor = filePath
             }
+            // FULLRES-1: with a chain, the full size comes now, not on zoom.
+            if model.selectedImage?.filePath == filePath { preloadFullResolution() }
             return
         }
 
@@ -1247,6 +1571,9 @@ struct ViewerView: View {
                     // loading, kick the full-resolution upgrade now.
                     maybeLoadFullResolution(zoomScale: scale)
                 }
+                // FULLRES-1: with a chain, the full size comes now, not on
+                // zoom (it waited for the placeholder to go).
+                preloadFullResolution()
             }
         } catch is CancellationError {
             // Selection changed; the new .task run owns the state.

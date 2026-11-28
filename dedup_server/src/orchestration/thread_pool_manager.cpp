@@ -348,6 +348,27 @@ namespace MediaDedup
         return false;
     }
 
+    size_t ThreadPoolManager::trimQueue(const std::string &type, size_t max_queued)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = type_to_queue_.find(type);
+        if (it == type_to_queue_.end())
+            return 0;
+        auto &queue = it->second;
+        size_t dropped = 0;
+        while (queue.size() > max_queued)
+        {
+            if (!queue.back().file_path.empty())
+                inflight_paths_.erase(type + "|" + queue.back().file_path);
+            queue.pop_back();
+            ++dropped;
+        }
+        if (dropped > 0)
+            Poco::Logger::get("ThreadPoolManager").information("Dropped %lu queued task(s) of type '%s' (backlog limit %lu)",
+                                                               (unsigned long)dropped, type, (unsigned long)max_queued);
+        return dropped;
+    }
+
     ThreadPoolManager::Status ThreadPoolManager::getStatus() const
     {
         std::lock_guard<std::mutex> lock(mutex_);

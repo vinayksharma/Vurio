@@ -137,6 +137,15 @@ final class AdjustmentsViewModel: ObservableObject {
     /// Before/after: hold `\` to see the base image.
     @Published var showBefore = false
     @Published private(set) var renderRevision = 0
+    /// FULLRES-1: the chain runs on the photo's full-resolution image (a RAW
+    /// developed from its sensor data), and that image is still being
+    /// loaded. The viewer sets it, once per photo. Until it lands no tool,
+    /// adjustment or mute can be used; after that nothing locks again (each
+    /// look's own full-size render arrives in the background).
+    @Published var isFullResPending = false
+    static let fullResPendingHelp = "Developing the full-resolution image. Tools unlock when it is ready."
+    static let fullResPendingNotice = "Developing the full-resolution image. Tools and adjustments unlock when it is ready."
+    func muteHelp(_ usual: String) -> String { isFullResPending ? Self.fullResPendingHelp : usual }
     @Published private(set) var isSpooled = false
     @Published private(set) var sidecarPath = ""
     @Published private(set) var isCommitting = false
@@ -157,17 +166,12 @@ final class AdjustmentsViewModel: ObservableObject {
     @Published var isCatalogueCollapsed: Bool {
         didSet { UserDefaults.standard.set(isCatalogueCollapsed, forKey: Self.catalogueKey) }
     }
-    /// The recipes pane inside the catalogue; collapsed until opened.
-    @Published var isRecipesCollapsed: Bool {
-        didSet { UserDefaults.standard.set(isRecipesCollapsed, forKey: Self.recipesKey) }
-    }
 
     let preview = PreviewRenderer()
 
     static let collapsedKey = "adjustmentsPanelCollapsed"
     static let widthKey = "adjustmentsPanelWidth"
     static let catalogueKey = "adjustmentsCatalogueCollapsed"
-    static let recipesKey = "adjustmentsRecipesCollapsed"
     static let minWidth: CGFloat = 280
     static let maxWidth: CGFloat = 440
     /// Until the user drags the border: wide enough for a lane row to
@@ -177,6 +181,14 @@ final class AdjustmentsViewModel: ObservableObject {
 
     /// Node id → its tool UI (known tools only), trunk and lane steps alike.
     private var tools: [String: any AdjustmentToolUI] = [:]
+    /// FULLRES-1: node id → the params the node came with and what its editor
+    /// made of them. A recipe stores only the params it sets ({"preset": …});
+    /// the editor encodes every param. The render revision hashes the params
+    /// as sent, so a commit that re-encoded an untouched tool (a mute, then
+    /// the unmute) gave the same look a new revision and a second full-size
+    /// render. An untouched tool is committed with the params it came with.
+    private struct LoadedParams { var stored: [String: Any]; var encoded: [String: Any]? }
+    private var loadedParams: [String: LoadedParams] = [:]
     /// Lane id → one generic editor per mask component (CHAIN-7b), in
     /// component order.
     private var maskTools: [String: [GenericToolUI]] = [:]
@@ -193,6 +205,28 @@ final class AdjustmentsViewModel: ObservableObject {
     /// True between a gesture's first change and its end: frames are asked
     /// at the drag size.
     @Published private(set) var isInteracting = false
+
+    /// FULLRES-1: a change the user made to the chain, as against the photo
+    /// loading the chain it already had. The viewer keeps what it shows
+    /// until the full-resolution render of the new chain arrives.
+    struct ChainEdit: Equatable {
+        var generation = 0
+        /// The chain rendered nothing before this change: the base image
+        /// was on screen.
+        var fromBase = true
+        /// The end of a drag, whose look the live frame already shows.
+        var afterGesture = false
+    }
+    @Published private(set) var lastEdit = ChainEdit()
+    /// Whether the chain rendered nothing as of the last edit or load.
+    private var editedFromIdentity = true
+
+    /// Call after the document changed.
+    private func noteEdit(afterGesture: Bool = false) {
+        lastEdit = ChainEdit(generation: lastEdit.generation + 1, fromBase: editedFromIdentity,
+                             afterGesture: afterGesture)
+        editedFromIdentity = isIdentityChain
+    }
     /// Perspective being dragged: the viewer lays the photo's own grid,
     /// warped as the frame is, over the picture.
     var showsPerspectiveGrid: Bool {
@@ -204,7 +238,6 @@ final class AdjustmentsViewModel: ObservableObject {
         let storedWidth = UserDefaults.standard.object(forKey: Self.widthKey) as? Double
         panelWidth = min(max(CGFloat(storedWidth ?? Double(Self.defaultWidth)), Self.minWidth), Self.maxWidth)
         isCatalogueCollapsed = UserDefaults.standard.object(forKey: Self.catalogueKey) as? Bool ?? false
-        isRecipesCollapsed = UserDefaults.standard.object(forKey: Self.recipesKey) as? Bool ?? true
         previewSubscription = preview.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         thumbnailSubscription = laneThumbnails.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
         frameSubscription = preview.$frame.sink { [weak self] frame in
@@ -443,6 +476,7 @@ final class AdjustmentsViewModel: ObservableObject {
         soloLaneID = nil
         overlayLaneID = nil
         renderRevision = 0
+        editedFromIdentity = true
         isSpooled = false
         sidecarPath = ""
         preview.clear()
@@ -461,6 +495,8 @@ final class AdjustmentsViewModel: ObservableObject {
             let response = try await client.getAdjustments(request)
             guard generation == loadGeneration else { return }
             apply(response: response)
+            // The chain the photo already had: not an edit.
+            editedFromIdentity = isIdentityChain
         } catch {
             if !isGrpcCancellation(error) {
                 logDebug("GetAdjustments failed for \(newPath): \(error)")
@@ -501,7 +537,11 @@ final class AdjustmentsViewModel: ObservableObject {
         self.document = document
         rebuildTools()
         driverBaseline = editedDocument()
+        editedFromIdentity = isIdentityChain
     }
+
+    /// Tests: the chain as the next commit would send it.
+    func committedDocumentForTesting() -> ChainDocument { committable(currentDocument()) }
 
     private func rebuildTools() {
         guard descriptorsLoaded else { return }
@@ -536,6 +576,8 @@ final class AdjustmentsViewModel: ObservableObject {
             }
         }
         maskTools = nextMasks
+        var nextLoaded: [String: LoadedParams] = [:]
+        defer { loadedParams = nextLoaded }
         for node in document.allNodes where !node.isSplit {
             guard let descriptor = descriptor(for: node.tool) else { continue }
             let tool: any AdjustmentToolUI
@@ -545,6 +587,13 @@ final class AdjustmentsViewModel: ObservableObject {
                 tool = Self.makeTool(descriptor)
             }
             tool.load(params: node.params)
+            let encoded = tool.encode()
+            if let prior = loadedParams[node.id], Self.sameParams(prior.encoded, encoded) {
+                // Reloaded from its own encoding: still what it came with.
+                nextLoaded[node.id] = prior
+            } else {
+                nextLoaded[node.id] = LoadedParams(stored: node.params, encoded: encoded)
+            }
             next[node.id] = tool
             subs[node.id] = toolSubscriptions[node.id] ?? tool.changes
                 .sink { [weak self] _ in self?.objectWillChange.send() }
@@ -730,7 +779,28 @@ final class AdjustmentsViewModel: ObservableObject {
 
     /// The chain as it is saved: without the node a click added that has
     /// not been touched since.
+    private static func sameParams(_ a: [String: Any]?, _ b: [String: Any]?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): return true
+        case let (a?, b?): return NSDictionary(dictionary: a).isEqual(to: b)
+        default: return false
+        }
+    }
+
+    /// Every tool its editor has not moved keeps the params it came with,
+    /// so the same look commits to the same render revision.
+    private func withStoredParams(_ doc: ChainDocument) -> ChainDocument {
+        var out = doc
+        for node in doc.allNodes where !node.isSplit {
+            guard let loaded = loadedParams[node.id], let tool = tools[node.id],
+                  Self.sameParams(loaded.encoded, tool.encode()) else { continue }
+            out.update(node.id) { $0.params = loaded.stored }
+        }
+        return out
+    }
+
     private func committable(_ doc: ChainDocument) -> ChainDocument {
+        let doc = withStoredParams(doc)
         guard let id = unsavedAddID else { return doc }
         guard let node = doc.node(id), let added = untouchedAdd, added.id == id else {
             unsavedAddID = nil
@@ -900,6 +970,7 @@ final class AdjustmentsViewModel: ObservableObject {
     }
 
     func setLaneEnabled(_ laneID: String, _ enabled: Bool) {
+        guard !isFullResPending else { return }
         guard let found = document.lane(laneID), found.lane.enabled != enabled else { return }
         document.updateLane(laneID) { $0.enabled = enabled }
         chainChanged(label: enabled ? "Unmute lane" : "Mute lane")
@@ -1256,7 +1327,7 @@ final class AdjustmentsViewModel: ObservableObject {
         }
         let wasInteracting = isInteracting
         isInteracting = false
-        chainChanged(label: label)
+        chainChanged(label: label, afterGesture: wasInteracting)
         if wasInteracting { requestPreview() }
     }
 
@@ -1446,15 +1517,7 @@ final class AdjustmentsViewModel: ObservableObject {
     func duplicateNode(_ id: String) {
         document = currentDocument()
         guard let original = document.node(id) else { return }
-        var copy = original
-        copy.id = ChainNode.newID()
-        if var lanes = copy.lanes {
-            for li in lanes.indices {
-                lanes[li].id = ChainNode.newID()
-                for si in lanes[li].steps.indices { lanes[li].steps[si].id = ChainNode.newID() }
-            }
-            copy.lanes = lanes
-        }
+        let copy = original.withFreshIDs()
         switch document.locate(id) {
         case .trunk(let i): document.insert(copy, at: i + 1)
         case .laneStep(let splitID, let li, let si):
@@ -1510,6 +1573,8 @@ final class AdjustmentsViewModel: ObservableObject {
     private var chainMutedIDs: Set<String> = []
 
     func setNodeEnabled(_ id: String, _ enabled: Bool) {
+        // Also the keyboard (⌘E) and the menus, not only the buttons.
+        guard !isFullResPending else { return }
         if document.lane(id) != nil { setLaneEnabled(id, enabled); return }
         if let group = document.group(id) {
             guard group.enabled != enabled else { return }
@@ -1540,7 +1605,7 @@ final class AdjustmentsViewModel: ObservableObject {
     /// no longer known). One history step either way.
     func toggleChainEnabled() {
         let ids = document.nodes.map(\.id)
-        guard !ids.isEmpty else { return }
+        guard !ids.isEmpty, !isFullResPending else { return }
         if chainIsMuted {
             let remembered = chainMutedIDs.intersection(ids)
             for id in remembered.isEmpty ? Set(ids) : remembered { document.update(id) { $0.enabled = true } }
@@ -1556,7 +1621,7 @@ final class AdjustmentsViewModel: ObservableObject {
 
     /// Remove every step. One history step, so undo brings the chain back.
     func removeAllNodes() {
-        guard !document.nodes.isEmpty else { return }
+        guard !document.nodes.isEmpty, !isFullResPending else { return }
         if editingCropID != nil { exitCropEditing() }
         selectedNodeID = nil
         document = currentDocument()
@@ -1582,11 +1647,14 @@ final class AdjustmentsViewModel: ObservableObject {
 
     /// Everything a structural or parameter edit shares: refresh the
     /// document, ask for a frame and commit.
-    private func chainChanged(label: String, interactive: Bool = false) {
+    private func chainChanged(label: String, interactive: Bool = false, afterGesture: Bool = false) {
         document = currentDocument()
         if !interactive { document.normalizeGroups() }
         requestPreview()
-        if !interactive { scheduleCommit(label: label) }
+        if !interactive {
+            noteEdit(afterGesture: afterGesture)
+            scheduleCommit(label: label)
+        }
     }
 
     // MARK: - Rotate (quarter turns, straighten, ruler)
@@ -1969,30 +2037,24 @@ final class AdjustmentsViewModel: ObservableObject {
             let response = try await client.getAdjustments(Vurio_Dedup_AdjustmentsFileRequest.with { $0.filePath = path })
             guard filePath == path else { return }
             apply(response: response)
+            noteEdit()
         } catch {
             if !isGrpcCancellation(error) { logDebug("GetAdjustments failed for \(path): \(error)") }
         }
     }
 
-    static let chainPasteboardType = NSPasteboard.PasteboardType("com.vurio.chain-json")
-
     /// The chain to the pasteboard, as our own type and as plain text.
     func copyChain() {
         document = currentDocument()
-        let text = document.serialize()
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: Self.chainPasteboardType)
-        pasteboard.setString(text, forType: .string)
+        ChainClipboard.shared.write(document)
         MessageCenter.shared.post("Chain copied (\(document.nodes.count) node\(document.nodes.count == 1 ? "" : "s"))")
     }
 
     /// A chain from the pasteboard, validated by the server first, then
     /// committed as a replacement or appended.
     func pasteChain(append: Bool) {
-        let pasteboard = NSPasteboard.general
-        guard let text = pasteboard.string(forType: Self.chainPasteboardType) ?? pasteboard.string(forType: .string),
-              let pasted = ChainDocument.parseChainText(text), !pasted.nodes.isEmpty else {
+        guard !isFullResPending else { return }
+        guard let pasted = ChainClipboard.read() else {
             MessageCenter.shared.post("The clipboard holds no chain")
             return
         }
@@ -2004,20 +2066,10 @@ final class AdjustmentsViewModel: ObservableObject {
         guard let path = filePath else { return }
         // Fresh ids: a pasted chain must never collide with the photo's own.
         var incoming = pasted
-        for i in incoming.nodes.indices { incoming.nodes[i].id = ChainNode.newID() }
+        incoming.nodes = incoming.nodes.map { $0.withFreshIDs() }
         incoming.renewGroupIDs()
-        // LOOK-5: what the chain follows is worked out again for this
-        // photo; the copied numbers belong to the scene they came from.
-        if incoming.hasDrivers {
-            let resolved = await RecipesModel.shared.resolveDrivers(chainJSON: incoming.serialize(), filePath: path)
-            guard filePath == path else { return }
-            guard let chain = resolved.chain, chain.nodes.count == incoming.nodes.count else {
-                lastError = resolved.error
-                MessageCenter.shared.post("Paste refused: \(resolved.error)")
-                return
-            }
-            incoming = chain
-        }
+        guard let resolved = await resolvedForThisPhoto(incoming, path: path) else { return }
+        incoming = resolved
         var merged = append ? currentDocument() : ChainDocument()
         merged.nodes.append(contentsOf: incoming.nodes)
         let (ok, error) = await RecipesModel.shared.validate(chainJSON: merged.serialize(), filePath: path)
@@ -2032,6 +2084,104 @@ final class AdjustmentsViewModel: ObservableObject {
         rebuildTools()
         selectedNodeID = incoming.nodes.first?.id
         chainChanged(label: append ? "Paste chain (append)" : "Paste chain")
+    }
+
+    /// LOOK-5: what a pasted chain follows is worked out again for this
+    /// photo; the copied numbers belong to the scene they came from. Nil
+    /// (with the reason posted) when refused or the photo changed meanwhile.
+    private func resolvedForThisPhoto(_ incoming: ChainDocument, path: String) async -> ChainDocument? {
+        guard incoming.hasDrivers else { return incoming }
+        let resolved = await RecipesModel.shared.resolveDrivers(chainJSON: incoming.serialize(), filePath: path)
+        guard filePath == path else { return nil }
+        guard let chain = resolved.chain, chain.nodes.count == incoming.nodes.count else {
+            lastError = resolved.error
+            MessageCenter.shared.post("Paste refused: \(resolved.error)")
+            return nil
+        }
+        return chain
+    }
+
+    /// One tool to the pasteboard, as a one-node chain: the tool's paste
+    /// takes it, and so does a chain paste (appending adds the tool).
+    func copyNode(_ id: String) {
+        document = currentDocument()
+        guard var node = document.node(id), !node.isSplit else { return }
+        node.setGroup(nil)
+        var single = ChainDocument()
+        single.nodes = [node]
+        ChainClipboard.shared.write(single)
+        MessageCenter.shared.post("\(descriptor(for: node.tool)?.label ?? node.tool) copied")
+    }
+
+    /// Paste onto the tool `id`: a copied tool of the same kind gives it its
+    /// settings (values, blend, strength, what it follows) and keeps its
+    /// place, mute and recipe; anything else goes in right after it.
+    func pasteNode(onto id: String) {
+        guard let pasted = ChainClipboard.read() else {
+            MessageCenter.shared.post("The clipboard holds no tool")
+            return
+        }
+        Task { await pasteNodeNow(pasted, onto: id) }
+    }
+
+    private func pasteNodeNow(_ pasted: ChainDocument, onto id: String) async {
+        await flushPendingCommit()
+        guard let path = filePath, let target = document.node(id) else { return }
+        var incoming = pasted
+        incoming.nodes = incoming.nodes.map { $0.withFreshIDs() }
+        incoming.renewGroupIDs()
+        guard let resolved = await resolvedForThisPhoto(incoming, path: path) else { return }
+        incoming = resolved
+        var merged = currentDocument()
+        guard merged.node(id) != nil else { return }
+        let label: String
+        let select: String?
+        if incoming.nodes.count == 1, incoming.nodes[0].tool == target.tool {
+            let source = incoming.nodes[0]
+            merged.update(id) { node in
+                let group = node.group
+                node.version = source.version
+                node.params = source.params
+                node.blend = source.blend
+                node.strength = source.strength
+                node.lanes = source.lanes
+                node.extras = source.extras
+                node.setGroup(group)
+            }
+            label = "Paste \(descriptor(for: target.tool)?.label ?? target.tool) settings"
+            select = id
+        } else {
+            switch merged.locate(id) {
+            case .trunk(let i):
+                // Inside a recipe the pasted steps join it, so it stays one run.
+                let group = merged.nodes[i].group
+                for (k, var node) in incoming.nodes.enumerated() {
+                    if group != nil { node.setGroup(group) }
+                    merged.insert(node, at: i + 1 + k)
+                }
+            case .laneStep(let splitID, let li, let si):
+                guard let laneID = merged.node(splitID)?.lanes?[li].id else { return }
+                for (k, node) in incoming.nodes.enumerated() {
+                    merged.insert(node, inLane: laneID, at: si + 1 + k)
+                }
+            default: return
+            }
+            let names = incoming.nodes.map { descriptor(for: $0.tool)?.label ?? $0.tool }
+            label = "Paste " + (names.count == 1 ? names[0] : "\(names.count) tools")
+            select = incoming.nodes.first?.id
+        }
+        let (ok, error) = await RecipesModel.shared.validate(chainJSON: merged.serialize(), filePath: path)
+        guard filePath == path else { return }
+        guard ok else {
+            lastError = error
+            MessageCenter.shared.post("Paste refused: \(error)")
+            return
+        }
+        if isCropEditing { exitCropEditing() }
+        document = merged
+        rebuildTools()
+        selectedNodeID = select
+        chainChanged(label: label)
     }
 
     // MARK: - Preview
@@ -2094,6 +2244,7 @@ final class AdjustmentsViewModel: ObservableObject {
             })
             guard filePath == path else { return }
             apply(response: response)
+            if action == "restore" { noteEdit() }
             lastError = nil
             if action == "restore" {
                 NotificationCenter.default.post(name: .adjustmentsChanged, object: nil, userInfo: [
@@ -2130,6 +2281,7 @@ final class AdjustmentsViewModel: ObservableObject {
             let response = try await client.stepHistory(request)
             guard filePath == path else { return }
             apply(response: response)
+            noteEdit()
             lastError = nil
             NotificationCenter.default.post(name: .adjustmentsChanged, object: nil, userInfo: [
                 "filePath": path,
