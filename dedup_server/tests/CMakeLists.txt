@@ -547,6 +547,9 @@ foreach(test_source ${UNIT_TEST_SOURCES})
         )
     else()
     add_executable(${test_name} ${test_source})
+    # Several of these compile recipe_store.cpp (ADJUSTMENTS_SOURCES), which
+    # includes the embedded starter recipes; the target is a no-op when current.
+    add_dependencies(${test_name} gen_builtin_recipes)
     # Add extra sources for specific tests
     if(${test_name} STREQUAL "test_console_input_manager")
         target_sources(${test_name} PRIVATE ${CMAKE_SOURCE_DIR}/src/core/server_console_input_manager.cpp)

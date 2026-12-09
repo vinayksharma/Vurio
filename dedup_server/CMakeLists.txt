@@ -104,6 +104,23 @@ add_custom_target(gen_version_info ALL
     COMMENT "VER-1: computing build version from git"
 )
 
+# Starter recipes: assets/recipes/*.json are embedded into the binary through
+# a generated include that src/adjustments/recipe_store.cpp reads. Regenerated
+# when a file there changes; CONFIGURE_DEPENDS picks up added or removed files.
+set(BUILTIN_RECIPES_DIR ${CMAKE_CURRENT_SOURCE_DIR}/assets/recipes)
+set(BUILTIN_RECIPES_INC ${CMAKE_BINARY_DIR}/embedded/builtin_recipes.inc)
+file(GLOB BUILTIN_RECIPE_FILES CONFIGURE_DEPENDS ${BUILTIN_RECIPES_DIR}/*.json)
+add_custom_command(
+    OUTPUT ${BUILTIN_RECIPES_INC}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/embedded
+    COMMAND ${CMAKE_COMMAND} -DRECIPES_DIR=${BUILTIN_RECIPES_DIR} -DOUT=${BUILTIN_RECIPES_INC}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_recipes.cmake
+    DEPENDS ${BUILTIN_RECIPE_FILES} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_recipes.cmake
+    COMMENT "Embedding starter recipes from assets/recipes"
+    VERBATIM
+)
+add_custom_target(gen_builtin_recipes DEPENDS ${BUILTIN_RECIPES_INC})
+
 # Find yaml-cpp
 find_package(yaml-cpp REQUIRED)
 
@@ -269,6 +286,7 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}    # VER-1: for "generated/version_info.hpp"
+    ${CMAKE_BINARY_DIR}/embedded   # "builtin_recipes.inc" (starter recipes)
     ${ImageMagick++_INCLUDE_DIRS}
 )
 
@@ -427,6 +445,10 @@ endif()
 # tests/CMakeLists.txt; CMake targets are global, so wiring it here works.
 add_dependencies(media_dedup_server gen_version_info)
 add_dependencies(all_unit_tests gen_version_info)
+
+# Everything that compiles recipe_store.cpp needs the embedded starters first.
+add_dependencies(media_dedup_server gen_builtin_recipes)
+add_dependencies(all_unit_tests gen_builtin_recipes)
 
 # FACE-1: the Vision face detector is Objective-C++ and Apple-only. The
 # rest of the face pipeline is portable C++ behind the FaceDetector seam.

@@ -1,0 +1,11 @@
+{
+  "format": "vurio-recipes",
+  "version": 1,
+  "recipes": [
+    {
+      "name": "Mono, red filter",
+      "description": "Black and white with the contrast of a red filter: skies darken, skin lightens.",
+      "chain": [{"tool": "monochrome", "params": {"version": 1, "preset": "red_filter"}}]
+    }
+  ]
+}

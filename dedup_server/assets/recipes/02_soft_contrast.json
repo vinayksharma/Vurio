@@ -1,0 +1,14 @@
+{
+  "format": "vurio-recipes",
+  "version": 1,
+  "recipes": [
+    {
+      "name": "Soft contrast",
+      "description": "A gentle lift in contrast with a touch less saturation.",
+      "chain": [
+        {"tool": "bright_contrast", "params": {"version": 1, "brightness": 0.0, "contrast": 0.15}},
+        {"tool": "saturation", "params": {"version": 1, "amount": -0.1}}
+      ]
+    }
+  ]
+}

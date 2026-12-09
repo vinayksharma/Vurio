@@ -78,7 +78,10 @@ the scene's brightness.
 - [x] Starter recipe "CineStill 800T", preloaded: starters are offered to
   every library once (`recipes.builtinsSeeded` in user settings remembers the
   names), so it reaches an existing library on the next server start and stays
-  deleted if the user removes it.
+  deleted if the user removes it. The starters are JSON files in
+  `assets/recipes/` (the recipes export format, one file each, offered in
+  file-name order), embedded into the binary at build time by
+  `cmake/embed_recipes.cmake`.
 
 ### LOOK-4 — Signals (server implemented 2026-11-23)
 
