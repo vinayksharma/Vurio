@@ -69,6 +69,10 @@ namespace MediaDedup::Adjustments
         // Rename / describe / replace the chain (set_chain). Validated.
         Result update(const std::string &id, const std::string &name, const std::string &description,
                       bool set_chain, const std::string &chain_text);
+        // Archive: the recipe leaves the catalogue but is kept, name and
+        // all, and can be restored. Works on any recipe, starters included.
+        Result setArchived(const std::string &id, bool archived);
+        // Delete for good, any recipe. A deleted starter is not offered again.
         bool remove(const std::string &id);
 
         enum class ApplyMode { Replace, Append, Insert };

@@ -1626,6 +1626,9 @@ struct Vurio_Dedup_Recipe: Sendable {
 
   var updatedAt: Int64 = 0
 
+  /// kept, but out of the catalogue
+  var archived: Bool = false
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -1636,8 +1639,22 @@ struct Vurio_Dedup_RecipeList: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// by name
+  /// by name, archived ones included
   var recipes: [Vurio_Dedup_Recipe] = []
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+struct Vurio_Dedup_SetRecipeArchivedRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var id: String = String()
+
+  var archived: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -5618,7 +5635,7 @@ extension Vurio_Dedup_ResolveDriversResponse: SwiftProtobuf.Message, SwiftProtob
 
 extension Vurio_Dedup_Recipe: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".Recipe"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}description\0\u{3}chain_json\0\u{3}node_count\0\u{3}includes_geometry\0\u{1}source\0\u{3}created_at\0\u{3}updated_at\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}name\0\u{1}description\0\u{3}chain_json\0\u{3}node_count\0\u{3}includes_geometry\0\u{1}source\0\u{3}created_at\0\u{3}updated_at\0\u{1}archived\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5635,6 +5652,7 @@ extension Vurio_Dedup_Recipe: SwiftProtobuf.Message, SwiftProtobuf._MessageImple
       case 7: try { try decoder.decodeSingularStringField(value: &self.source) }()
       case 8: try { try decoder.decodeSingularInt64Field(value: &self.createdAt) }()
       case 9: try { try decoder.decodeSingularInt64Field(value: &self.updatedAt) }()
+      case 10: try { try decoder.decodeSingularBoolField(value: &self.archived) }()
       default: break
       }
     }
@@ -5668,6 +5686,9 @@ extension Vurio_Dedup_Recipe: SwiftProtobuf.Message, SwiftProtobuf._MessageImple
     if self.updatedAt != 0 {
       try visitor.visitSingularInt64Field(value: self.updatedAt, fieldNumber: 9)
     }
+    if self.archived != false {
+      try visitor.visitSingularBoolField(value: self.archived, fieldNumber: 10)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5681,6 +5702,7 @@ extension Vurio_Dedup_Recipe: SwiftProtobuf.Message, SwiftProtobuf._MessageImple
     if lhs.source != rhs.source {return false}
     if lhs.createdAt != rhs.createdAt {return false}
     if lhs.updatedAt != rhs.updatedAt {return false}
+    if lhs.archived != rhs.archived {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -5711,6 +5733,41 @@ extension Vurio_Dedup_RecipeList: SwiftProtobuf.Message, SwiftProtobuf._MessageI
 
   static func ==(lhs: Vurio_Dedup_RecipeList, rhs: Vurio_Dedup_RecipeList) -> Bool {
     if lhs.recipes != rhs.recipes {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_SetRecipeArchivedRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SetRecipeArchivedRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}archived\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.archived) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if self.archived != false {
+      try visitor.visitSingularBoolField(value: self.archived, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_SetRecipeArchivedRequest, rhs: Vurio_Dedup_SetRecipeArchivedRequest) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.archived != rhs.archived {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

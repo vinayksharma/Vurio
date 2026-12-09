@@ -30,6 +30,7 @@ namespace MediaDedup
             r.source = rs[6].convert<std::string>();
             r.created_at = rs[7].convert<int64_t>();
             r.updated_at = rs[8].convert<int64_t>();
+            r.archived = rs[9].convert<int>() != 0;
             return r;
         }
 
@@ -45,7 +46,25 @@ namespace MediaDedup
 
     bool RecipesOps::ensureTable(DatabaseManager &db)
     {
-        return db.ensureTableExists("recipes", SQL::kCreateRecipesTable);
+        if (!db.ensureTableExists("recipes", SQL::kCreateRecipesTable))
+            return false;
+        // One column added since the table first shipped; "duplicate column"
+        // is the normal case on every start after the first.
+        try
+        {
+            auto lease = db.acquireSessionLease();
+            lease.get() << std::string(SQL::kAddRecipeArchivedColumn), now;
+            log().information("Applied migration: recipes.archived");
+        }
+        catch (const Poco::Exception &e)
+        {
+            if (e.displayText().find("duplicate column") == std::string::npos)
+            {
+                log().error("recipes.archived migration: %s", e.displayText());
+                return false;
+            }
+        }
+        return true;
     }
 
     bool RecipesOps::insert(DatabaseManager &db, const RecipeRow &row)
@@ -84,6 +103,23 @@ namespace MediaDedup
         catch (const std::exception &e)
         {
             log().error("update %s: %s", row.id, std::string(e.what()));
+            return false;
+        }
+    }
+
+    bool RecipesOps::setArchived(DatabaseManager &db, const std::string &id, bool archived)
+    {
+        try
+        {
+            auto lease = db.acquireSessionLease();
+            std::string key = id;
+            int flag = archived ? 1 : 0;
+            lease.get() << std::string(SQL::kSetRecipeArchived), use(flag), use(key), now;
+            return true;
+        }
+        catch (const std::exception &e)
+        {
+            log().error("setArchived %s: %s", id, std::string(e.what()));
             return false;
         }
     }

@@ -24,6 +24,7 @@ namespace MediaDedup
         std::string source = "user"; // user | imported | builtin
         int64_t created_at = 0;
         int64_t updated_at = 0;
+        bool archived = false;       // kept, but out of the catalogue
     };
 
     class RecipesOps
@@ -32,6 +33,7 @@ namespace MediaDedup
         static bool ensureTable(DatabaseManager &db);
         static bool insert(DatabaseManager &db, const RecipeRow &row);
         static bool update(DatabaseManager &db, const RecipeRow &row);
+        static bool setArchived(DatabaseManager &db, const std::string &id, bool archived);
         static bool remove(DatabaseManager &db, const std::string &id);
         static std::vector<RecipeRow> listAll(DatabaseManager &db);
         static std::optional<RecipeRow> get(DatabaseManager &db, const std::string &id);

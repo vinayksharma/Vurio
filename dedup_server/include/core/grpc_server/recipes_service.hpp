@@ -49,6 +49,12 @@ public:
         return grpc::Status::OK;
     }
 
+    grpc::Status SetRecipeArchived(grpc::ServerContext*, const vurio::dedup::SetRecipeArchivedRequest* request,
+                                   vurio::dedup::RecipeResponse* reply) override {
+        auto r = MediaDedup::Adjustments::RecipeStore::instance().setArchived(request->id(), request->archived());
+        return finish(r, reply);
+    }
+
     grpc::Status ValidateChain(grpc::ServerContext*, const vurio::dedup::ValidateChainRequest* request,
                                vurio::dedup::ValidateChainResponse* reply) override {
         auto v = MediaDedup::Adjustments::RecipeStore::instance().validate(request->chain_json(), request->file_path());
@@ -172,6 +178,7 @@ private:
                             ? static_cast<int>(chain.size()) : 0);
         out->set_includes_geometry(row.includes_geometry);
         out->set_source(row.source);
+        out->set_archived(row.archived);
         out->set_created_at(row.created_at);
         out->set_updated_at(row.updated_at);
     }

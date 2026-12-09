@@ -15,6 +15,12 @@ struct Recipe: Identifiable, Equatable {
     let includesGeometry: Bool
     let source: String
     let updatedAt: Int64
+    /// Kept on the server but left out of the catalogue until restored.
+    let archived: Bool
+
+    /// A starter recipe that came with the app. Deleting one is final: it
+    /// is offered to a library only once.
+    var isBuiltin: Bool { source == "builtin" }
 
     init(_ r: Vurio_Dedup_Recipe) {
         id = r.id
@@ -25,6 +31,7 @@ struct Recipe: Identifiable, Equatable {
         includesGeometry = r.includesGeometry
         source = r.source
         updatedAt = r.updatedAt
+        archived = r.archived
     }
 }
 
@@ -47,7 +54,12 @@ struct RecipeImportSummary {
 final class RecipesModel: ObservableObject {
     static let shared = RecipesModel()
 
+    /// The catalogue: every recipe that is not archived.
     @Published private(set) var recipes: [Recipe] = []
+    /// Recipes taken out of the catalogue; they can be restored or deleted.
+    @Published private(set) var archived: [Recipe] = []
+    /// Both, catalogue first.
+    var all: [Recipe] { recipes + archived }
     @Published private(set) var isLoading = false
     @Published private(set) var lastError: String?
 
@@ -63,7 +75,9 @@ final class RecipesModel: ObservableObject {
         defer { isLoading = false }
         do {
             let list = try await client.listRecipes(Vurio_Dedup_Empty())
-            recipes = list.recipes.map(Recipe.init)
+            let everything = list.recipes.map(Recipe.init)
+            recipes = everything.filter { !$0.archived }
+            archived = everything.filter(\.archived)
             loaded = true
             lastError = nil
         } catch {
@@ -111,11 +125,35 @@ final class RecipesModel: ObservableObject {
         }
     }
 
+    /// Archive a recipe (out of the catalogue, kept) or restore it.
+    func setArchived(_ recipe: Recipe, _ archived: Bool) async {
+        guard let client = VurioGrpcClient.shared.recipes else { return }
+        do {
+            _ = try await client.setRecipeArchived(Vurio_Dedup_SetRecipeArchivedRequest.with {
+                $0.id = recipe.id
+                $0.archived = archived
+            })
+            await reload()
+            lastError = nil
+        } catch {
+            lastError = Self.message(error)
+            MessageCenter.shared.post(lastError ?? "The recipe could not be \(archived ? "archived" : "restored")")
+        }
+    }
+
+    /// What the delete confirmation says under its title.
+    static func deleteWarning(for recipe: Recipe?) -> String {
+        let kept = "Photos the recipe was applied to keep their edits; only the recipe goes."
+        guard recipe?.isBuiltin == true else { return kept }
+        return kept + " This is a starter recipe and will not come back; archive it to keep it out of the way instead."
+    }
+
     func delete(_ recipe: Recipe) async {
         guard let client = VurioGrpcClient.shared.recipes else { return }
         do {
             _ = try await client.deleteRecipe(Vurio_Dedup_RecipeIdRequest.with { $0.id = recipe.id })
             await reload()
+            lastError = nil
         } catch {
             lastError = Self.message(error)
             MessageCenter.shared.post(lastError ?? "The recipe could not be deleted")
@@ -220,8 +258,8 @@ final class RecipesModel: ObservableObject {
         guard let text = await exportText(ids: ids) else { return }
         let panel = NSSavePanel()
         panel.title = ids.isEmpty ? "Export all recipes" : "Export \(ids.count) recipe\(ids.count == 1 ? "" : "s")"
-        panel.nameFieldStringValue = ids.count == 1 && recipes.contains(where: { $0.id == ids[0] })
-            ? "\(recipes.first { $0.id == ids[0] }!.name).vurio-recipes.json"
+        panel.nameFieldStringValue = ids.count == 1 && all.contains(where: { $0.id == ids[0] })
+            ? "\(all.first { $0.id == ids[0] }!.name).vurio-recipes.json"
             : "recipes.vurio-recipes.json"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }

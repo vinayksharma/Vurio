@@ -87,6 +87,13 @@ namespace MediaDedup::Adjustments
             return starters;
         }
 
+        // A name held by an archived recipe is still taken; say where it is.
+        std::string nameTaken(const std::string &name, const RecipeRow &holder)
+        {
+            return holder.archived ? "an archived recipe is named '" + name + "'; restore it or pick another name"
+                                   : "a recipe named '" + name + "' already exists";
+        }
+
         std::string trimmed(const std::string &s)
         {
             size_t a = s.find_first_not_of(" \t\r\n");
@@ -328,10 +335,10 @@ namespace MediaDedup::Adjustments
             r.error = v.error;
             return r;
         }
-        if (RecipesOps::getByName(*d, name))
+        if (auto taken = RecipesOps::getByName(*d, name))
         {
             r.outcome = Outcome::AlreadyExists;
-            r.error = "a recipe named '" + name + "' already exists";
+            r.error = nameTaken(name, *taken);
             return r;
         }
         bool has_geometry = false;
@@ -375,7 +382,7 @@ namespace MediaDedup::Adjustments
             if (auto other = RecipesOps::getByName(*d, name); other && other->id != id)
             {
                 r.outcome = Outcome::AlreadyExists;
-                r.error = "a recipe named '" + name + "' already exists";
+                r.error = nameTaken(name, *other);
                 return r;
             }
             row.name = name;
@@ -409,6 +416,37 @@ namespace MediaDedup::Adjustments
         {
             r.error = "the recipe could not be updated";
             return r;
+        }
+        r.outcome = Outcome::Ok;
+        r.recipe = row;
+        return r;
+    }
+
+    RecipeStore::Result RecipeStore::setArchived(const std::string &id, bool archived)
+    {
+        Result r;
+        auto d = db();
+        if (!d)
+        {
+            r.error = "recipe store is not initialized";
+            return r;
+        }
+        auto row = RecipesOps::get(*d, id);
+        if (!row)
+        {
+            r.outcome = Outcome::NotFound;
+            r.error = "no recipe with id " + id;
+            return r;
+        }
+        if (row->archived != archived)
+        {
+            if (!RecipesOps::setArchived(*d, id, archived))
+            {
+                r.error = "the recipe could not be updated";
+                return r;
+            }
+            row->archived = archived;
+            log().information("Recipe %s: %s", std::string(archived ? "archived" : "restored"), row->name);
         }
         r.outcome = Outcome::Ok;
         r.recipe = row;
@@ -594,6 +632,9 @@ namespace MediaDedup::Adjustments
             {
                 o.outcome = "skipped";
                 o.message = "already present as '" + same_hash->name + "'";
+                // Asking for a recipe that sits in the archive brings it back.
+                if (same_hash->archived && RecipesOps::setArchived(*d, same_hash->id, false))
+                    o.message += ", restored from the archive";
                 ++result.skipped;
                 result.outcomes.push_back(o);
                 continue;
@@ -605,7 +646,7 @@ namespace MediaDedup::Adjustments
                 {
                 case ConflictPolicy::Skip:
                     o.outcome = "skipped";
-                    o.message = "a recipe with this name exists";
+                    o.message = same_name->archived ? "an archived recipe has this name" : "a recipe with this name exists";
                     ++result.skipped;
                     result.outcomes.push_back(o);
                     continue;
@@ -619,6 +660,9 @@ namespace MediaDedup::Adjustments
                     row.updated_at = nowSeconds();
                     if (RecipesOps::update(*d, row))
                     {
+                        // Importing over an archived recipe brings it back.
+                        if (row.archived)
+                            RecipesOps::setArchived(*d, row.id, false);
                         o.outcome = "replaced";
                         ++result.replaced;
                     }

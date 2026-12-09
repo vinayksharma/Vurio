@@ -3,6 +3,7 @@
 // exclusion, replace/append/insert with fresh ids, export/import round trip,
 // conflict policies, newer-version refusal, hash dedup, starter seeding.
 
+#include <Poco/Data/Session.h>
 #include <gtest/gtest.h>
 #include <filesystem>
 #include <fstream>
@@ -330,6 +331,77 @@ TEST_F(RecipeStoreTest, AnAppliedRecipeIsOneGroupOnThePhoto)
     for (auto &n : bare)
         n.erase("group");
     EXPECT_EQ(Adjustments::AdjustmentDocument::canonicalOf(chain), Adjustments::AdjustmentDocument::canonicalOf(bare));
+}
+
+TEST_F(RecipeStoreTest, AnArchivedRecipeIsKeptAndCanBeRestored)
+{
+    auto &store = RecipeStore::instance();
+    ASSERT_EQ(store.seedBuiltins(), 4);
+    auto a = store.save("Keeper", "", kRotateCropExposure, "", false);
+    ASSERT_EQ(a.outcome, RecipeStore::Outcome::Ok) << a.error;
+    EXPECT_FALSE(store.get(a.recipe->id)->archived);
+
+    auto archived = store.setArchived(a.recipe->id, true);
+    ASSERT_EQ(archived.outcome, RecipeStore::Outcome::Ok) << archived.error;
+    EXPECT_TRUE(archived.recipe->archived);
+    EXPECT_EQ(store.list().size(), 5u) << "archived recipes stay in the store";
+    EXPECT_TRUE(store.get(a.recipe->id)->archived);
+    EXPECT_EQ(store.get(a.recipe->id)->updated_at, a.recipe->updated_at) << "archiving is not an edit";
+
+    // The name is still held, and the refusal says by what.
+    auto clash = store.save("keeper", "", kRotateCropExposure, "", false);
+    EXPECT_EQ(clash.outcome, RecipeStore::Outcome::AlreadyExists);
+    EXPECT_NE(clash.error.find("archived"), std::string::npos) << clash.error;
+
+    auto restored = store.setArchived(a.recipe->id, false);
+    ASSERT_EQ(restored.outcome, RecipeStore::Outcome::Ok) << restored.error;
+    EXPECT_FALSE(store.get(a.recipe->id)->archived);
+    EXPECT_EQ(store.setArchived("nope", true).outcome, RecipeStore::Outcome::NotFound);
+
+    // Starters archive and delete like any other; neither comes back on its own.
+    std::string film_id, mono_id;
+    for (const auto &row : store.list())
+    {
+        if (row.name == "CineStill 800T") film_id = row.id;
+        if (row.name == "Mono, red filter") mono_id = row.id;
+    }
+    ASSERT_EQ(store.setArchived(film_id, true).outcome, RecipeStore::Outcome::Ok);
+    EXPECT_TRUE(store.remove(mono_id));
+    EXPECT_EQ(store.seedBuiltins(), 0);
+    EXPECT_TRUE(store.get(film_id)->archived) << "a restart does not un-archive a starter";
+    EXPECT_FALSE(store.get(mono_id).has_value()) << "a deleted starter stays deleted";
+
+    // Importing a recipe that sits in the archive brings it back.
+    store.setArchived(a.recipe->id, true);
+    std::string file = store.exportJson({a.recipe->id});
+    auto imported = store.importJson(file, RecipeStore::ConflictPolicy::Skip);
+    ASSERT_TRUE(imported.ok) << imported.error;
+    EXPECT_EQ(imported.skipped, 1);
+    EXPECT_EQ(store.list().size(), 4u) << "no second copy";
+    EXPECT_FALSE(store.get(a.recipe->id)->archived);
+}
+
+TEST_F(RecipeStoreTest, ALibraryFromBeforeArchivingGainsTheColumn)
+{
+    // The table as it shipped before recipes could be archived, with a row.
+    {
+        auto lease = db_->acquireSessionLease();
+        using Poco::Data::Keywords::now;
+        lease.get() << "DROP TABLE recipes", now;
+        lease.get() << "CREATE TABLE recipes (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, "
+                       "description TEXT NOT NULL DEFAULT '', chain TEXT NOT NULL, content_hash INTEGER NOT NULL, "
+                       "includes_geometry INTEGER NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'user', "
+                       "created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)", now;
+        lease.get() << "INSERT INTO recipes(id, name, chain, content_hash, created_at, updated_at) "
+                       "VALUES('old1', 'Old one', '[]', 7, 1, 1)", now;
+    }
+    ASSERT_TRUE(RecipesOps::ensureTable(*db_)) << "adds the column";
+    ASSERT_TRUE(RecipesOps::ensureTable(*db_)) << "and is a no-op on every later start";
+    auto &store = RecipeStore::instance();
+    ASSERT_TRUE(store.get("old1").has_value());
+    EXPECT_FALSE(store.get("old1")->archived) << "existing recipes stay in the catalogue";
+    EXPECT_EQ(store.setArchived("old1", true).outcome, RecipeStore::Outcome::Ok);
+    EXPECT_TRUE(store.get("old1")->archived);
 }
 
 TEST_F(RecipeStoreTest, StarterRecipesAreOfferedToALibraryOnce)

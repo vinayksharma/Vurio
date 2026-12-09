@@ -768,7 +768,11 @@ service RecipesService {
   // ALREADY_EXISTS: the name is taken; NOT_FOUND: from_file_path has no edits.
   rpc SaveRecipe(SaveRecipeRequest) returns (RecipeResponse);
   rpc UpdateRecipe(UpdateRecipeRequest) returns (RecipeResponse);
+  // Any recipe, starters included; a deleted starter is not offered again.
   rpc DeleteRecipe(RecipeIdRequest) returns (Empty);
+  // Archive or restore: an archived recipe stays stored (and keeps its
+  // name) but is left out of the viewer's catalogue.
+  rpc SetRecipeArchived(SetRecipeArchivedRequest) returns (RecipeResponse);
   // Compile + validate a chain, against a photo's base when file_path is set.
   rpc ValidateChain(ValidateChainRequest) returns (ValidateChainResponse);
   // Commits the recipe onto the photo as one history step.
@@ -825,10 +829,16 @@ message Recipe {
   string source = 7;           // "user" | "imported" | "builtin"
   int64 created_at = 8;        // unix seconds
   int64 updated_at = 9;
+  bool archived = 10;          // kept, but out of the catalogue
 }
 
 message RecipeList {
-  repeated Recipe recipes = 1; // by name
+  repeated Recipe recipes = 1; // by name, archived ones included
+}
+
+message SetRecipeArchivedRequest {
+  string id = 1;
+  bool archived = 2;
 }
 
 message SaveRecipeRequest {

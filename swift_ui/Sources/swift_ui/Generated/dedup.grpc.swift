@@ -4475,6 +4475,11 @@ internal protocol Vurio_Dedup_RecipesServiceClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> UnaryCall<Vurio_Dedup_RecipeIdRequest, Vurio_Dedup_Empty>
 
+  func setRecipeArchived(
+    _ request: Vurio_Dedup_SetRecipeArchivedRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_SetRecipeArchivedRequest, Vurio_Dedup_RecipeResponse>
+
   func validateChain(
     _ request: Vurio_Dedup_ValidateChainRequest,
     callOptions: CallOptions?
@@ -4566,7 +4571,7 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// Unary call to DeleteRecipe
+  /// Any recipe, starters included; a deleted starter is not offered again.
   ///
   /// - Parameters:
   ///   - request: Request to send to DeleteRecipe.
@@ -4581,6 +4586,25 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
       request: request,
       callOptions: callOptions ?? self.defaultCallOptions,
       interceptors: self.interceptors?.makeDeleteRecipeInterceptors() ?? []
+    )
+  }
+
+  /// Archive or restore: an archived recipe stays stored (and keeps its
+  /// name) but is left out of the viewer's catalogue.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to SetRecipeArchived.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func setRecipeArchived(
+    _ request: Vurio_Dedup_SetRecipeArchivedRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_SetRecipeArchivedRequest, Vurio_Dedup_RecipeResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.setRecipeArchived.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetRecipeArchivedInterceptors() ?? []
     )
   }
 
@@ -4785,6 +4809,11 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> GRPCAsyncUnaryCall<Vurio_Dedup_RecipeIdRequest, Vurio_Dedup_Empty>
 
+  func makeSetRecipeArchivedCall(
+    _ request: Vurio_Dedup_SetRecipeArchivedRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_SetRecipeArchivedRequest, Vurio_Dedup_RecipeResponse>
+
   func makeValidateChainCall(
     _ request: Vurio_Dedup_ValidateChainRequest,
     callOptions: CallOptions?
@@ -4871,6 +4900,18 @@ extension Vurio_Dedup_RecipesServiceAsyncClientProtocol {
       request: request,
       callOptions: callOptions ?? self.defaultCallOptions,
       interceptors: self.interceptors?.makeDeleteRecipeInterceptors() ?? []
+    )
+  }
+
+  internal func makeSetRecipeArchivedCall(
+    _ request: Vurio_Dedup_SetRecipeArchivedRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_SetRecipeArchivedRequest, Vurio_Dedup_RecipeResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.setRecipeArchived.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetRecipeArchivedInterceptors() ?? []
     )
   }
 
@@ -4997,6 +5038,18 @@ extension Vurio_Dedup_RecipesServiceAsyncClientProtocol {
     )
   }
 
+  internal func setRecipeArchived(
+    _ request: Vurio_Dedup_SetRecipeArchivedRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_RecipeResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.setRecipeArchived.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetRecipeArchivedInterceptors() ?? []
+    )
+  }
+
   internal func validateChain(
     _ request: Vurio_Dedup_ValidateChainRequest,
     callOptions: CallOptions? = nil
@@ -5101,6 +5154,9 @@ internal protocol Vurio_Dedup_RecipesServiceClientInterceptorFactoryProtocol: Se
   /// - Returns: Interceptors to use when invoking 'deleteRecipe'.
   func makeDeleteRecipeInterceptors() -> [ClientInterceptor<Vurio_Dedup_RecipeIdRequest, Vurio_Dedup_Empty>]
 
+  /// - Returns: Interceptors to use when invoking 'setRecipeArchived'.
+  func makeSetRecipeArchivedInterceptors() -> [ClientInterceptor<Vurio_Dedup_SetRecipeArchivedRequest, Vurio_Dedup_RecipeResponse>]
+
   /// - Returns: Interceptors to use when invoking 'validateChain'.
   func makeValidateChainInterceptors() -> [ClientInterceptor<Vurio_Dedup_ValidateChainRequest, Vurio_Dedup_ValidateChainResponse>]
 
@@ -5129,6 +5185,7 @@ internal enum Vurio_Dedup_RecipesServiceClientMetadata {
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.saveRecipe,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.updateRecipe,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.deleteRecipe,
+      Vurio_Dedup_RecipesServiceClientMetadata.Methods.setRecipeArchived,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.validateChain,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.applyRecipe,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.exportRecipes,
@@ -5160,6 +5217,12 @@ internal enum Vurio_Dedup_RecipesServiceClientMetadata {
     internal static let deleteRecipe = GRPCMethodDescriptor(
       name: "DeleteRecipe",
       path: "/vurio.dedup.RecipesService/DeleteRecipe",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setRecipeArchived = GRPCMethodDescriptor(
+      name: "SetRecipeArchived",
+      path: "/vurio.dedup.RecipesService/SetRecipeArchived",
       type: GRPCCallType.unary
     )
 
@@ -8217,7 +8280,12 @@ internal protocol Vurio_Dedup_RecipesServiceProvider: CallHandlerProvider {
 
   func updateRecipe(request: Vurio_Dedup_UpdateRecipeRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_RecipeResponse>
 
+  /// Any recipe, starters included; a deleted starter is not offered again.
   func deleteRecipe(request: Vurio_Dedup_RecipeIdRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_Empty>
+
+  /// Archive or restore: an archived recipe stays stored (and keeps its
+  /// name) but is left out of the viewer's catalogue.
+  func setRecipeArchived(request: Vurio_Dedup_SetRecipeArchivedRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_RecipeResponse>
 
   /// Compile + validate a chain, against a photo's base when file_path is set.
   func validateChain(request: Vurio_Dedup_ValidateChainRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ValidateChainResponse>
@@ -8284,6 +8352,15 @@ extension Vurio_Dedup_RecipesServiceProvider {
         responseSerializer: ProtobufSerializer<Vurio_Dedup_Empty>(),
         interceptors: self.interceptors?.makeDeleteRecipeInterceptors() ?? [],
         userFunction: self.deleteRecipe(request:context:)
+      )
+
+    case "SetRecipeArchived":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_SetRecipeArchivedRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_RecipeResponse>(),
+        interceptors: self.interceptors?.makeSetRecipeArchivedInterceptors() ?? [],
+        userFunction: self.setRecipeArchived(request:context:)
       )
 
     case "ValidateChain":
@@ -8378,10 +8455,18 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncProvider: CallHandlerProvider, 
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_RecipeResponse
 
+  /// Any recipe, starters included; a deleted starter is not offered again.
   func deleteRecipe(
     request: Vurio_Dedup_RecipeIdRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_Empty
+
+  /// Archive or restore: an archived recipe stays stored (and keeps its
+  /// name) but is left out of the viewer's catalogue.
+  func setRecipeArchived(
+    request: Vurio_Dedup_SetRecipeArchivedRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_RecipeResponse
 
   /// Compile + validate a chain, against a photo's base when file_path is set.
   func validateChain(
@@ -8475,6 +8560,15 @@ extension Vurio_Dedup_RecipesServiceAsyncProvider {
         wrapping: { try await self.deleteRecipe(request: $0, context: $1) }
       )
 
+    case "SetRecipeArchived":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_SetRecipeArchivedRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_RecipeResponse>(),
+        interceptors: self.interceptors?.makeSetRecipeArchivedInterceptors() ?? [],
+        wrapping: { try await self.setRecipeArchived(request: $0, context: $1) }
+      )
+
     case "ValidateChain":
       return GRPCAsyncServerHandler(
         context: context,
@@ -8553,6 +8647,10 @@ internal protocol Vurio_Dedup_RecipesServiceServerInterceptorFactoryProtocol: Se
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeDeleteRecipeInterceptors() -> [ServerInterceptor<Vurio_Dedup_RecipeIdRequest, Vurio_Dedup_Empty>]
 
+  /// - Returns: Interceptors to use when handling 'setRecipeArchived'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeSetRecipeArchivedInterceptors() -> [ServerInterceptor<Vurio_Dedup_SetRecipeArchivedRequest, Vurio_Dedup_RecipeResponse>]
+
   /// - Returns: Interceptors to use when handling 'validateChain'.
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeValidateChainInterceptors() -> [ServerInterceptor<Vurio_Dedup_ValidateChainRequest, Vurio_Dedup_ValidateChainResponse>]
@@ -8587,6 +8685,7 @@ internal enum Vurio_Dedup_RecipesServiceServerMetadata {
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.saveRecipe,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.updateRecipe,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.deleteRecipe,
+      Vurio_Dedup_RecipesServiceServerMetadata.Methods.setRecipeArchived,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.validateChain,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.applyRecipe,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.exportRecipes,
@@ -8618,6 +8717,12 @@ internal enum Vurio_Dedup_RecipesServiceServerMetadata {
     internal static let deleteRecipe = GRPCMethodDescriptor(
       name: "DeleteRecipe",
       path: "/vurio.dedup.RecipesService/DeleteRecipe",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setRecipeArchived = GRPCMethodDescriptor(
+      name: "SetRecipeArchived",
+      path: "/vurio.dedup.RecipesService/SetRecipeArchived",
       type: GRPCCallType.unary
     )
 

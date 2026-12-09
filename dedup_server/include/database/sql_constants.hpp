@@ -691,23 +691,31 @@ namespace MediaDedup
             "    includes_geometry INTEGER NOT NULL DEFAULT 0,\n"
             "    source TEXT NOT NULL DEFAULT 'user',\n"
             "    created_at INTEGER NOT NULL,\n"
-            "    updated_at INTEGER NOT NULL\n"
+            "    updated_at INTEGER NOT NULL,\n"
+            "    archived INTEGER NOT NULL DEFAULT 0\n"
             ");";
+        // Libraries from before recipes could be archived.
+        inline constexpr std::string_view kAddRecipeArchivedColumn =
+            "ALTER TABLE recipes ADD COLUMN archived INTEGER NOT NULL DEFAULT 0";
         inline constexpr std::string_view kRecipeColumns =
-            "id, name, description, chain, content_hash, includes_geometry, source, created_at, updated_at";
+            "id, name, description, chain, content_hash, includes_geometry, source, created_at, updated_at, archived";
         inline constexpr std::string_view kInsertRecipe =
             "INSERT INTO recipes(id, name, description, chain, content_hash, includes_geometry, source, created_at, updated_at) "
             "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)";
         inline constexpr std::string_view kUpdateRecipe =
             "UPDATE recipes SET name=?, description=?, chain=?, content_hash=?, includes_geometry=?, updated_at=? WHERE id=?";
         inline constexpr std::string_view kSelectRecipes =
-            "SELECT id, name, description, chain, content_hash, includes_geometry, source, created_at, updated_at FROM recipes ORDER BY name COLLATE NOCASE";
+            "SELECT id, name, description, chain, content_hash, includes_geometry, source, created_at, updated_at, archived FROM recipes ORDER BY name COLLATE NOCASE";
         inline constexpr std::string_view kSelectRecipeById =
-            "SELECT id, name, description, chain, content_hash, includes_geometry, source, created_at, updated_at FROM recipes WHERE id=?";
+            "SELECT id, name, description, chain, content_hash, includes_geometry, source, created_at, updated_at, archived FROM recipes WHERE id=?";
         inline constexpr std::string_view kSelectRecipeByName =
-            "SELECT id, name, description, chain, content_hash, includes_geometry, source, created_at, updated_at FROM recipes WHERE name=? COLLATE NOCASE";
+            "SELECT id, name, description, chain, content_hash, includes_geometry, source, created_at, updated_at, archived FROM recipes WHERE name=? COLLATE NOCASE";
         inline constexpr std::string_view kSelectRecipeByHash =
-            "SELECT id, name, description, chain, content_hash, includes_geometry, source, created_at, updated_at FROM recipes WHERE content_hash=?";
+            "SELECT id, name, description, chain, content_hash, includes_geometry, source, created_at, updated_at, archived FROM recipes WHERE content_hash=?";
+        // Archiving leaves updated_at alone: an archived starter the user
+        // never edited still follows the build's version of it.
+        inline constexpr std::string_view kSetRecipeArchived =
+            "UPDATE recipes SET archived=? WHERE id=?";
         inline constexpr std::string_view kDeleteRecipe =
             "DELETE FROM recipes WHERE id=?";
         inline constexpr std::string_view kCountRecipes =

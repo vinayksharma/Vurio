@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// CHAIN-3 (docs/todo_tool_chain.md §9.3): Settings › Recipes — the list,
-/// rename, delete, export (selected or all) and import with a conflict
+/// rename, archive and restore, delete, export (selected or all) and import with a conflict
 /// policy and a result sheet. The server stores and validates; this reads
 /// and writes the files the user picks.
 struct RecipesSection: View {
@@ -28,8 +28,8 @@ struct RecipesSection: View {
                         .textCase(.uppercase)
                         .fontWeight(.semibold)
                         .foregroundColor(Theme.textPrimary)
-                    if !recipes.recipes.isEmpty {
-                        Text("\(recipes.recipes.count)")
+                    if !recipes.all.isEmpty {
+                        Text("\(recipes.all.count)")
                             .font(.caption)
                             .foregroundColor(Theme.textSecondary)
                     }
@@ -44,17 +44,17 @@ struct RecipesSection: View {
 
             if !isCollapsed {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("Chains saved from the viewer. Apply them to other photos from the viewer's catalogue; export them to a file to share or back up, import files here.")
+                    Text("Chains saved from the viewer. Apply them to other photos from the viewer's catalogue; export them to a file to share or back up, import files here. Archive a recipe to take it out of the catalogue without losing it.")
                         .foregroundColor(Theme.textSecondary)
 
-                    if recipes.recipes.isEmpty {
+                    if recipes.all.isEmpty {
                         Text("No recipes yet. In the viewer, open a photo's chain and choose “Save chain as recipe…”.")
                             .font(.caption)
                             .foregroundColor(Theme.textSecondary)
                             .padding(.vertical, 8)
                     } else {
                         VStack(spacing: 0) {
-                            ForEach(recipes.recipes) { recipe in
+                            ForEach(recipes.all) { recipe in
                                 row(recipe)
                                 Divider().background(Theme.border)
                             }
@@ -73,7 +73,7 @@ struct RecipesSection: View {
                             Label("Export all…", systemImage: "square.and.arrow.up.on.square")
                         }
                         .vurioButtonStyle(tint: Theme.textPrimary)
-                        .disabled(recipes.recipes.isEmpty || isBusy)
+                        .disabled(recipes.all.isEmpty || isBusy)
                         Spacer()
                         Text("On a name clash")
                             .font(.caption)
@@ -119,7 +119,7 @@ struct RecipesSection: View {
             }
             Button("Cancel", role: .cancel) { deleteCandidate = nil }
         } message: {
-            Text("Photos the recipe was applied to keep their edits; only the recipe goes.")
+            Text(RecipesModel.deleteWarning(for: deleteCandidate))
         }
         .sheet(isPresented: $importResultShown) { importResultSheet }
     }
@@ -139,7 +139,7 @@ struct RecipesSection: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(recipe.name)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(Theme.textPrimary)
+                        .foregroundColor(recipe.archived ? Theme.textSecondary : Theme.textPrimary)
                     if !recipe.description.isEmpty {
                         Text(recipe.description)
                             .font(.caption)
@@ -152,6 +152,10 @@ struct RecipesSection: View {
             Text("\(recipe.nodeCount) node\(recipe.nodeCount == 1 ? "" : "s")\(recipe.includesGeometry ? " · with crop" : "")")
                 .font(.custom("Menlo", size: 9))
                 .foregroundColor(Theme.textSecondary)
+            Text(recipe.archived ? "archived" : "")
+                .font(.custom("Menlo", size: 9))
+                .foregroundColor(Theme.warning)
+                .frame(width: 52, alignment: .leading)
             Text(recipe.source)
                 .font(.custom("Menlo", size: 9))
                 .foregroundColor(Theme.textSecondary)
@@ -161,6 +165,11 @@ struct RecipesSection: View {
             }
             .buttonStyle(.vurioIcon)
             .help("Rename")
+            Button(action: { Task { await recipes.setArchived(recipe, !recipe.archived) } }) {
+                Image(systemName: recipe.archived ? "arrow.uturn.backward" : "archivebox")
+            }
+            .buttonStyle(.vurioIcon)
+            .help(recipe.archived ? "Restore to the viewer's recipes list" : "Archive: hide from the viewer's recipes list, keep the recipe")
             Button(action: { deleteCandidate = recipe }) {
                 Image(systemName: "trash")
             }
