@@ -2,6 +2,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <vector>
 #include "database/database_manager.hpp"
 #include "database/preview_cache_ops.hpp"
 #include "database/scanned_files_ops.hpp"
@@ -185,6 +187,96 @@ TEST_F(PreviewCacheOpsTest, UpdateFilePathInPreviewCache_UpdatesSourcePath)
     ASSERT_TRUE(new_result.has_value());
     EXPECT_EQ(new_result->source_path, new_path);
     EXPECT_EQ(new_result->cached_path, cached_path);
+}
+
+// ---- Housekeeping the cache eviction path relies on ----
+
+namespace
+{
+    PreviewCacheRecord previewRecord(const std::string &name, int64_t modified, int64_t accessed,
+                                     const std::string &cache_dir = "/cache")
+    {
+        PreviewCacheRecord r;
+        r.source_path = "/media/" + name + ".raf";
+        r.cached_path = cache_dir + "/" + name + ".jpg";
+        r.file_size_bytes = 10;
+        r.source_modified_at = modified;
+        r.created_at = 1;
+        r.last_accessed_at = accessed;
+        return r;
+    }
+} // namespace
+
+TEST_F(PreviewCacheOpsTest, CountClearAndAccessTime)
+{
+    EXPECT_EQ(PreviewCacheOps::getCount(*db_manager_), 0);
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_manager_, previewRecord("a", 1, 5)));
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_manager_, previewRecord("b", 1, 5)));
+    EXPECT_EQ(PreviewCacheOps::getCount(*db_manager_), 2);
+
+    EXPECT_TRUE(PreviewCacheOps::updateAccessTime(*db_manager_, "/media/a.raf", 77));
+    EXPECT_EQ(PreviewCacheOps::getPreview(*db_manager_, "/media/a.raf")->last_accessed_at, 77);
+    EXPECT_EQ(PreviewCacheOps::getPreview(*db_manager_, "/media/b.raf")->last_accessed_at, 5);
+    EXPECT_TRUE(PreviewCacheOps::updateAccessTime(*db_manager_, "/media/unknown.raf", 77))
+        << "touching a preview that is not cached is not an error";
+
+    EXPECT_TRUE(PreviewCacheOps::clearCache(*db_manager_));
+    EXPECT_EQ(PreviewCacheOps::getCount(*db_manager_), 0);
+}
+
+TEST_F(PreviewCacheOpsTest, LruPathsComeOldestFirstAndDeleteByCachedPathRemovesOnlyThose)
+{
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_manager_, previewRecord("newest", 1, 50)));
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_manager_, previewRecord("oldest", 1, 10)));
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_manager_, previewRecord("middle", 1, 30)));
+
+    auto lru = PreviewCacheOps::lruCachedPaths(*db_manager_, 2);
+    ASSERT_EQ(lru.size(), 2u);
+    EXPECT_EQ(lru[0], "/cache/oldest.jpg");
+    EXPECT_EQ(lru[1], "/cache/middle.jpg");
+
+    EXPECT_TRUE(PreviewCacheOps::deleteByCachedPaths(*db_manager_, {}));
+    EXPECT_EQ(PreviewCacheOps::getCount(*db_manager_), 3);
+    EXPECT_TRUE(PreviewCacheOps::deleteByCachedPaths(*db_manager_, lru));
+    EXPECT_EQ(PreviewCacheOps::getCount(*db_manager_), 1);
+    EXPECT_TRUE(PreviewCacheOps::getPreview(*db_manager_, "/media/newest.raf").has_value());
+}
+
+TEST_F(PreviewCacheOpsTest, DeleteByCachedPathsHandlesMoreThanOneChunk)
+{
+    std::vector<std::string> doomed;
+    for (int i = 0; i < 620; ++i)
+    {
+        auto r = previewRecord("bulk" + std::to_string(i), 1, i);
+        ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_manager_, r));
+        if (i != 7)
+            doomed.push_back(r.cached_path);
+    }
+    EXPECT_TRUE(PreviewCacheOps::deleteByCachedPaths(*db_manager_, doomed));
+    EXPECT_EQ(PreviewCacheOps::getCount(*db_manager_), 1);
+    EXPECT_TRUE(PreviewCacheOps::getPreview(*db_manager_, "/media/bulk7.raf").has_value());
+}
+
+TEST_F(PreviewCacheOpsTest, DeleteStaleEntriesRemovesOnlyRowsOlderThanTheCutoff)
+{
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_manager_, previewRecord("a", 100, 1)));
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_manager_, previewRecord("b", 200, 1)));
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_manager_, previewRecord("c", 300, 1)));
+
+    EXPECT_EQ(PreviewCacheOps::deleteStaleEntries(*db_manager_, 100), 0) << "the cutoff itself is not stale";
+    EXPECT_EQ(PreviewCacheOps::deleteStaleEntries(*db_manager_, 250), 2);
+    EXPECT_EQ(PreviewCacheOps::getCount(*db_manager_), 1);
+    EXPECT_TRUE(PreviewCacheOps::getPreview(*db_manager_, "/media/c.raf").has_value());
+}
+
+TEST_F(PreviewCacheOpsTest, UpdateCacheLocationRewritesOnlyPathsUnderTheOldBase)
+{
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_manager_, previewRecord("a", 1, 1, "/old/cache/ab")));
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_manager_, previewRecord("b", 1, 1, "/elsewhere")));
+
+    EXPECT_TRUE(PreviewCacheOps::updateCacheLocation(*db_manager_, "/old/cache", "/new/place"));
+    EXPECT_EQ(PreviewCacheOps::getPreview(*db_manager_, "/media/a.raf")->cached_path, "/new/place/ab/a.jpg");
+    EXPECT_EQ(PreviewCacheOps::getPreview(*db_manager_, "/media/b.raf")->cached_path, "/elsewhere/b.jpg");
 }
 
 #ifdef STANDALONE_MAIN_TEST_PREVIEW_CACHE

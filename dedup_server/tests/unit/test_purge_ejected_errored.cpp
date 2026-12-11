@@ -162,3 +162,92 @@ TEST_F(PurgeEjectedErroredTest, PurgeCandidateGroupSurvives)
     auto remaining_members = DuplicateGroupsOps::getMembersByGroup(*db_manager, group_id);
     ASSERT_EQ(remaining_members.size(), 2); // f1 and f2 are still members in the test DB
 }
+
+// ---- The ejected-files history itself (restore and relocation read it) ----
+
+namespace
+{
+    int addScannedFile(DatabaseManager &db, const std::string &path)
+    {
+        const std::string name = path.substr(path.find_last_of('/') + 1);
+        ScannedFileRow row{0, path, name, "share", name, "{}", 100, std::nullopt, "[]", false, "loc1", "", std::nullopt, std::nullopt, std::nullopt};
+        EXPECT_TRUE(ScannedFilesOps::upsert(db, row));
+        return ScannedFilesOps::getByPath(db, path).value().id;
+    }
+} // namespace
+
+TEST_F(PurgeEjectedErroredTest, HistoryLooksUpByEitherPathAndDeletesOneOrAll)
+{
+    EXPECT_FALSE(EjectedFilesOps::hasAny(*db_manager));
+    EXPECT_FALSE(EjectedFilesOps::getByOriginalPath(*db_manager, "/media/a.jpg").has_value());
+
+    const int a = addScannedFile(*db_manager, "/media/a.jpg");
+    const int b = addScannedFile(*db_manager, "/media/b.jpg");
+    ASSERT_TRUE(EjectedFilesOps::insert(*db_manager, {a, "/media/ejected_x/a.jpg", "/media/a.jpg", "a.jpg", "loc1", ""}));
+    ASSERT_TRUE(EjectedFilesOps::insert(*db_manager, {b, "/media/ejected_x/b.jpg", "/media/b.jpg", "b.jpg", "loc1", ""}));
+    EXPECT_TRUE(EjectedFilesOps::hasAny(*db_manager));
+
+    auto by_original = EjectedFilesOps::getByOriginalPath(*db_manager, "/media/b.jpg");
+    ASSERT_TRUE(by_original.has_value());
+    EXPECT_EQ(by_original->file_id, b);
+    EXPECT_EQ(by_original->ejected_path, "/media/ejected_x/b.jpg");
+    EXPECT_EQ(by_original->original_relative_path, "b.jpg");
+    EXPECT_EQ(by_original->original_location_key, "loc1");
+    EXPECT_FALSE(by_original->ejected_at.empty()) << "the database stamps the time";
+    EXPECT_FALSE(EjectedFilesOps::getByOriginalPath(*db_manager, "/media/ejected_x/b.jpg").has_value())
+        << "the ejected path is not an original path";
+
+    EXPECT_TRUE(EjectedFilesOps::deleteByEjectedPath(*db_manager, "/media/ejected_x/a.jpg"));
+    EXPECT_FALSE(EjectedFilesOps::getByEjectedPath(*db_manager, "/media/ejected_x/a.jpg").has_value());
+    EXPECT_TRUE(EjectedFilesOps::getByEjectedPath(*db_manager, "/media/ejected_x/b.jpg").has_value());
+    EXPECT_TRUE(EjectedFilesOps::deleteByEjectedPath(*db_manager, "/media/ejected_x/never.jpg"))
+        << "deleting a row that is not there is not an error";
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_manager).size(), 1u);
+
+    EXPECT_TRUE(EjectedFilesOps::deleteAll(*db_manager));
+    EXPECT_FALSE(EjectedFilesOps::hasAny(*db_manager));
+    EXPECT_TRUE(EjectedFilesOps::getAll(*db_manager).empty());
+}
+
+// One history row per file: ejecting the same file again replaces its row.
+TEST_F(PurgeEjectedErroredTest, InsertingTheSameFileAgainReplacesItsHistory)
+{
+    const int a = addScannedFile(*db_manager, "/media/a.jpg");
+    ASSERT_TRUE(EjectedFilesOps::insert(*db_manager, {a, "/media/ejected_x/a.jpg", "/media/a.jpg", "a.jpg", "loc1", ""}));
+    ASSERT_TRUE(EjectedFilesOps::insert(*db_manager, {a, "/media/ejected_y/a.jpg", "/media/a.jpg", "a.jpg", "loc1", ""}));
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_manager).size(), 1u);
+    EXPECT_FALSE(EjectedFilesOps::getByEjectedPath(*db_manager, "/media/ejected_x/a.jpg").has_value());
+    EXPECT_TRUE(EjectedFilesOps::getByEjectedPath(*db_manager, "/media/ejected_y/a.jpg").has_value());
+}
+
+TEST_F(PurgeEjectedErroredTest, RemapLocationMovesPathsUnderTheOldRootAndRekeys)
+{
+    const int a = addScannedFile(*db_manager, "/old/root/a.jpg");
+    const int b = addScannedFile(*db_manager, "/old/root/sub/b.jpg");
+    const int c = addScannedFile(*db_manager, "/other/c.jpg");
+    ASSERT_TRUE(EjectedFilesOps::insert(*db_manager, {a, "/old/root/ejected_x/a.jpg", "/old/root/a.jpg", "a.jpg", "loc1", ""}));
+    // The trash sits outside the location: only the original path moves.
+    ASSERT_TRUE(EjectedFilesOps::insert(*db_manager, {b, "/trash/b.jpg", "/old/root/sub/b.jpg", "sub/b.jpg", "loc1", ""}));
+    ASSERT_TRUE(EjectedFilesOps::insert(*db_manager, {c, "/other/ejected_x/c.jpg", "/other/c.jpg", "c.jpg", "loc2", ""}));
+
+    EXPECT_EQ(EjectedFilesOps::remapLocation(*db_manager, "nobody", "loc9", "/old/root", "/new/home"), 0);
+    // Trailing slashes on either root make no difference.
+    EXPECT_EQ(EjectedFilesOps::remapLocation(*db_manager, "loc1", "loc9", "/old/root/", "/new/home/"), 2);
+
+    auto moved = EjectedFilesOps::getByOriginalPath(*db_manager, "/new/home/a.jpg");
+    ASSERT_TRUE(moved.has_value());
+    EXPECT_EQ(moved->ejected_path, "/new/home/ejected_x/a.jpg");
+    EXPECT_EQ(moved->original_location_key, "loc9");
+    EXPECT_EQ(moved->original_relative_path, "a.jpg") << "the relative path does not depend on the root";
+
+    auto outside = EjectedFilesOps::getByOriginalPath(*db_manager, "/new/home/sub/b.jpg");
+    ASSERT_TRUE(outside.has_value());
+    EXPECT_EQ(outside->ejected_path, "/trash/b.jpg");
+    EXPECT_EQ(outside->original_location_key, "loc9");
+
+    auto untouched = EjectedFilesOps::getByOriginalPath(*db_manager, "/other/c.jpg");
+    ASSERT_TRUE(untouched.has_value());
+    EXPECT_EQ(untouched->original_location_key, "loc2");
+    EXPECT_TRUE(EjectedFilesOps::getByLocationKey(*db_manager, "loc1").empty());
+    EXPECT_EQ(EjectedFilesOps::getByLocationKey(*db_manager, "loc9").size(), 2u);
+}

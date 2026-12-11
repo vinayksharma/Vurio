@@ -7,6 +7,8 @@
 #include <thread>
 #include <mutex>
 #include <unistd.h>
+#include <opencv2/core.hpp>
+#include <opencv2/imgcodecs.hpp>
 
 using namespace MediaDedup;
 using namespace MediaDedup::Test;
@@ -16,42 +18,41 @@ class ImageMagickAdapterTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        // Test files from the testset directory
-        std::filesystem::path test_data_path = TestUtils::getTestDataPath();
-        std::filesystem::path test_set_path = test_data_path / "pictures" / "testset";
-        test_files_dir_ = test_set_path.string() + "/";
+        // Real, decodable images written by the fixture into its own
+        // directory. These tests used to read placeholder text files from
+        // the shared test data directory, so they skipped when it was absent
+        // and could not pass when it was present.
+        dir_ = std::filesystem::temp_directory_path() / "vurio_image_magick_adapter_test";
+        std::filesystem::remove_all(dir_);
+        std::filesystem::create_directories(dir_);
+        test_files_dir_ = dir_.string() + "/";
 
-        // Debug: Check if the test file exists
-        std::string test_file = test_files_dir_ + "test.jpg";
-        if (!std::filesystem::exists(test_file))
-        {
-            std::cout << "WARNING: Test file does not exist: " << test_file << std::endl;
-        }
-        else
-        {
-            std::cout << "Test file exists: " << test_file << std::endl;
-        }
+        cv::Mat image(48, 64, CV_8UC3);
+        for (int y = 0; y < image.rows; ++y)
+            for (int x = 0; x < image.cols; ++x)
+                image.at<cv::Vec3b>(y, x) = cv::Vec3b(static_cast<uchar>(x * 4), static_cast<uchar>(y * 5), 128);
+        non_raw_files_ = {"test.jpg", "test.png", "test.tif"};
+        for (const auto &name : non_raw_files_)
+            ASSERT_TRUE(cv::imwrite(test_files_dir_ + name, image)) << name;
 
-        // Debug: Check current working directory
-        char cwd[1024];
-        if (getcwd(cwd, sizeof(cwd)) != nullptr)
-        {
-            std::cout << "Current working directory: " << cwd << std::endl;
-        }
-
-        // Raw image files to test
-        raw_files_ = {
-            "test.arw",
-            "test.cr2",
-            "test.dng"};
-
-        // Non-raw files for error testing
-        non_raw_files_ = {
-            "test.jpg",
-            "test.png",
-            "test.tif"};
+        // No RAW sample ships with the tests: the files of these names in
+        // the shared test data directory are placeholders. A real one can be
+        // dropped there to exercise the RAW path.
+        raw_files_dir_ = (std::filesystem::path(TestUtils::getTestDataPath()) / "pictures" / "testset").string() + "/";
+        raw_files_ = {"test.arw", "test.cr2", "test.dng"};
     }
 
+    void TearDown() override { std::filesystem::remove_all(dir_); }
+
+    // A camera RAW is megabytes; anything this small is a placeholder.
+    static bool isRealRaw(const std::string &path)
+    {
+        std::error_code ec;
+        return std::filesystem::exists(path, ec) && std::filesystem::file_size(path, ec) > 64 * 1024;
+    }
+
+    std::filesystem::path dir_;
+    std::string raw_files_dir_;
     std::string test_files_dir_;
     std::vector<std::string> raw_files_;
     std::vector<std::string> non_raw_files_;
@@ -59,16 +60,13 @@ protected:
 
 TEST_F(ImageMagickAdapterTest, TranscodeToJpeg_WithValidRawFiles_ReturnsTrue)
 {
+    int transcoded = 0;
     for (const auto &filename : raw_files_)
     {
-        std::string file_path = test_files_dir_ + filename;
-
-        // Skip if file doesn't exist
-        if (!std::filesystem::exists(file_path))
-        {
-            GTEST_SKIP() << "Test file not found: " << file_path;
+        std::string file_path = raw_files_dir_ + filename;
+        if (!isRealRaw(file_path))
             continue;
-        }
+        ++transcoded;
 
         std::vector<std::uint8_t> jpeg_data;
         bool result = ImageMagickAdapter::TranscodeToJpeg(file_path, jpeg_data);
@@ -85,6 +83,8 @@ TEST_F(ImageMagickAdapterTest, TranscodeToJpeg_WithValidRawFiles_ReturnsTrue)
             EXPECT_TRUE(is_jpeg) << "Data doesn't appear to be JPEG format for: " << filename;
         }
     }
+    if (transcoded == 0)
+        GTEST_SKIP() << "no real RAW sample in " << raw_files_dir_ << " (only placeholders)";
 }
 
 TEST_F(ImageMagickAdapterTest, TranscodeToJpeg_WithNonRawFiles_ReturnsTrue)
@@ -92,13 +92,7 @@ TEST_F(ImageMagickAdapterTest, TranscodeToJpeg_WithNonRawFiles_ReturnsTrue)
     for (const auto &filename : non_raw_files_)
     {
         std::string file_path = test_files_dir_ + filename;
-
-        // Skip if file doesn't exist
-        if (!std::filesystem::exists(file_path))
-        {
-            GTEST_SKIP() << "Test file not found: " << file_path;
-            continue;
-        }
+        ASSERT_TRUE(std::filesystem::exists(file_path)) << file_path;
 
         std::vector<std::uint8_t> tiff_data;
         bool result = ImageMagickAdapter::TranscodeToJpeg(file_path, tiff_data);
@@ -135,12 +129,8 @@ TEST_F(ImageMagickAdapterTest, TranscodeToJpeg_ThreadSafety_ConcurrentCalls)
     // Test thread safety with concurrent calls
     std::string file_path = test_files_dir_ + "test.jpg";
     
-    // Skip test if file doesn't exist
-    if (!std::filesystem::exists(file_path))
-    {
-        GTEST_SKIP() << "Test file not found: " << file_path;
-    }
-    
+    ASSERT_TRUE(std::filesystem::exists(file_path)) << file_path;
+
     const int num_threads = 4;
     const int calls_per_thread = 5;
     std::vector<std::thread> threads;
@@ -181,11 +171,7 @@ TEST_F(ImageMagickAdapterTest, TranscodeToJpeg_OutputDataIntegrity)
 {
     std::string file_path = test_files_dir_ + "test.jpg";
 
-    // Skip if file doesn't exist
-    if (!std::filesystem::exists(file_path))
-    {
-        GTEST_SKIP() << "Test file not found: " << file_path;
-    }
+    ASSERT_TRUE(std::filesystem::exists(file_path)) << file_path;
 
     std::vector<std::uint8_t> jpeg_data;
     bool result = ImageMagickAdapter::TranscodeToJpeg(file_path, jpeg_data);

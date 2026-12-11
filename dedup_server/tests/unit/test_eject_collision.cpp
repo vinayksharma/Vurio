@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 #include <Poco/File.h>
 #include <Poco/Timestamp.h>
+#include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <sstream>
 #include <filesystem>
@@ -256,3 +258,459 @@ int main(int argc, char **argv) {
     return RUN_ALL_TESTS();
 }
 #endif
+
+// ---------------------------------------------------------------------------
+// The rest of the eject service: what is refused, what follows a moved file
+// in the database, restoring one file at a time, and the two category ejects
+// (errored and ignored files) with their undo.
+// ---------------------------------------------------------------------------
+
+#include <Poco/Data/Session.h>
+#include "database/duplicate_groups_ops.hpp"
+#include "database/image_artifacts_ops.hpp"
+#include "database/preview_cache_ops.hpp"
+#include "database/processing_errors_ops.hpp"
+#include "database/thumbnail_cache_ops.hpp"
+
+namespace
+{
+    namespace fs = std::filesystem;
+    using Poco::Data::Keywords::into;
+    using Poco::Data::Keywords::now;
+    using Poco::Data::Keywords::use;
+
+    class EjectServiceTest : public ::testing::Test
+    {
+    protected:
+        void SetUp() override
+        {
+            root_ = fs::temp_directory_path() /
+                    ("vurio_eject_service_" + std::string(::testing::UnitTest::GetInstance()->current_test_info()->name()));
+            fs::remove_all(root_);
+            media_ = (root_ / "media").string();
+            fs::create_directories(root_ / "media" / "a");
+            fs::create_directories(root_ / "media" / "b");
+
+            db_ = std::make_shared<DatabaseManager>((root_ / "library.sqlite").string());
+            ASSERT_TRUE(db_->initialize());
+            ASSERT_TRUE(UserSettingsOps::ensureTable(*db_));
+            ASSERT_TRUE(ScannedFilesOps::ensureTable(*db_));
+            ASSERT_TRUE(EjectedFilesOps::ensureTable(*db_));
+            ASSERT_TRUE(DuplicateGroupsOps::ensureTables(*db_));
+            ASSERT_TRUE(ImageArtifactsOps::ensureTable(*db_));
+            ASSERT_TRUE(ProcessingErrorsOps::ensureTable(*db_));
+            ASSERT_TRUE(ThumbnailCacheOps::ensureTable(*db_));
+            ASSERT_TRUE(PreviewCacheOps::ensureTable(*db_));
+            ASSERT_TRUE(UserSettingsOps::upsert(*db_, kLocation, media_));
+        }
+
+        void TearDown() override
+        {
+            db_.reset();
+            std::error_code ec;
+            fs::remove_all(root_, ec);
+        }
+
+        // A scanned file under the media root; `processed` as the scan left it.
+        std::string addFile(const std::string &relative, const std::string &content, int processed = 2,
+                            bool on_disk = true, const std::string &location = kLocation)
+        {
+            const std::string path = (fs::path(media_) / relative).string();
+            if (on_disk)
+            {
+                fs::create_directories(fs::path(path).parent_path());
+                std::ofstream(path, std::ios::binary) << content;
+            }
+            ScannedFileRow row;
+            row.file_path = path;
+            row.relative_path = relative;
+            row.file_name = fs::path(relative).filename().string();
+            row.location_key = location;
+            EXPECT_TRUE(ScannedFilesOps::upsert(*db_, row));
+            auto lease = db_->acquireSessionLease();
+            std::string p = path;
+            lease.get() << "UPDATE scanned_files SET processed = ? WHERE file_path = ?", use(processed), use(p), now;
+            return path;
+        }
+
+        int processedOf(const std::string &path)
+        {
+            auto lease = db_->acquireSessionLease();
+            int v = -1000;
+            std::string p = path;
+            lease.get() << "SELECT processed FROM scanned_files WHERE file_path = ?", into(v), use(p), now;
+            return v;
+        }
+
+        int count(const std::string &sql)
+        {
+            auto lease = db_->acquireSessionLease();
+            int n = -1;
+            lease.get() << sql, into(n), now;
+            return n;
+        }
+
+        std::string setting(const std::string &key)
+        {
+            std::string v;
+            return UserSettingsOps::get(*db_, key, v) ? v : std::string();
+        }
+
+        static std::string read(const std::string &path)
+        {
+            std::ifstream in(path, std::ios::binary);
+            std::ostringstream ss;
+            ss << in.rdbuf();
+            return ss.str();
+        }
+
+        static constexpr const char *kLocation = "mediaLocation:one";
+        fs::path root_;
+        std::string media_;
+        std::shared_ptr<DatabaseManager> db_;
+    };
+} // namespace
+
+TEST_F(EjectServiceTest, EjectRefusesWhatItCannotMoveAndSaysWhy)
+{
+    const std::string good = addFile("a/good.jpg", "good");
+    const std::string not_on_disk = addFile("a/vanished.jpg", "", 2, /*on_disk=*/false);
+    const std::string no_location = addFile("a/orphan.jpg", "x", 2, true, "mediaLocation:unknown");
+    const std::string unknown = (fs::path(media_) / "a" / "never-scanned.jpg").string();
+
+    auto r = bulkEject(*db_, {unknown});
+    EXPECT_EQ(r.successCount, 0);
+    EXPECT_EQ(r.failureCount, 1);
+    EXPECT_NE(r.lastError.find("not found in database"), std::string::npos) << r.lastError;
+
+    r = bulkEject(*db_, {no_location});
+    EXPECT_EQ(r.failureCount, 1);
+    EXPECT_NE(r.lastError.find("mediaLocation:unknown"), std::string::npos) << r.lastError;
+    EXPECT_TRUE(fs::exists(no_location));
+
+    r = bulkEject(*db_, {not_on_disk});
+    EXPECT_EQ(r.failureCount, 1);
+    EXPECT_NE(r.lastError.find("does not exist on disk"), std::string::npos) << r.lastError;
+    EXPECT_TRUE(EjectedFilesOps::getAll(*db_).empty());
+
+    // One bad file does not stop the good one in the same request.
+    r = bulkEject(*db_, {not_on_disk, good, unknown});
+    EXPECT_EQ(r.successCount, 1);
+    EXPECT_EQ(r.failureCount, 2);
+    EXPECT_FALSE(fs::exists(good));
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_).size(), 1u);
+}
+
+TEST_F(EjectServiceTest, FilesOnADisconnectedVolumeAreSkippedNotFailed)
+{
+    const std::string offline = "/Volumes/vurio_test_volume_that_is_not_mounted/photo.jpg";
+    auto r = bulkEject(*db_, {offline});
+    EXPECT_EQ(r.skippedUnavailable, 1);
+    EXPECT_EQ(r.failureCount, 0);
+    EXPECT_EQ(r.successCount, 0);
+
+    // The same for a restore whose original home is offline: the ejected
+    // copy stays where it is and its history is kept.
+    const std::string ejected = addFile("ejected_x/photo.jpg", "kept");
+    const int id = ScannedFilesOps::getByPath(*db_, ejected).value().id;
+    ASSERT_TRUE(EjectedFilesOps::insert(*db_, {id, ejected, offline, "photo.jpg", kLocation, ""}));
+    r = bulkUndoEject(*db_, {ejected}, false);
+    EXPECT_EQ(r.skippedUnavailable, 1);
+    EXPECT_EQ(r.failureCount, 0);
+    EXPECT_TRUE(fs::exists(ejected));
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_).size(), 1u);
+}
+
+TEST_F(EjectServiceTest, EverythingRecordedAboutAFileFollowsItOutAndBack)
+{
+    const std::string path = addFile("a/photo.jpg", "pixels");
+    const std::string other = addFile("b/other.jpg", "other");
+    const int id = ScannedFilesOps::getByPath(*db_, path).value().id;
+    const int other_id = ScannedFilesOps::getByPath(*db_, other).value().id;
+    const int group = DuplicateGroupsOps::createGroup(*db_, "EMBEDDING", id, path, 6, "", 0.95);
+    ASSERT_GT(group, 0);
+    ASSERT_TRUE(DuplicateGroupsOps::addMember(*db_, group, id, path, 1.0, 6, "", true));
+    ASSERT_TRUE(DuplicateGroupsOps::addMember(*db_, group, other_id, other, 0.97, 5, "", false));
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, {0, path, "/cache/t.jpg", 256, 0, 1, 1, 1, 1}));
+    ASSERT_TRUE(ProcessingErrorsOps::insertError(*db_, path, ServerMode::EMBEDDING, 5, "note", "test"));
+
+    auto r = bulkEject(*db_, {path});
+    ASSERT_EQ(r.successCount, 1) << r.lastError;
+
+    const std::string folder = setting(std::string("ejectionPath:") + kLocation);
+    ASSERT_FALSE(folder.empty());
+    EXPECT_EQ(fs::path(folder).parent_path().string(), media_) << "the ejection folder lives under the media root";
+    EXPECT_EQ(fs::path(folder).filename().string().rfind("ejected_", 0), 0u);
+    const std::string ejected = (fs::path(folder) / "photo.jpg").string();
+    EXPECT_EQ(read(ejected), "pixels");
+
+    auto row = ScannedFilesOps::getByPath(*db_, ejected);
+    ASSERT_TRUE(row.has_value());
+    EXPECT_EQ(row->id, id) << "the same row, moved";
+    EXPECT_EQ(row->relative_path, fs::path(folder).filename().string() + "/photo.jpg");
+    EXPECT_FALSE(ScannedFilesOps::getByPath(*db_, path).has_value());
+    EXPECT_TRUE(ThumbnailCacheOps::getThumbnail(*db_, ejected, 256).has_value());
+    EXPECT_EQ(count("SELECT COUNT(*) FROM processing_errors WHERE file_path LIKE '%/ejected_%/photo.jpg'"), 1);
+    EXPECT_EQ(count("SELECT COUNT(*) FROM duplicate_members WHERE file_path LIKE '%/ejected_%/photo.jpg'"), 1);
+    EXPECT_EQ(DuplicateGroupsOps::getGroupById(*db_, group).value().representative_file_path, ejected);
+    auto history = EjectedFilesOps::getByEjectedPath(*db_, ejected);
+    ASSERT_TRUE(history.has_value());
+    EXPECT_EQ(history->original_file_path, path);
+    EXPECT_EQ(history->original_relative_path, "a/photo.jpg");
+
+    // Ejecting it again is a no-op that counts as done.
+    r = bulkEject(*db_, {ejected});
+    EXPECT_EQ(r.successCount, 1);
+    EXPECT_EQ(r.failureCount, 0);
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_).size(), 1u);
+
+    // Restore it by naming where it used to be.
+    r = bulkUndoEject(*db_, {path}, false);
+    ASSERT_EQ(r.successCount, 1) << r.lastError;
+    EXPECT_EQ(r.failureCount, 0);
+    EXPECT_EQ(read(path), "pixels");
+    row = ScannedFilesOps::getByPath(*db_, path);
+    ASSERT_TRUE(row.has_value());
+    EXPECT_EQ(row->id, id);
+    EXPECT_EQ(row->relative_path, "a/photo.jpg");
+    EXPECT_TRUE(ThumbnailCacheOps::getThumbnail(*db_, path, 256).has_value());
+    EXPECT_EQ(count("SELECT COUNT(*) FROM processing_errors WHERE file_path LIKE '%/ejected_%'"), 0);
+    EXPECT_EQ(count("SELECT COUNT(*) FROM duplicate_members WHERE file_path LIKE '%/ejected_%'"), 0);
+    EXPECT_EQ(DuplicateGroupsOps::getGroupById(*db_, group).value().representative_file_path, path);
+    EXPECT_TRUE(EjectedFilesOps::getAll(*db_).empty());
+
+    // The folder was emptied, so it and its setting are gone.
+    EXPECT_FALSE(fs::exists(folder));
+    EXPECT_TRUE(setting(std::string("ejectionPath:") + kLocation).empty());
+}
+
+TEST_F(EjectServiceTest, ARecordedEjectionFolderThatWasDeletedIsMadeAgain)
+{
+    const std::string first = addFile("a/one.jpg", "1");
+    const std::string second = addFile("a/two.jpg", "2");
+    ASSERT_EQ(bulkEject(*db_, {first}).successCount, 1);
+    const std::string folder = setting(std::string("ejectionPath:") + kLocation);
+    ASSERT_TRUE(fs::exists(folder));
+
+    // Someone empties the trash folder by hand.
+    fs::remove_all(folder);
+    auto r = bulkEject(*db_, {second});
+    EXPECT_EQ(r.successCount, 1) << r.lastError;
+    EXPECT_EQ(setting(std::string("ejectionPath:") + kLocation), folder) << "the same folder, not a second one";
+    EXPECT_EQ(read((fs::path(folder) / "two.jpg").string()), "2");
+
+    // The first file's copy is gone for good: restoring it fails, forgets
+    // its history, and leaves the other alone.
+    r = bulkUndoEject(*db_, {(fs::path(folder) / "one.jpg").string()}, false);
+    EXPECT_EQ(r.successCount, 0);
+    EXPECT_EQ(r.failureCount, 1);
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_).size(), 1u);
+    EXPECT_TRUE(fs::exists(fs::path(folder) / "two.jpg"));
+}
+
+TEST_F(EjectServiceTest, RestoringSomethingNeverEjectedFailsOnce)
+{
+    const std::string path = addFile("a/photo.jpg", "pixels");
+    auto r = bulkUndoEject(*db_, {path}, false);
+    EXPECT_EQ(r.successCount, 0);
+    EXPECT_EQ(r.failureCount, 1) << "one file asked for, one failure";
+    EXPECT_NE(r.lastError.find("No ejection history"), std::string::npos) << r.lastError;
+    EXPECT_TRUE(fs::exists(path));
+
+    // Mixed request: the known one is restored, the unknown one counted once.
+    ASSERT_EQ(bulkEject(*db_, {path}).successCount, 1);
+    r = bulkUndoEject(*db_, {path, (fs::path(media_) / "a" / "nope.jpg").string()}, false);
+    EXPECT_EQ(r.successCount, 1);
+    EXPECT_EQ(r.failureCount, 1);
+}
+
+TEST_F(EjectServiceTest, AFileStrandedInTheEjectionFolderWithNoHistoryGoesBackToTheRoot)
+{
+    const std::string path = addFile("a/photo.jpg", "pixels");
+    ASSERT_EQ(bulkEject(*db_, {path}).successCount, 1);
+    const std::string folder = setting(std::string("ejectionPath:") + kLocation);
+    const std::string ejected = (fs::path(folder) / "photo.jpg").string();
+    const int id = ScannedFilesOps::getByPath(*db_, ejected).value().id;
+    ASSERT_TRUE(EjectedFilesOps::deleteAll(*db_));
+
+    auto r = bulkUndoEject(*db_, {ejected}, false);
+    ASSERT_EQ(r.successCount, 1) << r.lastError;
+    // Its old sub-folder is not known any more; it lands in the media root.
+    const std::string restored = (fs::path(media_) / "photo.jpg").string();
+    EXPECT_EQ(read(restored), "pixels");
+    auto row = ScannedFilesOps::getByPath(*db_, restored);
+    ASSERT_TRUE(row.has_value());
+    EXPECT_EQ(row->id, id);
+    EXPECT_EQ(row->relative_path, "photo.jpg");
+}
+
+TEST_F(EjectServiceTest, UndoAllRestoresEjectedFilesButNotErroredOrIgnoredOnes)
+{
+    const std::string plain = addFile("a/plain.jpg", "plain");
+    const std::string broken = addFile("a/broken.jpg", "broken", -1);
+    ASSERT_EQ(bulkEject(*db_, {plain}).successCount, 1);
+    ASSERT_EQ(ejectErrored(*db_).successCount, 1);
+    ASSERT_EQ(EjectedFilesOps::getAll(*db_).size(), 2u);
+
+    auto r = bulkUndoEject(*db_, {}, true);
+    EXPECT_EQ(r.successCount, 1);
+    EXPECT_EQ(r.failureCount, 0);
+    EXPECT_TRUE(fs::exists(plain));
+    EXPECT_FALSE(fs::exists(broken)) << "errored files have their own undo";
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_).size(), 1u);
+}
+
+TEST_F(EjectServiceTest, ErroredFilesAreSetAsideAndUndoMakesThemFreshAgain)
+{
+    const std::string fine = addFile("a/fine.jpg", "fine", 2);
+    const std::string bad1 = addFile("a/clash.jpg", "bad one", -1);
+    const std::string bad2 = addFile("b/clash.jpg", "bad two", -7);
+    const std::string ignored = addFile("b/ignored.jpg", "ignored", 3);
+    ASSERT_TRUE(ProcessingErrorsOps::insertError(*db_, bad1, ServerMode::EMBEDDING, 1, "decode failed", "test"));
+    ASSERT_TRUE(ProcessingErrorsOps::insertError(*db_, bad2, ServerMode::EMBEDDING, 7, "decode failed", "test"));
+    const int id1 = ScannedFilesOps::getByPath(*db_, bad1).value().id;
+
+    auto r = ejectErrored(*db_);
+    EXPECT_EQ(r.successCount, 2) << r.lastError;
+    EXPECT_EQ(r.failureCount, 0);
+    EXPECT_TRUE(fs::exists(fine));
+    EXPECT_TRUE(fs::exists(ignored));
+    EXPECT_FALSE(fs::exists(bad1));
+    EXPECT_FALSE(fs::exists(bad2));
+
+    const std::string folder = setting(std::string("ejectionPathErrored:") + kLocation);
+    ASSERT_FALSE(folder.empty());
+    EXPECT_EQ(fs::path(folder).filename().string().rfind("errored_", 0), 0u);
+    EXPECT_TRUE(setting(std::string("ejectionPath:") + kLocation).empty()) << "not the ordinary ejection folder";
+    // Two files of one name: the second gets its own sub-folder, neither is lost.
+    const std::string in1 = (fs::path(folder) / "clash.jpg").string();
+    const std::string in2 = (fs::path(folder) / "clash.jpg_1" / "clash.jpg").string();
+    ASSERT_TRUE(fs::exists(in1));
+    ASSERT_TRUE(fs::exists(in2));
+    std::vector<std::string> contents{read(in1), read(in2)};
+    std::sort(contents.begin(), contents.end());
+    EXPECT_EQ(contents, (std::vector<std::string>{"bad one", "bad two"}));
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_).size(), 2u);
+    EXPECT_EQ(count("SELECT COUNT(*) FROM processing_errors WHERE file_path LIKE '%/errored_%'"), 2);
+    EXPECT_EQ(count("SELECT COUNT(*) FROM scanned_files WHERE file_path LIKE '%/errored_%' AND processed < 0"), 2);
+
+    // Running it again moves nothing more.
+    r = ejectErrored(*db_);
+    EXPECT_EQ(r.successCount, 2);
+    EXPECT_EQ(r.failureCount, 0);
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_).size(), 2u);
+
+    // The ignored undo does not touch errored files.
+    r = undoEjectIgnored(*db_);
+    EXPECT_EQ(r.successCount, 0);
+    EXPECT_FALSE(fs::exists(bad1));
+
+    r = undoEjectErrored(*db_);
+    EXPECT_EQ(r.successCount, 2);
+    EXPECT_EQ(r.failureCount, 0);
+    EXPECT_EQ(read(bad1), "bad one");
+    EXPECT_EQ(read(bad2), "bad two");
+    EXPECT_EQ(ScannedFilesOps::getByPath(*db_, bad1).value().id, id1);
+    EXPECT_EQ(processedOf(bad1), 0) << "back to unprocessed, to be tried again";
+    EXPECT_EQ(processedOf(bad2), 0);
+    EXPECT_EQ(count("SELECT COUNT(*) FROM processing_errors"), 0) << "their errors are cleared";
+    EXPECT_TRUE(EjectedFilesOps::getAll(*db_).empty());
+    EXPECT_FALSE(fs::exists(folder));
+    EXPECT_TRUE(setting(std::string("ejectionPathErrored:") + kLocation).empty());
+    EXPECT_EQ(processedOf(fine), 2);
+}
+
+TEST_F(EjectServiceTest, IgnoredFilesAreSetAsideAndUndoKeepsTheirErrors)
+{
+    const std::string ignored = addFile("a/ignored.jpg", "ignored", 3);
+    const std::string bad = addFile("a/bad.jpg", "bad", -1);
+    ASSERT_TRUE(ProcessingErrorsOps::insertError(*db_, ignored, ServerMode::EMBEDDING, 3, "too small", "test"));
+
+    auto r = ejectIgnored(*db_);
+    EXPECT_EQ(r.successCount, 1) << r.lastError;
+    EXPECT_FALSE(fs::exists(ignored));
+    EXPECT_TRUE(fs::exists(bad));
+    const std::string folder = setting(std::string("ejectionPathIgnored:") + kLocation);
+    ASSERT_FALSE(folder.empty());
+    EXPECT_EQ(fs::path(folder).filename().string().rfind("ignored_", 0), 0u);
+    EXPECT_EQ(read((fs::path(folder) / "ignored.jpg").string()), "ignored");
+
+    r = undoEjectIgnored(*db_);
+    EXPECT_EQ(r.successCount, 1);
+    EXPECT_EQ(read(ignored), "ignored");
+    EXPECT_EQ(processedOf(ignored), 0);
+    EXPECT_EQ(count("SELECT COUNT(*) FROM processing_errors"), 1) << "only the errored undo clears errors";
+    EXPECT_FALSE(fs::exists(folder));
+    EXPECT_TRUE(setting(std::string("ejectionPathIgnored:") + kLocation).empty());
+}
+
+TEST_F(EjectServiceTest, CategoryEjectReportsWhatItCouldNotMove)
+{
+    addFile("a/vanished.jpg", "", -1, /*on_disk=*/false);
+    addFile("a/orphan.jpg", "x", -1, true, "mediaLocation:unknown");
+    const std::string good = addFile("a/good.jpg", "good", -1);
+
+    auto r = ejectErrored(*db_);
+    EXPECT_EQ(r.successCount, 1);
+    EXPECT_EQ(r.failureCount, 2);
+    EXPECT_FALSE(r.lastError.empty());
+    EXPECT_FALSE(fs::exists(good));
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_).size(), 1u);
+
+    // The set-aside copy disappears: undo fails for it and forgets it.
+    fs::remove_all(setting(std::string("ejectionPathErrored:") + kLocation));
+    r = undoEjectErrored(*db_);
+    EXPECT_EQ(r.successCount, 0);
+    EXPECT_EQ(r.failureCount, 1);
+    EXPECT_TRUE(EjectedFilesOps::getAll(*db_).empty());
+
+    // With nothing set aside, both undos are quiet no-ops.
+    r = undoEjectErrored(*db_);
+    EXPECT_EQ(r.successCount + r.failureCount, 0);
+}
+
+TEST_F(VerifiedMoveTest, FailuresLeaveNoHalfWrittenDestination)
+{
+    const std::filesystem::path missing = dir_ / "missing.bin";
+    const std::filesystem::path dest = dir_ / "dest.bin";
+
+    VerifiedMoveResult r = copyFileVerified(missing, dest);
+    EXPECT_FALSE(r.ok);
+    EXPECT_FALSE(r.error.empty());
+    EXPECT_FALSE(std::filesystem::exists(dest));
+
+    r = moveFileVerified(missing, dest);
+    EXPECT_FALSE(r.ok);
+    EXPECT_FALSE(r.wasRename);
+    EXPECT_FALSE(r.error.empty());
+    EXPECT_FALSE(std::filesystem::exists(dest));
+
+    // A destination whose folder does not exist.
+    const std::filesystem::path src = dir_ / "src.bin";
+    { std::ofstream(src) << "data"; }
+    r = copyFileVerified(src, dir_ / "no-such-folder" / "dest.bin");
+    EXPECT_FALSE(r.ok);
+    EXPECT_TRUE(std::filesystem::exists(src)) << "the source is never touched by a failed copy";
+    r = moveFileVerified(src, dir_ / "no-such-folder" / "dest.bin");
+    EXPECT_FALSE(r.ok);
+    EXPECT_TRUE(std::filesystem::exists(src));
+}
+
+TEST_F(VerifiedMoveTest, CopyKeepsTheModificationTimeAndHandlesAnEmptyFile)
+{
+    const std::filesystem::path src = dir_ / "src.bin";
+    const std::filesystem::path dest = dir_ / "dest.bin";
+    { std::ofstream(src) << "data"; }
+    const auto stamp = std::filesystem::file_time_type::clock::now() - std::chrono::hours(48);
+    std::filesystem::last_write_time(src, stamp);
+
+    VerifiedMoveResult r = copyFileVerified(src, dest);
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(std::filesystem::last_write_time(dest), std::filesystem::last_write_time(src));
+
+    const std::filesystem::path empty = dir_ / "empty.bin";
+    { std::ofstream touch(empty); }
+    r = copyFileVerified(empty, dir_ / "empty-copy.bin");
+    ASSERT_TRUE(r.ok) << r.error;
+    EXPECT_EQ(std::filesystem::file_size(dir_ / "empty-copy.bin"), 0u);
+}

@@ -28,16 +28,20 @@ protected:
     {
         SetUpCore();
 
-        // Ensure test files exist (use build-relative test_data path)
-        std::string test_data = MediaDedup::Test::TestUtils::getTestDataPath();
-        std::filesystem::path test_image = std::filesystem::path(test_data) / "pictures" / "testset" / "test.jpg";
-        if (!std::filesystem::exists(test_image))
-            GTEST_SKIP() << "Test image missing: " << test_image.string() << " (add tests/test_data or run copy_test_data)";
+        // The files these tests route are placeholders, not decodable
+        // images (see the note above the processing tests). The fixture
+        // writes them itself: it used to copy one from the shared test data
+        // directory and skip every test when that file was not there.
         std::filesystem::create_directories("/tmp/test_media_processor_files");
-        if (!std::filesystem::exists("/tmp/test_media_processor_files/image1.jpg"))
-            std::filesystem::copy_file(test_image, "/tmp/test_media_processor_files/image1.jpg");
-        if (!std::filesystem::exists("/tmp/test_media_processor_files/image2.png"))
-            std::filesystem::copy_file(test_image, "/tmp/test_media_processor_files/image2.png");
+        for (const char *name : {"image1.jpg", "image2.png"})
+        {
+            const std::string path = std::string("/tmp/test_media_processor_files/") + name;
+            if (!std::filesystem::exists(path))
+            {
+                std::ofstream out(path);
+                out << "dummy JPEG content";
+            }
+        }
     }
 
     // Fixture core without the test-image dependency, reusable by tests that
@@ -565,9 +569,10 @@ TEST_F(MediaProcessorTest, GetAllSupportedMediaExtensions_ReturnsAllConfiguredEx
     EXPECT_TRUE(supported_extensions.find("raw.cr2") != supported_extensions.end());
     EXPECT_TRUE(supported_extensions.find("cr2") != supported_extensions.end());
 
-    // Check for video formats
-    EXPECT_TRUE(supported_extensions.find("mp4") != supported_extensions.end());
-    EXPECT_TRUE(supported_extensions.find("avi") != supported_extensions.end());
+    // Video is not supported: its formats are never offered for scanning,
+    // whatever the configuration says.
+    EXPECT_TRUE(supported_extensions.find("mp4") == supported_extensions.end());
+    EXPECT_TRUE(supported_extensions.find("avi") == supported_extensions.end());
 
     // Check for audio formats
     EXPECT_TRUE(supported_extensions.find("mp3") != supported_extensions.end());

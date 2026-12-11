@@ -12,9 +12,11 @@
 #include <gtest/gtest.h>
 #include <Poco/Data/Session.h>
 #include <Poco/Data/Statement.h>
+#include <algorithm>
 #include <ctime>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "database/database_manager.hpp"
 #include "database/sql_constants.hpp"
@@ -240,4 +242,118 @@ TEST(ThumbnailCacheListEncoding, ParsesSortsAndPicksBestFit)
     auto odd = ThumbnailCacheOps::parseCachedThumbnailList("256:/c/x:y.jpg");
     ASSERT_EQ(odd.size(), 1u);
     EXPECT_EQ(odd[0].path, "/c/x:y.jpg");
+}
+
+// ---- Housekeeping the cache eviction and startup paths rely on ----
+
+TEST_F(ThumbnailCacheOpsTest, CountClearAndAccessTime)
+{
+    ASSERT_TRUE(ThumbnailCacheOps::ensureTable(*db_));
+    EXPECT_EQ(ThumbnailCacheOps::getCount(*db_), 0);
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/media/a.jpg", 256, 0, "/cache/a_256.jpg")));
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/media/a.jpg", 512, 0, "/cache/a_512.jpg")));
+    EXPECT_EQ(ThumbnailCacheOps::getCount(*db_), 2);
+
+    ASSERT_TRUE(ThumbnailCacheOps::updateAccessTime(*db_, "/media/a.jpg", 512, 99));
+    EXPECT_EQ(ThumbnailCacheOps::getThumbnail(*db_, "/media/a.jpg", 512)->last_accessed_at, 99);
+    EXPECT_EQ(ThumbnailCacheOps::getThumbnail(*db_, "/media/a.jpg", 256)->last_accessed_at, 3)
+        << "only the size that was read is touched";
+
+    EXPECT_TRUE(ThumbnailCacheOps::clearCache(*db_));
+    EXPECT_EQ(ThumbnailCacheOps::getCount(*db_), 0);
+    EXPECT_TRUE(ThumbnailCacheOps::clearCache(*db_)) << "clearing an empty cache is not an error";
+}
+
+TEST_F(ThumbnailCacheOpsTest, LruPathsComeOldestFirstAndDeleteByCachedPathRemovesOnlyThose)
+{
+    ASSERT_TRUE(ThumbnailCacheOps::ensureTable(*db_));
+    const int64_t accessed[] = {50, 10, 30, 20};
+    for (int i = 0; i < 4; ++i)
+    {
+        auto r = record("/media/" + std::to_string(i) + ".jpg", 256, 0, "/cache/" + std::to_string(i) + ".jpg");
+        r.last_accessed_at = accessed[i];
+        ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, r));
+    }
+
+    auto lru = ThumbnailCacheOps::lruCachedPaths(*db_, 2);
+    ASSERT_EQ(lru.size(), 2u);
+    EXPECT_EQ(lru[0], "/cache/1.jpg");
+    EXPECT_EQ(lru[1], "/cache/3.jpg");
+    EXPECT_EQ(ThumbnailCacheOps::lruCachedPaths(*db_, 100).size(), 4u);
+    EXPECT_TRUE(ThumbnailCacheOps::lruCachedPaths(*db_, 0).empty());
+
+    EXPECT_TRUE(ThumbnailCacheOps::deleteByCachedPaths(*db_, {})) << "nothing to delete is a success";
+    EXPECT_EQ(rowCount(), 4);
+    EXPECT_TRUE(ThumbnailCacheOps::deleteByCachedPaths(*db_, lru));
+    EXPECT_EQ(rowCount(), 2);
+    EXPECT_FALSE(ThumbnailCacheOps::getThumbnail(*db_, "/media/1.jpg", 256).has_value());
+    EXPECT_TRUE(ThumbnailCacheOps::getThumbnail(*db_, "/media/0.jpg", 256).has_value());
+    EXPECT_TRUE(ThumbnailCacheOps::deleteByCachedPaths(*db_, {"/cache/not-there.jpg"}));
+    EXPECT_EQ(rowCount(), 2);
+}
+
+// More paths than one statement takes: the delete runs in chunks of 500.
+TEST_F(ThumbnailCacheOpsTest, DeleteByCachedPathsHandlesMoreThanOneChunk)
+{
+    ASSERT_TRUE(ThumbnailCacheOps::ensureTable(*db_));
+    std::vector<std::string> doomed;
+    for (int i = 0; i < 1203; ++i)
+    {
+        std::string cached = "/cache/bulk_" + std::to_string(i) + ".jpg";
+        ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/media/bulk_" + std::to_string(i) + ".jpg", 256, 0, cached)));
+        if (i != 600)
+            doomed.push_back(cached);
+    }
+    ASSERT_EQ(rowCount(), 1203);
+    EXPECT_TRUE(ThumbnailCacheOps::deleteByCachedPaths(*db_, doomed));
+    EXPECT_EQ(rowCount(), 1);
+    EXPECT_TRUE(ThumbnailCacheOps::getThumbnail(*db_, "/media/bulk_600.jpg", 256).has_value());
+}
+
+TEST_F(ThumbnailCacheOpsTest, DeleteStaleEntriesRemovesOnlyRowsOlderThanTheCutoff)
+{
+    ASSERT_TRUE(ThumbnailCacheOps::ensureTable(*db_));
+    const int64_t modified[] = {100, 200, 300};
+    for (int i = 0; i < 3; ++i)
+    {
+        auto r = record("/media/s" + std::to_string(i) + ".jpg", 256, 0, "/cache/s" + std::to_string(i) + ".jpg");
+        r.source_modified_at = modified[i];
+        ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, r));
+    }
+    EXPECT_EQ(ThumbnailCacheOps::deleteStaleEntries(*db_, 100), 0) << "the cutoff itself is not stale";
+    EXPECT_EQ(rowCount(), 3);
+    EXPECT_EQ(ThumbnailCacheOps::deleteStaleEntries(*db_, 250), 2);
+    EXPECT_EQ(rowCount(), 1);
+    EXPECT_TRUE(ThumbnailCacheOps::getThumbnail(*db_, "/media/s2.jpg", 256).has_value());
+    EXPECT_EQ(ThumbnailCacheOps::deleteStaleEntries(*db_, 250), 0);
+}
+
+TEST_F(ThumbnailCacheOpsTest, UpdateCacheLocationRewritesOnlyPathsUnderTheOldBase)
+{
+    ASSERT_TRUE(ThumbnailCacheOps::ensureTable(*db_));
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/media/a.jpg", 256, 0, "/old/cache/ab/a.jpg")));
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/media/b.jpg", 256, 0, "/elsewhere/b.jpg")));
+
+    EXPECT_TRUE(ThumbnailCacheOps::updateCacheLocation(*db_, "/old/cache", "/new/place"));
+    EXPECT_EQ(ThumbnailCacheOps::getThumbnail(*db_, "/media/a.jpg", 256)->cached_path, "/new/place/ab/a.jpg");
+    EXPECT_EQ(ThumbnailCacheOps::getThumbnail(*db_, "/media/b.jpg", 256)->cached_path, "/elsewhere/b.jpg");
+}
+
+// A size-0 row is a poisoned entry from an old build; startup removes the
+// rows and hands back their files so the caller can delete them.
+TEST_F(ThumbnailCacheOpsTest, PurgeSizeZeroReturnsTheirFilesAndLeavesTheRest)
+{
+    ASSERT_TRUE(ThumbnailCacheOps::ensureTable(*db_));
+    EXPECT_TRUE(ThumbnailCacheOps::purgeSizeZeroThumbnails(*db_).empty());
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/media/a.jpg", 0, 0, "/cache/a_0.jpg")));
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/media/b.jpg", 0, 0, "/cache/b_0.jpg")));
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/media/a.jpg", 256, 0, "/cache/a_256.jpg")));
+
+    auto purged = ThumbnailCacheOps::purgeSizeZeroThumbnails(*db_);
+    std::sort(purged.begin(), purged.end());
+    ASSERT_EQ(purged.size(), 2u);
+    EXPECT_EQ(purged[0], "/cache/a_0.jpg");
+    EXPECT_EQ(purged[1], "/cache/b_0.jpg");
+    EXPECT_EQ(rowCount(), 1);
+    EXPECT_TRUE(ThumbnailCacheOps::purgeSizeZeroThumbnails(*db_).empty());
 }

@@ -335,8 +335,12 @@ namespace MediaDedup::Test
 
     void TestUtils::cleanupTestEnvironment()
     {
-        // Clean up test files and directories
-        deleteDirectory(getTestDataPath());
+        // The test data directory is shared by the whole binary (sample
+        // images, config files, databases other suites keep there), so it is
+        // NOT deleted here. Deleting it after every test of one fixture left
+        // every later suite that needs a sample file skipping itself, which
+        // is how the media processor and ImageMagick adapter tests went
+        // unrun in full-suite runs.
 
         // Unset test environment variables
         setEnvironmentVariable("TEST_MODE", "");
