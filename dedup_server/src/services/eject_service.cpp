@@ -421,9 +421,9 @@ namespace MediaDedup
                 }
             }
 
-            if (histories.size() != filePaths.size() && !undoAll) {
-                failure_count += static_cast<int>(filePaths.size() - histories.size());
-            }
+            // Each path with no history was already counted in the loop
+            // above. A second count here used to report every such file as
+            // two failures.
 
             struct UndoStaged {
                 bool dest_exists;

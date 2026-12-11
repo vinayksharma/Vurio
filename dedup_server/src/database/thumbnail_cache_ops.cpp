@@ -325,19 +325,14 @@ namespace MediaDedup
         {
             auto lease = db.acquireSessionLease();
             Session &sess = lease.get();
-            Statement stmt(sess);
-
             int64_t ts = before_timestamp;
 
-            stmt << std::string(SQL::kSelectStaleThumbnails), use(ts);
-
-            // Count how many will be deleted
+            // Count, then delete. (This used to run the SELECT twice and
+            // delete nothing, always reporting 0.)
             int count = 0;
-            stmt.execute();
-
-            // Now delete them
-            Statement delete_stmt(sess);
-            delete_stmt << std::string(SQL::kSelectStaleThumbnails), use(ts);
+            sess << "SELECT COUNT(*) FROM thumbnail_cache WHERE source_modified_at < ?", into(count), use(ts), now;
+            if (count > 0)
+                sess << "DELETE FROM thumbnail_cache WHERE source_modified_at < ?", use(ts), now;
 
             Poco::Logger::get("ThumbnailCacheOps").information("Deleted %d stale thumbnail entries", count);
             return count;

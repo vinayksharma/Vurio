@@ -226,6 +226,10 @@ namespace MediaDedup
                     // For thumbnails, we should delete the physical file too
                     Poco::Data::Statement sel_thumbs(sess);
                     sel_thumbs << "SELECT cached_path FROM thumbnail_cache WHERE source_path NOT IN (SELECT file_path FROM scanned_files)";
+                    // The statement must run before its rows are read: it
+                    // never did, so no orphaned thumbnail file was deleted
+                    // and the count reported was always 0.
+                    sel_thumbs.execute();
                     Poco::Data::RecordSet rs(sel_thumbs);
                     int thumbs_removed = 0;
                     bool more = rs.moveFirst();

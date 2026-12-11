@@ -164,17 +164,14 @@ namespace MediaDedup
         {
             auto lease = db.acquireSessionLease();
             Session &sess = lease.get();
-            Statement stmt(sess);
-
             int64_t ts = before_timestamp;
 
-            stmt << std::string(SQL::kSelectStalePreviews), use(ts);
-
+            // Count, then delete. (This used to run the SELECT twice and
+            // delete nothing, always reporting 0.)
             int count = 0;
-            stmt.execute();
-
-            Statement delete_stmt(sess);
-            delete_stmt << std::string(SQL::kSelectStalePreviews), use(ts);
+            sess << "SELECT COUNT(*) FROM preview_cache WHERE source_modified_at < ?", into(count), use(ts), now;
+            if (count > 0)
+                sess << "DELETE FROM preview_cache WHERE source_modified_at < ?", use(ts), now;
 
             Poco::Logger::get("PreviewCacheOps").information("Deleted %d stale preview entries", count);
             return count;
