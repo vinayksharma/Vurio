@@ -689,7 +689,33 @@ namespace MediaDedup
             logger.trace("Starting execution of task " + std::to_string(static_cast<unsigned long long>(id)) + " for type '" + safe_type + "'");
             try
             {
-                startOnPool(*runnable);
+                // A worker calls onTaskFinished() -> schedule() from inside
+                // run(), so Poco still counts it busy until run() returns.
+                // With a small pool two back-to-back finishers can hold
+                // every Poco thread in that tail at once and the start
+                // throws. If other tasks are running, one of them finishing
+                // reschedules; if this would be the ONLY running task,
+                // nothing ever calls schedule() again and the queue stalls
+                // until the next submit. Those tail threads go idle within
+                // microseconds and never take mutex_, so wait them out.
+                const bool sole_runner = (running_total_ == 1);
+                for (int attempt = 0;; ++attempt)
+                {
+                    try
+                    {
+                        startOnPool(*runnable);
+                        break;
+                    }
+                    catch (const Poco::NoThreadAvailableException &)
+                    {
+                        if (!sole_runner || attempt >= 100)
+                            throw;
+                        if (attempt < 10)
+                            std::this_thread::yield();
+                        else
+                            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                }
                 tasksStarted++;
                 task_started_in_pass = true;
 
