@@ -1,5 +1,6 @@
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/drivers.hpp"
+#include "adjustments/masks.hpp"
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -74,6 +75,34 @@ namespace MediaDedup::Adjustments
             return j;
         }
 
+        // A mask component's params always carry their version. The client
+        // writes it (its editors encode every section with one); a recipe's
+        // mask usually leaves it out. Without this the chain a recipe was
+        // applied with and the same chain committed again by the client
+        // (mute, then unmute) hashed to two revisions, and a RAW was
+        // developed and rendered twice for one look.
+        nlohmann::json canonicalMask(const nlohmann::json &mask)
+        {
+            nlohmann::json m = canonicalValues(mask);
+            if (!m.is_object() || !m.contains("components") || !m["components"].is_array())
+                return m;
+            for (auto &component : m["components"])
+            {
+                if (!component.is_object())
+                    continue;
+                if (!component.contains("params"))
+                    component["params"] = nlohmann::json::object();
+                auto &params = component["params"];
+                if (!params.is_object() || params.contains("version"))
+                    continue;
+                const MaskSource *source = component.contains("source") && component["source"].is_string()
+                                               ? MaskRegistry::instance().find(component["source"].get<std::string>())
+                                               : nullptr;
+                params["version"] = source ? source->descriptor().version : 1;
+            }
+            return m;
+        }
+
         bool nodeEnabled(const nlohmann::json &node)
         {
             return !(node.contains("enabled") && node["enabled"].is_boolean() && !node["enabled"].get<bool>());
@@ -104,6 +133,10 @@ namespace MediaDedup::Adjustments
             c["tool"] = node.value("tool", std::string());
             if (node.contains("params"))
                 c["params"] = canonicalValues(node["params"]);
+            else if (node.contains("lanes"))
+                // A split has no params of its own: a recipe leaves the key
+                // out, the client writes an empty object. One look, one text.
+                c["params"] = nlohmann::json::object();
             if (node.contains("blend") && node["blend"].is_string() && node["blend"].get<std::string>() != "normal")
                 c["blend"] = node["blend"];
             if (node.contains("strength") && node["strength"].is_number())
@@ -121,7 +154,7 @@ namespace MediaDedup::Adjustments
                         continue;
                     nlohmann::json l = nlohmann::json::object();
                     if (lane.contains("mask"))
-                        l["mask"] = canonicalValues(lane["mask"]);
+                        l["mask"] = canonicalMask(lane["mask"]);
                     l["steps"] = canonicalChainArray(lane.value("steps", nlohmann::json::array()));
                     if (lane.contains("merge"))
                         l["merge"] = canonicalValues(lane["merge"]);

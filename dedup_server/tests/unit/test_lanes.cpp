@@ -427,6 +427,37 @@ TEST(LaneTest, DocumentShapeIdsIdentityAndCanonicalCoverLanes)
     EXPECT_NE(error.find("duplicate"), std::string::npos);
 }
 
+// A recipe's mask leaves the params version out; the client writes it when
+// it commits the same chain again (mute, then unmute). Both are one look and
+// must be one revision, or the full-size render runs twice.
+TEST(LaneTest, MaskParamsVersionDoesNotChangeTheRevision)
+{
+    auto doc = [](const std::string &mask_params) {
+        AdjustmentDocument d;
+        std::string error;
+        EXPECT_TRUE(AdjustmentDocument::parse(R"({"format":"vurio-adjustments","version":2,"chain":[
+            {"tool":"split","lanes":[{"mask":{"components":[{"source":"luminance")" + mask_params + R"(}]},
+              "steps":[{"tool":"exposure","params":{"version":1,"ev":0.5}}]}]}]})", d, error)) << error;
+        return d;
+    };
+    const uint32_t from_recipe = doc(R"(,"params":{"lo":0.0,"hi":0.35,"knee":0.3})").revision();
+    const uint32_t from_client = doc(R"(,"params":{"lo":0,"hi":0.35,"knee":0.3,"version":1})").revision();
+    EXPECT_EQ(from_recipe, from_client);
+    EXPECT_NE(from_recipe, doc(R"(,"params":{"lo":0,"hi":0.5,"knee":0.3,"version":1})").revision())
+        << "a different mask is still a different look";
+    EXPECT_EQ(doc("").canonicalChain(), doc(R"(,"params":{"version":1})").canonicalChain())
+        << "a component with no params is the one the client writes with only a version";
+
+    // The client also writes an empty params object on the split itself.
+    AdjustmentDocument bare, with_params;
+    std::string error;
+    ASSERT_TRUE(AdjustmentDocument::parse(R"({"format":"vurio-adjustments","version":2,"chain":[
+        {"tool":"split","lanes":[{"steps":[{"tool":"exposure","params":{"version":1,"ev":0.5}}]}]}]})", bare, error)) << error;
+    ASSERT_TRUE(AdjustmentDocument::parse(R"({"format":"vurio-adjustments","version":2,"chain":[
+        {"tool":"split","params":{},"lanes":[{"steps":[{"tool":"exposure","params":{"version":1,"ev":0.5}}]}]}]})", with_params, error)) << error;
+    EXPECT_EQ(bare.revision(), with_params.revision());
+}
+
 TEST(LaneTest, SoloAndOverlayViews)
 {
     json mask = {{"components", json::array({{{"source", "luminance"}, {"params", {{"lo", 0.4}, {"hi", 1.0}, {"knee", 0.05}}}}})}};
