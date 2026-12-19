@@ -10,6 +10,11 @@
 #include <memory>
 #include <mutex>
 #include <opencv2/imgproc.hpp>
+// OpenCV 5 moved the 2D geometry functions (rotation / perspective matrices,
+// distance types) out of imgproc.
+#if __has_include(<opencv2/geometry.hpp>)
+#include <opencv2/geometry.hpp>
+#endif
 
 #if defined(HAVE_ONNXRUNTIME)
 #include <onnxruntime/core/session/onnxruntime_cxx_api.h>

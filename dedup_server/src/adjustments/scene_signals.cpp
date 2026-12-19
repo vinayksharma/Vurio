@@ -93,7 +93,8 @@ namespace MediaDedup::Adjustments
             // Immerkær: sigma = sqrt(pi/2) / 6 · mean |L * [1 −2 1; −2 4 −2; 1 −2 1]|
             cv::Mat l, response;
             cv::transform(gamma, l, cv::Matx13f(0.0722f, 0.7152f, 0.2126f));
-            const cv::Mat kernel = (cv::Mat_<float>(3, 3) << 1, -2, 1, -2, 4, -2, 1, -2, 1);
+            // Matx, not the Mat_ comma initializer: OpenCV 5 dropped the latter.
+            const cv::Mat kernel(cv::Matx33f(1, -2, 1, -2, 4, -2, 1, -2, 1));
             cv::filter2D(l, response, CV_32F, kernel, cv::Point(-1, -1), 0, cv::BORDER_REFLECT);
             const double sigma = std::sqrt(CV_PI / 2.0) / 6.0 * cv::mean(cv::abs(response))[0];
             out.values[kNoise] = clamp01(sigma / 0.04);

@@ -2,6 +2,11 @@
 #include <algorithm>
 #include <cmath>
 #include <opencv2/imgproc.hpp>
+// OpenCV 5 moved the 2D geometry functions (rotation / perspective matrices,
+// distance types) out of imgproc.
+#if __has_include(<opencv2/geometry.hpp>)
+#include <opencv2/geometry.hpp>
+#endif
 
 namespace MediaDedup::Adjustments
 {
