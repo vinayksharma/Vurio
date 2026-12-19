@@ -362,7 +362,7 @@ TEST_F(RecipeStoreTest, AnArchivedRecipeIsKeptAndCanBeRestored)
     std::string film_id, mono_id;
     for (const auto &row : store.list())
     {
-        if (row.name == "CineStill 800T") film_id = row.id;
+        if (row.name == "Cine Tungsten 800") film_id = row.id;
         if (row.name == "Mono, red filter") mono_id = row.id;
     }
     ASSERT_EQ(store.setArchived(film_id, true).outcome, RecipeStore::Outcome::Ok);
@@ -415,7 +415,7 @@ TEST_F(RecipeStoreTest, StarterRecipesAreOfferedToALibraryOnce)
     for (const auto &row : store.list())
     {
         EXPECT_TRUE(store.validate(row.chain).ok) << row.name;
-        if (row.name == "CineStill 800T")
+        if (row.name == "Cine Tungsten 800")
         {
             film = true;
             EXPECT_NE(row.chain.find("\"linear_add\""), std::string::npos) << "halation lanes";
@@ -427,7 +427,7 @@ TEST_F(RecipeStoreTest, StarterRecipesAreOfferedToALibraryOnce)
     std::string film_id, mono_id;
     for (const auto &row : store.list())
     {
-        if (row.name == "CineStill 800T") film_id = row.id;
+        if (row.name == "Cine Tungsten 800") film_id = row.id;
         if (row.name == "Mono, red filter") mono_id = row.id;
     }
     const std::string older = R"([{"tool":"grain","params":{"version":1,"amount":0.1}}])";
@@ -452,6 +452,26 @@ TEST_F(RecipeStoreTest, StarterRecipesAreOfferedToALibraryOnce)
     EXPECT_EQ(json::parse(store.get(mono_id)->chain)[0]["tool"], "grain") << "the user's version is kept";
     ASSERT_TRUE(store.update(mono_id, "", "", true, R"([{"tool":"monochrome","params":{"version":1,"preset":"red_filter"}}])").outcome == RecipeStore::Outcome::Ok);
 
+    // A starter that shipped under another name, or with another tooltip,
+    // is brought up to date in place rather than offered a second time.
+    {
+        auto row = RecipesOps::get(*db_, film_id);
+        row->name = "CineStill 800T";
+        row->description = "As an older build described it.";
+        ASSERT_TRUE(RecipesOps::update(*db_, *row));
+        std::string listed;
+        ASSERT_TRUE(UserSettingsOps::get(*db_, RecipeStore::kBuiltinsSeededKey, listed));
+        json names = json::parse(listed), old_names = json::array();
+        for (const auto &n : names)
+            old_names.push_back(n == "Cine Tungsten 800" ? json("CineStill 800T") : n);
+        ASSERT_TRUE(UserSettingsOps::upsert(*db_, RecipeStore::kBuiltinsSeededKey, old_names.dump()));
+    }
+    EXPECT_EQ(store.seedBuiltins(), 0);
+    EXPECT_EQ(store.list().size(), 4u);
+    EXPECT_EQ(store.get(film_id)->name, "Cine Tungsten 800");
+    EXPECT_EQ(store.get(film_id)->description.rfind("Tungsten cinema film", 0), 0u);
+    EXPECT_EQ(store.get(film_id)->updated_at, store.get(film_id)->created_at);
+
     // A starter the user deleted stays deleted.
     for (const auto &row : store.list())
         if (row.name == "Soft contrast")
@@ -470,7 +490,7 @@ TEST_F(RecipeStoreTest, ALibraryFromBeforeTheListGetsOnlyTheNewStarters)
     ASSERT_EQ(store.list().size(), 2u);
     bool film = false;
     for (const auto &row : store.list())
-        film = film || row.name == "CineStill 800T";
+        film = film || row.name == "Cine Tungsten 800";
     EXPECT_TRUE(film);
     EXPECT_EQ(store.seedBuiltins(), 0);
 }

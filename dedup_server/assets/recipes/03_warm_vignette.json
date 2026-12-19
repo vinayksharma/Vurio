@@ -4,7 +4,7 @@
   "recipes": [
     {
       "name": "Warm vignette",
-      "description": "A warmer balance and a soft dark edge.",
+      "description": "Warmer tones, soft dark edges.",
       "chain": [
         {"tool": "white_balance", "params": {"version": 2, "temperature": 0.07, "tint": 0.0}},
         {

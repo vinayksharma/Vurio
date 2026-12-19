@@ -56,6 +56,18 @@ namespace MediaDedup::Adjustments
             std::string chain;
         };
 
+        // Starters that shipped under another name. A library that was
+        // offered the old name is not offered the new one as well: its row,
+        // if still as shipped, is renamed in place.
+        struct RenamedStarter
+        {
+            const char *from;
+            const char *to;
+        };
+        const RenamedStarter kRenamedStarters[] = {
+            {"CineStill 800T", "Cine Tungsten 800"},
+        };
+
         const std::vector<Starter> &builtinStarters()
         {
             static const std::vector<Starter> starters = [] {
@@ -731,6 +743,19 @@ namespace MediaDedup::Adjustments
         }
         else if (RecipesOps::count(*d) > 0)
             offered = {"Mono, red filter", "Soft contrast", "Warm vignette"};
+        for (const RenamedStarter &r : kRenamedStarters)
+        {
+            if (!offered.count(r.from) || !offered.insert(r.to).second)
+                continue;
+            auto row = RecipesOps::getByName(*d, r.from);
+            if (row && row->source == "builtin" && row->updated_at == row->created_at &&
+                !RecipesOps::getByName(*d, r.to))
+            {
+                row->name = r.to;
+                if (RecipesOps::update(*d, *row)) // updated_at stays: still untouched by the user
+                    log().information("Starter recipe '%s' renamed to '%s'", std::string(r.from), std::string(r.to));
+            }
+        }
         int seeded = 0;
         for (const Starter &s : starters)
         {
@@ -743,7 +768,8 @@ namespace MediaDedup::Adjustments
                 nlohmann::json chain;
                 std::string error;
                 if (row && row->source == "builtin" && row->updated_at == row->created_at &&
-                    parseChain(s.chain, chain, error) && contentHash(chain) != row->content_hash &&
+                    parseChain(s.chain, chain, error) &&
+                    (contentHash(chain) != row->content_hash || row->description != s.description) &&
                     validate(s.chain).ok)
                 {
                     nlohmann::json ready = prepared(chain, true);

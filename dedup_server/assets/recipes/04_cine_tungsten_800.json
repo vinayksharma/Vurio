@@ -3,8 +3,8 @@
   "version": 1,
   "recipes": [
     {
-      "name": "CineStill 800T",
-      "description": "In the style of CineStill 800T: a cool tungsten balance, teal shadows, a soft shoulder, grain, and red halation around light sources. Built from ordinary tools; grain, balance and noise cleaning follow the scene, and every step can be adjusted.",
+      "name": "Cine Tungsten 800",
+      "description": "Tungsten cinema film at night: cool balance, teal shadows, grain, red halos around lights.",
       "chain": [
         {
           "tool": "denoise",
