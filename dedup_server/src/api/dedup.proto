@@ -1159,3 +1159,113 @@ message SetEditsRootResponse {
   int32 failed = 4;
   string conflicting_location = 5; // set when refused as shared/nested
 }
+
+// ---------------------------------------------------------
+// Catalogue Service (CAT-2, docs/todo_catalogue.md)
+// ---------------------------------------------------------
+// A catalogue is one folder holding a library's database, its caches and
+// the photos imported into it. A server runs on exactly one; an action
+// that changes which, or that needs the open catalogue's database closed,
+// answers with `restarting` and the server then starts again on its own.
+// The client waits for it the way it waits for a server at launch.
+service CatalogueService {
+  rpc ListCatalogues(Empty) returns (CatalogueList);
+  rpc GetCurrentCatalogue(Empty) returns (CurrentCatalogue);
+  rpc CreateCatalogue(CreateCatalogueRequest) returns (CatalogueActionResponse);
+  rpc OpenCatalogue(CatalogueIdRequest) returns (CatalogueActionResponse);
+  rpc SetDefaultCatalogue(CatalogueIdRequest) returns (CatalogueActionResponse);
+  // The name is also the folder's name: the folder is renamed with it.
+  rpc RenameCatalogue(RenameCatalogueRequest) returns (CatalogueActionResponse);
+  // To <parent>/<name>.
+  rpc MoveCatalogue(MoveCatalogueRequest) returns (CatalogueActionResponse);
+  // Database, caches and everything else go; imported photos never do
+  // (kept_folder says where they are).
+  rpc DeleteCatalogue(CatalogueIdRequest) returns (CatalogueActionResponse);
+  // The catalogue's folder is somewhere else now.
+  rpc LocateCatalogue(LocateCatalogueRequest) returns (CatalogueActionResponse);
+  // CAT-4: what a drop onto the app does, one choice for the whole drop.
+  // Import copies the photos into <catalogue>/vurio/<yyyy-mm-dd>/ (the day
+  // taken, else the day the file was created); the originals stay as they
+  // are. Link leaves them in place: a file is linked into the catalogue's
+  // "linked" location, a folder becomes a location of its own.
+  rpc AddToCatalogue(AddToCatalogueRequest) returns (AddToCatalogueResponse);
+}
+
+message AddToCatalogueRequest {
+  repeated string paths = 1;  // files and folders
+  bool link = 2;              // false = import
+}
+
+message AddToCatalogueResponse {
+  bool success = 1;           // false: nothing was done (error_message)
+  string error_message = 2;
+  int32 imported = 3;
+  int32 linked = 4;           // files
+  int32 folders_linked = 5;   // folders now scanned as locations
+  int32 already_present = 6;  // the same photo, or folder, was there already
+  repeated string skipped = 7;  // not a kind of file the catalogue takes
+  repeated string failed = 8;   // "path: reason"
+  string destination = 9;     // import: <catalogue>/vurio
+}
+
+message Catalogue {
+  string id = 1;
+  string name = 2;
+  string path = 3;            // its folder
+  int64 created_at = 4;
+  int64 last_opened_at = 5;
+  bool current = 6;           // open in this server
+  bool available = 7;         // its folder is there and holds this catalogue
+  bool is_default = 8;        // the one a launch opens
+}
+
+message CatalogueList {
+  repeated Catalogue catalogues = 1;
+  string default_parent = 2;  // where a new one goes unless the user picks a place
+}
+
+message CurrentCatalogue {
+  // False: the catalogue below could not be opened and the server runs on
+  // an empty stand-in. `problem` is one of unknown, missing,
+  // not_a_catalogue, wrong_catalogue, in_use, unusable; `detail` is a
+  // sentence for the user.
+  bool open = 1;
+  string problem = 2;
+  string detail = 3;
+  Catalogue catalogue = 4;
+  // Something asked for before the last restart did not work out. Shown once.
+  string notice = 5;
+}
+
+message CreateCatalogueRequest {
+  string name = 1;
+  string parent = 2;          // empty = the default parent
+}
+
+message CatalogueIdRequest {
+  string id = 1;
+}
+
+message RenameCatalogueRequest {
+  string id = 1;
+  string name = 2;
+}
+
+message MoveCatalogueRequest {
+  string id = 1;
+  string parent = 2;
+}
+
+message LocateCatalogueRequest {
+  string id = 1;
+  string folder = 2;
+}
+
+message CatalogueActionResponse {
+  bool success = 1;
+  string error_message = 2;
+  Catalogue catalogue = 3;
+  bool restarting = 4;
+  string kept_folder = 5;     // delete: where the imported photos still are
+  int32 kept_files = 6;
+}

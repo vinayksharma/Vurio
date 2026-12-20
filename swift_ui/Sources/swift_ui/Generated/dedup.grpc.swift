@@ -5593,6 +5593,768 @@ internal enum Vurio_Dedup_PreviewServiceClientMetadata {
 }
 
 /// ---------------------------------------------------------
+/// Catalogue Service (CAT-2, docs/todo_catalogue.md)
+/// ---------------------------------------------------------
+/// A catalogue is one folder holding a library's database, its caches and
+/// the photos imported into it. A server runs on exactly one; an action
+/// that changes which, or that needs the open catalogue's database closed,
+/// answers with `restarting` and the server then starts again on its own.
+/// The client waits for it the way it waits for a server at launch.
+///
+/// Usage: instantiate `Vurio_Dedup_CatalogueServiceClient`, then call methods of this protocol to make API calls.
+internal protocol Vurio_Dedup_CatalogueServiceClientProtocol: GRPCClient {
+  var serviceName: String { get }
+  var interceptors: Vurio_Dedup_CatalogueServiceClientInterceptorFactoryProtocol? { get }
+
+  func listCatalogues(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_CatalogueList>
+
+  func getCurrentCatalogue(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_CurrentCatalogue>
+
+  func createCatalogue(
+    _ request: Vurio_Dedup_CreateCatalogueRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_CreateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func openCatalogue(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func setDefaultCatalogue(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func renameCatalogue(
+    _ request: Vurio_Dedup_RenameCatalogueRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_RenameCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func moveCatalogue(
+    _ request: Vurio_Dedup_MoveCatalogueRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_MoveCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func deleteCatalogue(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func locateCatalogue(
+    _ request: Vurio_Dedup_LocateCatalogueRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_LocateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func addToCatalogue(
+    _ request: Vurio_Dedup_AddToCatalogueRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_AddToCatalogueRequest, Vurio_Dedup_AddToCatalogueResponse>
+}
+
+extension Vurio_Dedup_CatalogueServiceClientProtocol {
+  internal var serviceName: String {
+    return "vurio.dedup.CatalogueService"
+  }
+
+  /// Unary call to ListCatalogues
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to ListCatalogues.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func listCatalogues(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_CatalogueList> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.listCatalogues.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListCataloguesInterceptors() ?? []
+    )
+  }
+
+  /// Unary call to GetCurrentCatalogue
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to GetCurrentCatalogue.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func getCurrentCatalogue(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_CurrentCatalogue> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.getCurrentCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetCurrentCatalogueInterceptors() ?? []
+    )
+  }
+
+  /// Unary call to CreateCatalogue
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to CreateCatalogue.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func createCatalogue(
+    _ request: Vurio_Dedup_CreateCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_CreateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.createCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeCreateCatalogueInterceptors() ?? []
+    )
+  }
+
+  /// Unary call to OpenCatalogue
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to OpenCatalogue.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func openCatalogue(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.openCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeOpenCatalogueInterceptors() ?? []
+    )
+  }
+
+  /// Unary call to SetDefaultCatalogue
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to SetDefaultCatalogue.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func setDefaultCatalogue(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.setDefaultCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetDefaultCatalogueInterceptors() ?? []
+    )
+  }
+
+  /// The name is also the folder's name: the folder is renamed with it.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to RenameCatalogue.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func renameCatalogue(
+    _ request: Vurio_Dedup_RenameCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_RenameCatalogueRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.renameCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRenameCatalogueInterceptors() ?? []
+    )
+  }
+
+  /// To <parent>/<name>.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to MoveCatalogue.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func moveCatalogue(
+    _ request: Vurio_Dedup_MoveCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_MoveCatalogueRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.moveCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeMoveCatalogueInterceptors() ?? []
+    )
+  }
+
+  /// Database, caches and everything else go; imported photos never do
+  /// (kept_folder says where they are).
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to DeleteCatalogue.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func deleteCatalogue(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.deleteCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeDeleteCatalogueInterceptors() ?? []
+    )
+  }
+
+  /// The catalogue's folder is somewhere else now.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to LocateCatalogue.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func locateCatalogue(
+    _ request: Vurio_Dedup_LocateCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_LocateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.locateCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeLocateCatalogueInterceptors() ?? []
+    )
+  }
+
+  /// CAT-4: what a drop onto the app does, one choice for the whole drop.
+  /// Import copies the photos into <catalogue>/vurio/<yyyy-mm-dd>/ (the day
+  /// taken, else the day the file was created); the originals stay as they
+  /// are. Link leaves them in place: a file is linked into the catalogue's
+  /// "linked" location, a folder becomes a location of its own.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to AddToCatalogue.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func addToCatalogue(
+    _ request: Vurio_Dedup_AddToCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_AddToCatalogueRequest, Vurio_Dedup_AddToCatalogueResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.addToCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeAddToCatalogueInterceptors() ?? []
+    )
+  }
+}
+
+@available(*, deprecated)
+extension Vurio_Dedup_CatalogueServiceClient: @unchecked Sendable {}
+
+@available(*, deprecated, renamed: "Vurio_Dedup_CatalogueServiceNIOClient")
+internal final class Vurio_Dedup_CatalogueServiceClient: Vurio_Dedup_CatalogueServiceClientProtocol {
+  private let lock = Lock()
+  private var _defaultCallOptions: CallOptions
+  private var _interceptors: Vurio_Dedup_CatalogueServiceClientInterceptorFactoryProtocol?
+  internal let channel: GRPCChannel
+  internal var defaultCallOptions: CallOptions {
+    get { self.lock.withLock { return self._defaultCallOptions } }
+    set { self.lock.withLockVoid { self._defaultCallOptions = newValue } }
+  }
+  internal var interceptors: Vurio_Dedup_CatalogueServiceClientInterceptorFactoryProtocol? {
+    get { self.lock.withLock { return self._interceptors } }
+    set { self.lock.withLockVoid { self._interceptors = newValue } }
+  }
+
+  /// Creates a client for the vurio.dedup.CatalogueService service.
+  ///
+  /// - Parameters:
+  ///   - channel: `GRPCChannel` to the service host.
+  ///   - defaultCallOptions: Options to use for each service call if the user doesn't provide them.
+  ///   - interceptors: A factory providing interceptors for each RPC.
+  internal init(
+    channel: GRPCChannel,
+    defaultCallOptions: CallOptions = CallOptions(),
+    interceptors: Vurio_Dedup_CatalogueServiceClientInterceptorFactoryProtocol? = nil
+  ) {
+    self.channel = channel
+    self._defaultCallOptions = defaultCallOptions
+    self._interceptors = interceptors
+  }
+}
+
+internal struct Vurio_Dedup_CatalogueServiceNIOClient: Vurio_Dedup_CatalogueServiceClientProtocol {
+  internal var channel: GRPCChannel
+  internal var defaultCallOptions: CallOptions
+  internal var interceptors: Vurio_Dedup_CatalogueServiceClientInterceptorFactoryProtocol?
+
+  /// Creates a client for the vurio.dedup.CatalogueService service.
+  ///
+  /// - Parameters:
+  ///   - channel: `GRPCChannel` to the service host.
+  ///   - defaultCallOptions: Options to use for each service call if the user doesn't provide them.
+  ///   - interceptors: A factory providing interceptors for each RPC.
+  internal init(
+    channel: GRPCChannel,
+    defaultCallOptions: CallOptions = CallOptions(),
+    interceptors: Vurio_Dedup_CatalogueServiceClientInterceptorFactoryProtocol? = nil
+  ) {
+    self.channel = channel
+    self.defaultCallOptions = defaultCallOptions
+    self.interceptors = interceptors
+  }
+}
+
+/// ---------------------------------------------------------
+/// Catalogue Service (CAT-2, docs/todo_catalogue.md)
+/// ---------------------------------------------------------
+/// A catalogue is one folder holding a library's database, its caches and
+/// the photos imported into it. A server runs on exactly one; an action
+/// that changes which, or that needs the open catalogue's database closed,
+/// answers with `restarting` and the server then starts again on its own.
+/// The client waits for it the way it waits for a server at launch.
+@available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
+internal protocol Vurio_Dedup_CatalogueServiceAsyncClientProtocol: GRPCClient {
+  static var serviceDescriptor: GRPCServiceDescriptor { get }
+  var interceptors: Vurio_Dedup_CatalogueServiceClientInterceptorFactoryProtocol? { get }
+
+  func makeListCataloguesCall(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_CatalogueList>
+
+  func makeGetCurrentCatalogueCall(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_CurrentCatalogue>
+
+  func makeCreateCatalogueCall(
+    _ request: Vurio_Dedup_CreateCatalogueRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_CreateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func makeOpenCatalogueCall(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func makeSetDefaultCatalogueCall(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func makeRenameCatalogueCall(
+    _ request: Vurio_Dedup_RenameCatalogueRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_RenameCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func makeMoveCatalogueCall(
+    _ request: Vurio_Dedup_MoveCatalogueRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_MoveCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func makeDeleteCatalogueCall(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func makeLocateCatalogueCall(
+    _ request: Vurio_Dedup_LocateCatalogueRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_LocateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>
+
+  func makeAddToCatalogueCall(
+    _ request: Vurio_Dedup_AddToCatalogueRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_AddToCatalogueRequest, Vurio_Dedup_AddToCatalogueResponse>
+}
+
+@available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
+extension Vurio_Dedup_CatalogueServiceAsyncClientProtocol {
+  internal static var serviceDescriptor: GRPCServiceDescriptor {
+    return Vurio_Dedup_CatalogueServiceClientMetadata.serviceDescriptor
+  }
+
+  internal var interceptors: Vurio_Dedup_CatalogueServiceClientInterceptorFactoryProtocol? {
+    return nil
+  }
+
+  internal func makeListCataloguesCall(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_CatalogueList> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.listCatalogues.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListCataloguesInterceptors() ?? []
+    )
+  }
+
+  internal func makeGetCurrentCatalogueCall(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_CurrentCatalogue> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.getCurrentCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetCurrentCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func makeCreateCatalogueCall(
+    _ request: Vurio_Dedup_CreateCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_CreateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.createCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeCreateCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func makeOpenCatalogueCall(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.openCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeOpenCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func makeSetDefaultCatalogueCall(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.setDefaultCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetDefaultCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func makeRenameCatalogueCall(
+    _ request: Vurio_Dedup_RenameCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_RenameCatalogueRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.renameCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRenameCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func makeMoveCatalogueCall(
+    _ request: Vurio_Dedup_MoveCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_MoveCatalogueRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.moveCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeMoveCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func makeDeleteCatalogueCall(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.deleteCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeDeleteCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func makeLocateCatalogueCall(
+    _ request: Vurio_Dedup_LocateCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_LocateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.locateCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeLocateCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func makeAddToCatalogueCall(
+    _ request: Vurio_Dedup_AddToCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_AddToCatalogueRequest, Vurio_Dedup_AddToCatalogueResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.addToCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeAddToCatalogueInterceptors() ?? []
+    )
+  }
+}
+
+@available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
+extension Vurio_Dedup_CatalogueServiceAsyncClientProtocol {
+  internal func listCatalogues(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_CatalogueList {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.listCatalogues.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListCataloguesInterceptors() ?? []
+    )
+  }
+
+  internal func getCurrentCatalogue(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_CurrentCatalogue {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.getCurrentCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetCurrentCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func createCatalogue(
+    _ request: Vurio_Dedup_CreateCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.createCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeCreateCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func openCatalogue(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.openCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeOpenCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func setDefaultCatalogue(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.setDefaultCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetDefaultCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func renameCatalogue(
+    _ request: Vurio_Dedup_RenameCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.renameCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRenameCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func moveCatalogue(
+    _ request: Vurio_Dedup_MoveCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.moveCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeMoveCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func deleteCatalogue(
+    _ request: Vurio_Dedup_CatalogueIdRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.deleteCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeDeleteCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func locateCatalogue(
+    _ request: Vurio_Dedup_LocateCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.locateCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeLocateCatalogueInterceptors() ?? []
+    )
+  }
+
+  internal func addToCatalogue(
+    _ request: Vurio_Dedup_AddToCatalogueRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_AddToCatalogueResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_CatalogueServiceClientMetadata.Methods.addToCatalogue.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeAddToCatalogueInterceptors() ?? []
+    )
+  }
+}
+
+@available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
+internal struct Vurio_Dedup_CatalogueServiceAsyncClient: Vurio_Dedup_CatalogueServiceAsyncClientProtocol {
+  internal var channel: GRPCChannel
+  internal var defaultCallOptions: CallOptions
+  internal var interceptors: Vurio_Dedup_CatalogueServiceClientInterceptorFactoryProtocol?
+
+  internal init(
+    channel: GRPCChannel,
+    defaultCallOptions: CallOptions = CallOptions(),
+    interceptors: Vurio_Dedup_CatalogueServiceClientInterceptorFactoryProtocol? = nil
+  ) {
+    self.channel = channel
+    self.defaultCallOptions = defaultCallOptions
+    self.interceptors = interceptors
+  }
+}
+
+internal protocol Vurio_Dedup_CatalogueServiceClientInterceptorFactoryProtocol: Sendable {
+
+  /// - Returns: Interceptors to use when invoking 'listCatalogues'.
+  func makeListCataloguesInterceptors() -> [ClientInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_CatalogueList>]
+
+  /// - Returns: Interceptors to use when invoking 'getCurrentCatalogue'.
+  func makeGetCurrentCatalogueInterceptors() -> [ClientInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_CurrentCatalogue>]
+
+  /// - Returns: Interceptors to use when invoking 'createCatalogue'.
+  func makeCreateCatalogueInterceptors() -> [ClientInterceptor<Vurio_Dedup_CreateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'openCatalogue'.
+  func makeOpenCatalogueInterceptors() -> [ClientInterceptor<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'setDefaultCatalogue'.
+  func makeSetDefaultCatalogueInterceptors() -> [ClientInterceptor<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'renameCatalogue'.
+  func makeRenameCatalogueInterceptors() -> [ClientInterceptor<Vurio_Dedup_RenameCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'moveCatalogue'.
+  func makeMoveCatalogueInterceptors() -> [ClientInterceptor<Vurio_Dedup_MoveCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'deleteCatalogue'.
+  func makeDeleteCatalogueInterceptors() -> [ClientInterceptor<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'locateCatalogue'.
+  func makeLocateCatalogueInterceptors() -> [ClientInterceptor<Vurio_Dedup_LocateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'addToCatalogue'.
+  func makeAddToCatalogueInterceptors() -> [ClientInterceptor<Vurio_Dedup_AddToCatalogueRequest, Vurio_Dedup_AddToCatalogueResponse>]
+}
+
+internal enum Vurio_Dedup_CatalogueServiceClientMetadata {
+  internal static let serviceDescriptor = GRPCServiceDescriptor(
+    name: "CatalogueService",
+    fullName: "vurio.dedup.CatalogueService",
+    methods: [
+      Vurio_Dedup_CatalogueServiceClientMetadata.Methods.listCatalogues,
+      Vurio_Dedup_CatalogueServiceClientMetadata.Methods.getCurrentCatalogue,
+      Vurio_Dedup_CatalogueServiceClientMetadata.Methods.createCatalogue,
+      Vurio_Dedup_CatalogueServiceClientMetadata.Methods.openCatalogue,
+      Vurio_Dedup_CatalogueServiceClientMetadata.Methods.setDefaultCatalogue,
+      Vurio_Dedup_CatalogueServiceClientMetadata.Methods.renameCatalogue,
+      Vurio_Dedup_CatalogueServiceClientMetadata.Methods.moveCatalogue,
+      Vurio_Dedup_CatalogueServiceClientMetadata.Methods.deleteCatalogue,
+      Vurio_Dedup_CatalogueServiceClientMetadata.Methods.locateCatalogue,
+      Vurio_Dedup_CatalogueServiceClientMetadata.Methods.addToCatalogue,
+    ]
+  )
+
+  internal enum Methods {
+    internal static let listCatalogues = GRPCMethodDescriptor(
+      name: "ListCatalogues",
+      path: "/vurio.dedup.CatalogueService/ListCatalogues",
+      type: GRPCCallType.unary
+    )
+
+    internal static let getCurrentCatalogue = GRPCMethodDescriptor(
+      name: "GetCurrentCatalogue",
+      path: "/vurio.dedup.CatalogueService/GetCurrentCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let createCatalogue = GRPCMethodDescriptor(
+      name: "CreateCatalogue",
+      path: "/vurio.dedup.CatalogueService/CreateCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let openCatalogue = GRPCMethodDescriptor(
+      name: "OpenCatalogue",
+      path: "/vurio.dedup.CatalogueService/OpenCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setDefaultCatalogue = GRPCMethodDescriptor(
+      name: "SetDefaultCatalogue",
+      path: "/vurio.dedup.CatalogueService/SetDefaultCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let renameCatalogue = GRPCMethodDescriptor(
+      name: "RenameCatalogue",
+      path: "/vurio.dedup.CatalogueService/RenameCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let moveCatalogue = GRPCMethodDescriptor(
+      name: "MoveCatalogue",
+      path: "/vurio.dedup.CatalogueService/MoveCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let deleteCatalogue = GRPCMethodDescriptor(
+      name: "DeleteCatalogue",
+      path: "/vurio.dedup.CatalogueService/DeleteCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let locateCatalogue = GRPCMethodDescriptor(
+      name: "LocateCatalogue",
+      path: "/vurio.dedup.CatalogueService/LocateCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let addToCatalogue = GRPCMethodDescriptor(
+      name: "AddToCatalogue",
+      path: "/vurio.dedup.CatalogueService/AddToCatalogue",
+      type: GRPCCallType.unary
+    )
+  }
+}
+
+/// ---------------------------------------------------------
 /// Security / pairing handshake
 ///
 /// Every gRPC call (except Handshake itself) must carry the per-instance session
@@ -8967,6 +9729,472 @@ internal enum Vurio_Dedup_PreviewServiceServerMetadata {
     internal static let pickParams = GRPCMethodDescriptor(
       name: "PickParams",
       path: "/vurio.dedup.PreviewService/PickParams",
+      type: GRPCCallType.unary
+    )
+  }
+}
+/// ---------------------------------------------------------
+/// Catalogue Service (CAT-2, docs/todo_catalogue.md)
+/// ---------------------------------------------------------
+/// A catalogue is one folder holding a library's database, its caches and
+/// the photos imported into it. A server runs on exactly one; an action
+/// that changes which, or that needs the open catalogue's database closed,
+/// answers with `restarting` and the server then starts again on its own.
+/// The client waits for it the way it waits for a server at launch.
+///
+/// To build a server, implement a class that conforms to this protocol.
+internal protocol Vurio_Dedup_CatalogueServiceProvider: CallHandlerProvider {
+  var interceptors: Vurio_Dedup_CatalogueServiceServerInterceptorFactoryProtocol? { get }
+
+  func listCatalogues(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueList>
+
+  func getCurrentCatalogue(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CurrentCatalogue>
+
+  func createCatalogue(request: Vurio_Dedup_CreateCatalogueRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
+
+  func openCatalogue(request: Vurio_Dedup_CatalogueIdRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
+
+  func setDefaultCatalogue(request: Vurio_Dedup_CatalogueIdRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
+
+  /// The name is also the folder's name: the folder is renamed with it.
+  func renameCatalogue(request: Vurio_Dedup_RenameCatalogueRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
+
+  /// To <parent>/<name>.
+  func moveCatalogue(request: Vurio_Dedup_MoveCatalogueRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
+
+  /// Database, caches and everything else go; imported photos never do
+  /// (kept_folder says where they are).
+  func deleteCatalogue(request: Vurio_Dedup_CatalogueIdRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
+
+  /// The catalogue's folder is somewhere else now.
+  func locateCatalogue(request: Vurio_Dedup_LocateCatalogueRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
+
+  /// CAT-4: what a drop onto the app does, one choice for the whole drop.
+  /// Import copies the photos into <catalogue>/vurio/<yyyy-mm-dd>/ (the day
+  /// taken, else the day the file was created); the originals stay as they
+  /// are. Link leaves them in place: a file is linked into the catalogue's
+  /// "linked" location, a folder becomes a location of its own.
+  func addToCatalogue(request: Vurio_Dedup_AddToCatalogueRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AddToCatalogueResponse>
+}
+
+extension Vurio_Dedup_CatalogueServiceProvider {
+  internal var serviceName: Substring {
+    return Vurio_Dedup_CatalogueServiceServerMetadata.serviceDescriptor.fullName[...]
+  }
+
+  /// Determines, calls and returns the appropriate request handler, depending on the request's method.
+  /// Returns nil for methods not handled by this service.
+  internal func handle(
+    method name: Substring,
+    context: CallHandlerContext
+  ) -> GRPCServerHandlerProtocol? {
+    switch name {
+    case "ListCatalogues":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_Empty>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueList>(),
+        interceptors: self.interceptors?.makeListCataloguesInterceptors() ?? [],
+        userFunction: self.listCatalogues(request:context:)
+      )
+
+    case "GetCurrentCatalogue":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_Empty>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CurrentCatalogue>(),
+        interceptors: self.interceptors?.makeGetCurrentCatalogueInterceptors() ?? [],
+        userFunction: self.getCurrentCatalogue(request:context:)
+      )
+
+    case "CreateCatalogue":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_CreateCatalogueRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeCreateCatalogueInterceptors() ?? [],
+        userFunction: self.createCatalogue(request:context:)
+      )
+
+    case "OpenCatalogue":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_CatalogueIdRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeOpenCatalogueInterceptors() ?? [],
+        userFunction: self.openCatalogue(request:context:)
+      )
+
+    case "SetDefaultCatalogue":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_CatalogueIdRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeSetDefaultCatalogueInterceptors() ?? [],
+        userFunction: self.setDefaultCatalogue(request:context:)
+      )
+
+    case "RenameCatalogue":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_RenameCatalogueRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeRenameCatalogueInterceptors() ?? [],
+        userFunction: self.renameCatalogue(request:context:)
+      )
+
+    case "MoveCatalogue":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_MoveCatalogueRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeMoveCatalogueInterceptors() ?? [],
+        userFunction: self.moveCatalogue(request:context:)
+      )
+
+    case "DeleteCatalogue":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_CatalogueIdRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeDeleteCatalogueInterceptors() ?? [],
+        userFunction: self.deleteCatalogue(request:context:)
+      )
+
+    case "LocateCatalogue":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_LocateCatalogueRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeLocateCatalogueInterceptors() ?? [],
+        userFunction: self.locateCatalogue(request:context:)
+      )
+
+    case "AddToCatalogue":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_AddToCatalogueRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_AddToCatalogueResponse>(),
+        interceptors: self.interceptors?.makeAddToCatalogueInterceptors() ?? [],
+        userFunction: self.addToCatalogue(request:context:)
+      )
+
+    default:
+      return nil
+    }
+  }
+}
+
+/// ---------------------------------------------------------
+/// Catalogue Service (CAT-2, docs/todo_catalogue.md)
+/// ---------------------------------------------------------
+/// A catalogue is one folder holding a library's database, its caches and
+/// the photos imported into it. A server runs on exactly one; an action
+/// that changes which, or that needs the open catalogue's database closed,
+/// answers with `restarting` and the server then starts again on its own.
+/// The client waits for it the way it waits for a server at launch.
+///
+/// To implement a server, implement an object which conforms to this protocol.
+@available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
+internal protocol Vurio_Dedup_CatalogueServiceAsyncProvider: CallHandlerProvider, Sendable {
+  static var serviceDescriptor: GRPCServiceDescriptor { get }
+  var interceptors: Vurio_Dedup_CatalogueServiceServerInterceptorFactoryProtocol? { get }
+
+  func listCatalogues(
+    request: Vurio_Dedup_Empty,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_CatalogueList
+
+  func getCurrentCatalogue(
+    request: Vurio_Dedup_Empty,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_CurrentCatalogue
+
+  func createCatalogue(
+    request: Vurio_Dedup_CreateCatalogueRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse
+
+  func openCatalogue(
+    request: Vurio_Dedup_CatalogueIdRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse
+
+  func setDefaultCatalogue(
+    request: Vurio_Dedup_CatalogueIdRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse
+
+  /// The name is also the folder's name: the folder is renamed with it.
+  func renameCatalogue(
+    request: Vurio_Dedup_RenameCatalogueRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse
+
+  /// To <parent>/<name>.
+  func moveCatalogue(
+    request: Vurio_Dedup_MoveCatalogueRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse
+
+  /// Database, caches and everything else go; imported photos never do
+  /// (kept_folder says where they are).
+  func deleteCatalogue(
+    request: Vurio_Dedup_CatalogueIdRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse
+
+  /// The catalogue's folder is somewhere else now.
+  func locateCatalogue(
+    request: Vurio_Dedup_LocateCatalogueRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_CatalogueActionResponse
+
+  /// CAT-4: what a drop onto the app does, one choice for the whole drop.
+  /// Import copies the photos into <catalogue>/vurio/<yyyy-mm-dd>/ (the day
+  /// taken, else the day the file was created); the originals stay as they
+  /// are. Link leaves them in place: a file is linked into the catalogue's
+  /// "linked" location, a folder becomes a location of its own.
+  func addToCatalogue(
+    request: Vurio_Dedup_AddToCatalogueRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_AddToCatalogueResponse
+}
+
+@available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
+extension Vurio_Dedup_CatalogueServiceAsyncProvider {
+  internal static var serviceDescriptor: GRPCServiceDescriptor {
+    return Vurio_Dedup_CatalogueServiceServerMetadata.serviceDescriptor
+  }
+
+  internal var serviceName: Substring {
+    return Vurio_Dedup_CatalogueServiceServerMetadata.serviceDescriptor.fullName[...]
+  }
+
+  internal var interceptors: Vurio_Dedup_CatalogueServiceServerInterceptorFactoryProtocol? {
+    return nil
+  }
+
+  internal func handle(
+    method name: Substring,
+    context: CallHandlerContext
+  ) -> GRPCServerHandlerProtocol? {
+    switch name {
+    case "ListCatalogues":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_Empty>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueList>(),
+        interceptors: self.interceptors?.makeListCataloguesInterceptors() ?? [],
+        wrapping: { try await self.listCatalogues(request: $0, context: $1) }
+      )
+
+    case "GetCurrentCatalogue":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_Empty>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CurrentCatalogue>(),
+        interceptors: self.interceptors?.makeGetCurrentCatalogueInterceptors() ?? [],
+        wrapping: { try await self.getCurrentCatalogue(request: $0, context: $1) }
+      )
+
+    case "CreateCatalogue":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_CreateCatalogueRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeCreateCatalogueInterceptors() ?? [],
+        wrapping: { try await self.createCatalogue(request: $0, context: $1) }
+      )
+
+    case "OpenCatalogue":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_CatalogueIdRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeOpenCatalogueInterceptors() ?? [],
+        wrapping: { try await self.openCatalogue(request: $0, context: $1) }
+      )
+
+    case "SetDefaultCatalogue":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_CatalogueIdRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeSetDefaultCatalogueInterceptors() ?? [],
+        wrapping: { try await self.setDefaultCatalogue(request: $0, context: $1) }
+      )
+
+    case "RenameCatalogue":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_RenameCatalogueRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeRenameCatalogueInterceptors() ?? [],
+        wrapping: { try await self.renameCatalogue(request: $0, context: $1) }
+      )
+
+    case "MoveCatalogue":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_MoveCatalogueRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeMoveCatalogueInterceptors() ?? [],
+        wrapping: { try await self.moveCatalogue(request: $0, context: $1) }
+      )
+
+    case "DeleteCatalogue":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_CatalogueIdRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeDeleteCatalogueInterceptors() ?? [],
+        wrapping: { try await self.deleteCatalogue(request: $0, context: $1) }
+      )
+
+    case "LocateCatalogue":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_LocateCatalogueRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CatalogueActionResponse>(),
+        interceptors: self.interceptors?.makeLocateCatalogueInterceptors() ?? [],
+        wrapping: { try await self.locateCatalogue(request: $0, context: $1) }
+      )
+
+    case "AddToCatalogue":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_AddToCatalogueRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_AddToCatalogueResponse>(),
+        interceptors: self.interceptors?.makeAddToCatalogueInterceptors() ?? [],
+        wrapping: { try await self.addToCatalogue(request: $0, context: $1) }
+      )
+
+    default:
+      return nil
+    }
+  }
+}
+
+internal protocol Vurio_Dedup_CatalogueServiceServerInterceptorFactoryProtocol: Sendable {
+
+  /// - Returns: Interceptors to use when handling 'listCatalogues'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeListCataloguesInterceptors() -> [ServerInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_CatalogueList>]
+
+  /// - Returns: Interceptors to use when handling 'getCurrentCatalogue'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeGetCurrentCatalogueInterceptors() -> [ServerInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_CurrentCatalogue>]
+
+  /// - Returns: Interceptors to use when handling 'createCatalogue'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeCreateCatalogueInterceptors() -> [ServerInterceptor<Vurio_Dedup_CreateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when handling 'openCatalogue'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeOpenCatalogueInterceptors() -> [ServerInterceptor<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when handling 'setDefaultCatalogue'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeSetDefaultCatalogueInterceptors() -> [ServerInterceptor<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when handling 'renameCatalogue'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeRenameCatalogueInterceptors() -> [ServerInterceptor<Vurio_Dedup_RenameCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when handling 'moveCatalogue'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeMoveCatalogueInterceptors() -> [ServerInterceptor<Vurio_Dedup_MoveCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when handling 'deleteCatalogue'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeDeleteCatalogueInterceptors() -> [ServerInterceptor<Vurio_Dedup_CatalogueIdRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when handling 'locateCatalogue'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeLocateCatalogueInterceptors() -> [ServerInterceptor<Vurio_Dedup_LocateCatalogueRequest, Vurio_Dedup_CatalogueActionResponse>]
+
+  /// - Returns: Interceptors to use when handling 'addToCatalogue'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeAddToCatalogueInterceptors() -> [ServerInterceptor<Vurio_Dedup_AddToCatalogueRequest, Vurio_Dedup_AddToCatalogueResponse>]
+}
+
+internal enum Vurio_Dedup_CatalogueServiceServerMetadata {
+  internal static let serviceDescriptor = GRPCServiceDescriptor(
+    name: "CatalogueService",
+    fullName: "vurio.dedup.CatalogueService",
+    methods: [
+      Vurio_Dedup_CatalogueServiceServerMetadata.Methods.listCatalogues,
+      Vurio_Dedup_CatalogueServiceServerMetadata.Methods.getCurrentCatalogue,
+      Vurio_Dedup_CatalogueServiceServerMetadata.Methods.createCatalogue,
+      Vurio_Dedup_CatalogueServiceServerMetadata.Methods.openCatalogue,
+      Vurio_Dedup_CatalogueServiceServerMetadata.Methods.setDefaultCatalogue,
+      Vurio_Dedup_CatalogueServiceServerMetadata.Methods.renameCatalogue,
+      Vurio_Dedup_CatalogueServiceServerMetadata.Methods.moveCatalogue,
+      Vurio_Dedup_CatalogueServiceServerMetadata.Methods.deleteCatalogue,
+      Vurio_Dedup_CatalogueServiceServerMetadata.Methods.locateCatalogue,
+      Vurio_Dedup_CatalogueServiceServerMetadata.Methods.addToCatalogue,
+    ]
+  )
+
+  internal enum Methods {
+    internal static let listCatalogues = GRPCMethodDescriptor(
+      name: "ListCatalogues",
+      path: "/vurio.dedup.CatalogueService/ListCatalogues",
+      type: GRPCCallType.unary
+    )
+
+    internal static let getCurrentCatalogue = GRPCMethodDescriptor(
+      name: "GetCurrentCatalogue",
+      path: "/vurio.dedup.CatalogueService/GetCurrentCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let createCatalogue = GRPCMethodDescriptor(
+      name: "CreateCatalogue",
+      path: "/vurio.dedup.CatalogueService/CreateCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let openCatalogue = GRPCMethodDescriptor(
+      name: "OpenCatalogue",
+      path: "/vurio.dedup.CatalogueService/OpenCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setDefaultCatalogue = GRPCMethodDescriptor(
+      name: "SetDefaultCatalogue",
+      path: "/vurio.dedup.CatalogueService/SetDefaultCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let renameCatalogue = GRPCMethodDescriptor(
+      name: "RenameCatalogue",
+      path: "/vurio.dedup.CatalogueService/RenameCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let moveCatalogue = GRPCMethodDescriptor(
+      name: "MoveCatalogue",
+      path: "/vurio.dedup.CatalogueService/MoveCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let deleteCatalogue = GRPCMethodDescriptor(
+      name: "DeleteCatalogue",
+      path: "/vurio.dedup.CatalogueService/DeleteCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let locateCatalogue = GRPCMethodDescriptor(
+      name: "LocateCatalogue",
+      path: "/vurio.dedup.CatalogueService/LocateCatalogue",
+      type: GRPCCallType.unary
+    )
+
+    internal static let addToCatalogue = GRPCMethodDescriptor(
+      name: "AddToCatalogue",
+      path: "/vurio.dedup.CatalogueService/AddToCatalogue",
       type: GRPCCallType.unary
     )
   }

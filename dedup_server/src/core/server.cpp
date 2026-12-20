@@ -19,6 +19,8 @@
 #include <unistd.h>
 #include "config/config_manager_factory.hpp"
 #include "core/server_initializer.hpp"
+#include "catalogue/catalogue_manager.hpp"
+#include "core/process_restart.hpp"
 #include "core/server_shutdown.hpp"
 #include "core/console_input_manager.hpp"
 #include "utils/orphan_sweeper.hpp"
@@ -70,6 +72,13 @@ namespace MediaDedup
                 .callback(Poco::Util::OptionCallback<MediaDedupServer>(this, &MediaDedupServer::handleConfig)));
 
         options.addOption(
+            Poco::Util::Option("catalogue", "", "Open this catalogue (name, id or folder) instead of the last one used")
+                .required(false)
+                .repeatable(false)
+                .argument("catalogue")
+                .callback(Poco::Util::OptionCallback<MediaDedupServer>(this, &MediaDedupServer::handleCatalogue)));
+
+        options.addOption(
             Poco::Util::Option("debug", "d", "Enable debug mode")
                 .required(false)
                 .repeatable(false)
@@ -95,6 +104,11 @@ namespace MediaDedup
     void MediaDedupServer::handleConfig(const std::string &name, const std::string &value)
     {
         config_file_ = value;
+    }
+
+    void MediaDedupServer::handleCatalogue(const std::string &name, const std::string &value)
+    {
+        requested_catalogue_ = value;
     }
 
     void MediaDedupServer::handleDebug(const std::string &name, const std::string &value)
@@ -151,7 +165,12 @@ namespace MediaDedup
             // UI, direct binary runs) need the binary to sweep for itself.
             sweepOrphanedMediaSubprocesses();
 
-            // Initialize database
+            // Initialize database (CAT-1: of the catalogue asked for on the
+            // command line or in VURIO_CATALOGUE, else the last one used).
+            if (requested_catalogue_.empty())
+                if (const char *env = std::getenv("VURIO_CATALOGUE"))
+                    requested_catalogue_ = env;
+            initializer.setRequestedCatalogue(requested_catalogue_);
             if (!initializer.initializeDatabase())
             {
                 logger_.error("Failed to initialize database");
@@ -288,7 +307,7 @@ namespace MediaDedup
             }
 
             // Initialize server variables for logging
-            database_path_ = config_manager_->getPropertyValue<std::string>("database.path", "data/dedup_server.db");
+            database_path_ = Catalogue::Manager::instance().paths().database().string();
             logging_level_ = config_manager_->getPropertyValue<std::string>("logging.level", "info");
             server_mode_ = "EMBEDDING"; // Single mode operation
 
@@ -298,6 +317,12 @@ namespace MediaDedup
 
             // Start console input processing AFTER configuration is loaded
             console_input_manager_.start();
+
+            // CAT-2: a catalogue switch leaves through the same door as a quit.
+            ::MediaDedup::Core::ProcessRestart::setTrigger([this]()
+                                                           {
+                logger_.information("Restarting on another catalogue");
+                console_input_manager_.stop(); });
 
             // Log startup information
             logStartupInfo();
@@ -358,6 +383,15 @@ namespace MediaDedup
             media_processor_.reset();
             tpm_.reset();
             database_manager_.reset();
+            // CAT-1: the catalogue's lock goes last, after its database.
+            Catalogue::Manager::instance().shutdown();
+
+            // CAT-2: start again on the catalogue now chosen.
+            if (::MediaDedup::Core::ProcessRestart::requested())
+            {
+                ::MediaDedup::Core::ProcessRestart::execNow();
+                logger_.error("Could not restart the server; exiting instead");
+            }
 
             // Hard-exit to bypass global/static destructors in third-party libs that may abort
             std::_Exit(Application::EXIT_OK);

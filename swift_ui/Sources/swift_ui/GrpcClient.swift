@@ -30,6 +30,7 @@ final class VurioGrpcClient {
     var adjustments: Vurio_Dedup_AdjustmentsServiceAsyncClient? // ADJ-2
     var preview: Vurio_Dedup_PreviewServiceAsyncClient? // CHAIN-1
     var recipes: Vurio_Dedup_RecipesServiceAsyncClient? // CHAIN-3
+    var catalogue: Vurio_Dedup_CatalogueServiceAsyncClient? // CAT-2
 
     /// Identity of the instance we are paired with, for the log and the
     /// sidebar. Nil until paired.
@@ -42,7 +43,15 @@ final class VurioGrpcClient {
     }()
     /// How long discovery keeps looking before giving up: the server this
     /// app was launched with is usually still initialising when we start.
-    static let discoveryWindow: TimeInterval = 30
+    /// CAT-3: an app that relaunched itself for a catalogue move across
+    /// volumes waits longer (VURIO_DISCOVERY_WINDOW, seconds): its server is
+    /// copying the catalogue before it comes up.
+    static let discoveryWindow: TimeInterval = {
+        if let raw = ProcessInfo.processInfo.environment["VURIO_DISCOVERY_WINDOW"], let s = TimeInterval(raw), s > 0 {
+            return s
+        }
+        return 30
+    }()
 
     private init() {
         self.group = MultiThreadedEventLoopGroup(numberOfThreads: 4)
@@ -311,6 +320,7 @@ final class VurioGrpcClient {
         self.adjustments = Vurio_Dedup_AdjustmentsServiceAsyncClient(channel: ch, defaultCallOptions: options)
         self.preview = Vurio_Dedup_PreviewServiceAsyncClient(channel: ch, defaultCallOptions: options)
         self.recipes = Vurio_Dedup_RecipesServiceAsyncClient(channel: ch, defaultCallOptions: options)
+        self.catalogue = Vurio_Dedup_CatalogueServiceAsyncClient(channel: ch, defaultCallOptions: options)
         print("gRPC paired with \(Self.describe(inst)) at \(inst.endpoint)\(takeLock ? "" : " (no lock)")")
         signalPaired()
 
@@ -353,6 +363,7 @@ final class VurioGrpcClient {
         mediaStreaming = nil
         preview = nil
         recipes = nil
+        catalogue = nil
         security = nil
         pairedInstance = nil
         if let ch = channel {

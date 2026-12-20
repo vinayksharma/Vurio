@@ -55,13 +55,6 @@
       "text": "The maximum duration in seconds the server will wait for an idle connection before automatically closing it."
     }
   ],
-  "database.path": "Database File Path",
-  "database.path.long": [
-    {
-      "type": "paragraph",
-      "text": "The absolute or relative path to the SQLite database file where application data will be stored."
-    }
-  ],
   "database.session.acquireTimeoutMs": "Database Session Acquire Timeout (ms)",
   "database.session.acquireTimeoutMs.long": [
     {
@@ -505,20 +498,6 @@
       "text": "A prioritized list of criteria (like resolution, file size, or date) used to automatically determine the 'best' original file in a duplicate group."
     }
   ],
-  "cache.thumbnail.location": "Thumbnail Cache Directory",
-  "cache.thumbnail.location.long": [
-    {
-      "type": "paragraph",
-      "text": "The physical directory path where generated image thumbnails are stored to speed up the UI."
-    }
-  ],
-  "cache.disk.location": "Disk Cache Directory",
-  "cache.disk.location.long": [
-    {
-      "type": "paragraph",
-      "text": "The physical directory path where media previews and transcoded files are cached."
-    }
-  ],
   "cache.thumbnail.size_limit_mb": "Thumbnail Cache Size Limit (MB)",
   "cache.thumbnail.size_limit_mb.long": [
     {
@@ -531,13 +510,6 @@
     {
       "type": "paragraph",
       "text": "The maximum amount of disk space in Megabytes the general disk cache can consume."
-    }
-  ],
-  "cache.fullres.location": "Full-Resolution Cache Directory",
-  "cache.fullres.location.long": [
-    {
-      "type": "paragraph",
-      "text": "The physical directory path where full-resolution images for the viewer are stored: the developed original of each RAW photo and the full-size render of each look applied to it. Kept across restarts. A new location takes effect at the next start."
     }
   ],
   "cache.fullres.size_limit_mb": "Full-Resolution Cache Size Limit (MB)",

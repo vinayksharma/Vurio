@@ -43,7 +43,8 @@ namespace MediaDedup
          * @param config_prefix Configuration key prefix (e.g., "cache.disk" or "cache.thumbnail")
          */
         explicit DiskCache(std::shared_ptr<UnifiedObservableConfigManager> config_manager,
-                           const std::string &config_prefix);
+                           const std::string &config_prefix,
+                           const std::string &location = "");
         
         /**
          * @brief Destroy the DiskCache object
@@ -207,6 +208,9 @@ namespace MediaDedup
         size_t current_size_bytes_;
         bool initialized_;
         std::string config_prefix_;
+        // CAT-1: the server keeps its caches inside the open catalogue and
+        // says where; empty = "<prefix>.location" from the configuration.
+        std::string location_override_;
 
         // MP-2: incremental accounting + in-flight write guard
         std::unordered_map<std::string, IndexEntry> index_;

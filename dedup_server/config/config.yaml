@@ -13,12 +13,10 @@ media.images.webp: true
 media.video.mp4: false
 tpm.mediaGeneration.maxConcurrent: 4
 media.images.dib.transcode: true
-cache.thumbnail.location: /Users/vinaysharma/developer/vurio/dedup_server/data/cache.thumbnails
 duplicates.edges.floor: 0.80000000000000004
 file_monitoring.interval: 1000
 duplicates.representative.strategy: size_then_age
 media.images.ppm: true
-cache.disk.location: /Users/vinaysharma/developer/vurio/dedup_server/data/cache.previews
 media.image.onnx.coreml.cacheDir: dedup_server/data/coreml
 media.audio.au: false
 cache.thumbnail.size_limit_mb: 2048
@@ -51,7 +49,6 @@ media.filter.low_res.min_width: 600
 files.service.immediateJobTrigger.enabled: true
 media.image.onnx.inputSize: 224
 logging.enable_file: true
-database.path: data/dedup_server.db
 media.image.transcoding.enabled: true
 duplicates.finder.knnK: 200
 database.vector.extensionPath: extensions/vec0.dylib
@@ -196,6 +193,5 @@ media.video.ogv: false
 media.video.m2ts: false
 scheduler.drift.mode: anchored
 media.face.enabled: true
-cache.fullres.location: /Users/vinaysharma/developer/vurio/dedup_server/data/cache.fullres
 cache.fullres.size_limit_mb: 2048
 cache.fullres.clearOnStartup: false

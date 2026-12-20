@@ -106,6 +106,7 @@ set(UNIT_TEST_SOURCES
     unit/test_layer_tools.cpp
     unit/test_recipes.cpp
     unit/test_lanes.cpp
+    unit/test_catalogue.cpp
     unit/test_drivers.cpp
     unit/test_mask_service.cpp
     unit/test_export.cpp
@@ -148,6 +149,11 @@ set(ADJUSTMENTS_SOURCES
     ${CMAKE_SOURCE_DIR}/src/filesmanager/file_scanner.cpp
     ${CMAKE_SOURCE_DIR}/src/core/media_ready_bus.cpp
     ${CMAKE_SOURCE_DIR}/src/core/media_generation_failures.cpp
+    # CAT-1: the catalogue folder and the app's catalogue list.
+    ${CMAKE_SOURCE_DIR}/src/catalogue/catalogue.cpp
+    ${CMAKE_SOURCE_DIR}/src/catalogue/catalogue_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/catalogue/importer.cpp
+    ${CMAKE_SOURCE_DIR}/src/database/catalogues_ops.cpp
 )
 
 # Integration Tests - REMOVED for brevity
@@ -570,6 +576,13 @@ foreach(test_source ${UNIT_TEST_SOURCES})
             OUTPUT_FILE "${TEST_OUTPUT_DIRECTORY}/${test_name}.log"
             TIMEOUT 300
         )
+    elseif(${test_name} STREQUAL "test_catalogue")
+        # Part of all_unit_tests only.
+        add_test(NAME ${test_name} COMMAND all_unit_tests --gtest_filter="CatalogueTest.*")
+        set_tests_properties(${test_name} PROPERTIES
+            OUTPUT_FILE "${TEST_OUTPUT_DIRECTORY}/${test_name}.log"
+            TIMEOUT 300
+        )
     elseif(${test_name} STREQUAL "test_media_filtering")
         # Skip creating standalone executable for this test
         add_test(NAME ${test_name} COMMAND all_unit_tests --gtest_filter="MediaFilteringTest.*")
@@ -931,6 +944,10 @@ target_sources(all_unit_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src/database/adjustments_ops.cpp
     ${CMAKE_SOURCE_DIR}/src/database/recipes_ops.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/recipe_store.cpp
+    ${CMAKE_SOURCE_DIR}/src/catalogue/catalogue.cpp
+    ${CMAKE_SOURCE_DIR}/src/catalogue/catalogue_manager.cpp
+    ${CMAKE_SOURCE_DIR}/src/catalogue/importer.cpp
+    ${CMAKE_SOURCE_DIR}/src/database/catalogues_ops.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/export_renderer.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/subprocess_runner.cpp
     ${CMAKE_SOURCE_DIR}/src/utils/temp_paths.cpp
@@ -1142,7 +1159,8 @@ foreach(test_source ${UNIT_TEST_SOURCES})
       NOT ${test_name} STREQUAL "test_export" AND
       NOT ${test_name} STREQUAL "test_mask_service" AND
       NOT ${test_name} STREQUAL "test_drivers" AND
-      NOT ${test_name} STREQUAL "test_lanes")
+      NOT ${test_name} STREQUAL "test_lanes" AND
+      NOT ${test_name} STREQUAL "test_catalogue")
         add_dependencies(${test_name} ${TEST_DATA_DEPENDENCY})
     endif()
 endforeach()

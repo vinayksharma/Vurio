@@ -181,6 +181,7 @@ namespace MediaDedupServer
 
             // State management
             std::atomic<bool> running_{false};
+            std::mutex join_mutex_; // one joiner of console_thread_ at a time
             std::atomic<bool> initialized_{false};
             std::atomic<bool> exit_requested_by_signal_{false};
 

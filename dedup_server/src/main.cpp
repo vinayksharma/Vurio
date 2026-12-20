@@ -1,4 +1,5 @@
 #include "core/server.hpp"
+#include "core/process_restart.hpp"
 #include <Poco/Exception.h>
 #include <iostream>
 
@@ -12,6 +13,8 @@
  */
 int main(int argc, char *argv[])
 {
+    // CAT-2: a catalogue switch restarts this process with these arguments.
+    MediaDedup::Core::ProcessRestart::remember(argc, argv);
     try
     {
         // Create and run the server application

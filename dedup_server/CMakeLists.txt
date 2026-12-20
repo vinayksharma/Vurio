@@ -335,6 +335,10 @@ add_executable(media_dedup_server
     src/database/database_service.cpp
     src/database/session/session_manager.cpp
     src/database/user_settings/user_settings_ops.cpp
+    src/catalogue/catalogue.cpp
+    src/catalogue/catalogue_manager.cpp
+    src/catalogue/importer.cpp
+    src/database/catalogues_ops.cpp
     src/database/scanned_files/scanned_files_ops.cpp
     src/database/processing_errors_ops.cpp
     src/utils/thumbnail_generator.cpp

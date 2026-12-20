@@ -7,6 +7,7 @@
 #include "utils/tool_paths.hpp"
 #include "core/media_backfill.hpp"
 #include "database/database_manager.hpp"
+#include "database/image_artifacts_ops.hpp"
 #include "database/database_service.hpp"
 #include "database/user_settings_ops.hpp"
 #include "database/user_settings_service.hpp"
@@ -29,6 +30,7 @@
 #include "media_processors/media_processor.hpp"
 #include "media_processors/image/backends/onnx_adapter.hpp"
 #include "generated/version_info.hpp"
+#include "catalogue/catalogue_manager.hpp"
 #include <Poco/Logger.h>
 #include <filesystem>
 #include <thread>
@@ -88,22 +90,21 @@ namespace MediaDedup
 
         try
         {
-            // Get database path from config
-            std::string db_path = config_manager_->getPropertyValue<std::string>("database.path", "data/dedup_server.db");
-            std::filesystem::path db_path_p(db_path);
-
-            // Resolve relative paths against the config file's project root so the same DB is used
-            // regardless of current working directory (e.g. run from vurio/ vs dedup_server/).
-            if (!db_path_p.is_absolute())
+            // CAT-1: the app database (catalogue list, recipes, app-wide
+            // settings), then the catalogue this server runs on. Its folder
+            // holds the library database and every cache.
+            std::filesystem::create_directories(Catalogue::AppHome::dir());
+            auto app_db = std::make_shared<DatabaseManager>(Catalogue::AppHome::databasePath().string());
+            if (!app_db->initialize())
             {
-                std::filesystem::path config_path(config_manager_->getConfigFilePath());
-                std::filesystem::path abs_config = std::filesystem::absolute(config_path);
-                // Project root = directory containing the config folder (e.g. .../dedup_server)
-                std::filesystem::path project_root = abs_config.parent_path().parent_path();
-                db_path_p = (project_root / db_path_p).lexically_normal();
-                db_path = db_path_p.string();
-                logger.information("Database path resolved to: " + db_path);
+                logger.error("Failed to open the app database at %s", Catalogue::AppHome::databasePath().string());
+                return false;
             }
+            Catalogue::Status catalogue = Catalogue::Manager::instance().start(app_db, requested_catalogue_);
+            if (!catalogue.open)
+                logger.warning("Catalogue not opened: %s", catalogue.detail);
+            std::string db_path = Catalogue::Manager::instance().paths().database().string();
+            logger.information("Database path: " + db_path);
 
             // Create database directory if it doesn't exist
             std::filesystem::path db_dir = std::filesystem::path(db_path).parent_path();
@@ -171,7 +172,8 @@ namespace MediaDedup
             scheduler_service_->start();
 
             // Initialize thumbnail disk cache with separate configuration
-            thumbnail_disk_cache_ = std::make_shared<DiskCache>(config_manager_, "cache.thumbnail");
+            thumbnail_disk_cache_ = std::make_shared<DiskCache>(
+                config_manager_, "cache.thumbnail", Catalogue::Manager::instance().paths().thumbnails().string());
             if (!thumbnail_disk_cache_->initialize())
             {
                 logger.error("Failed to initialize thumbnail disk cache");
@@ -180,7 +182,8 @@ namespace MediaDedup
             logger.information("Thumbnail disk cache initialized successfully");
 
             // Initialize transcoding disk cache
-            transcoding_disk_cache_ = std::make_shared<DiskCache>(config_manager_, "cache.disk");
+            transcoding_disk_cache_ = std::make_shared<DiskCache>(
+                config_manager_, "cache.disk", Catalogue::Manager::instance().paths().previews().string());
             if (!transcoding_disk_cache_->initialize())
             {
                 logger.error("Failed to initialize transcoding disk cache");
@@ -192,7 +195,7 @@ namespace MediaDedup
             // the renders of each look). Not fatal: without it full sizes
             // fall back to per-run temp files.
             {
-                std::string dir = config_manager_->getPropertyValue<std::string>("cache.fullres.location", "data/cache.fullres");
+                std::string dir = Catalogue::Manager::instance().paths().fullres().string();
                 int limit_mb = config_manager_->getPropertyValue<int>("cache.fullres.size_limit_mb", 2048);
                 bool clear = config_manager_->getPropertyValue<bool>("cache.fullres.clearOnStartup", false);
                 std::size_t adopted = 0;
@@ -219,17 +222,30 @@ namespace MediaDedup
             }
             logger.information("Preview cache table ensured");
 
+            // A catalogue that has processed nothing yet has no image_artifacts
+            // table until its first image; the duplicate finder joins on it
+            // every few seconds and would log an SQL error each time.
+            if (!ImageArtifactsOps::ensureTable(*database_manager_))
+            {
+                logger.error("Failed to ensure image_artifacts table");
+                return false;
+            }
+
+            // CAT-2: a catalogue that was moved, renamed or located since
+            // it was last open has its stored paths carried over.
+            Catalogue::Manager::instance().rebase(*database_manager_);
+
             // ADJ-1: per-file adjustments. Loaded before any render path
             // runs (thumbnail pre-warm, gRPC media, list queries) so every
             // revision lookup sees the full map from the first request.
             {
-                std::string db_path = config_manager_->getPropertyValue<std::string>("database.path", "data/dedup_server.db");
                 Adjustments::AdjustmentStore::instance().initialize(
                     database_manager_, config_manager_,
-                    Adjustments::SidecarStore::defaultSpoolRoot(db_path), thumbnail_disk_cache_);
+                    Catalogue::Manager::instance().paths().pendingEdits().string(), thumbnail_disk_cache_);
                 logger.information("Adjustment store initialized");
                 // CHAIN-3: recipes; starter recipes seed an empty table.
-                Adjustments::RecipeStore::instance().initialize(database_manager_, config_manager_);
+                // CAT-1: they belong to the app, not to one catalogue.
+                Adjustments::RecipeStore::instance().initialize(Catalogue::Manager::instance().appDatabase(), config_manager_);
                 int seeded = Adjustments::RecipeStore::instance().seedBuiltins();
                 logger.information("Recipe store initialized (%d starter recipes seeded)", seeded);
             }

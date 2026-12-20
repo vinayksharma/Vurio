@@ -33,10 +33,10 @@ struct MediaLocationsView: View {
                 }
             }) {
                 HStack(spacing: 12) {
-                    Image(systemName: "folder.fill")
+                    Image(systemName: "books.vertical.fill")
                         .font(.title2)
                         .foregroundColor(Theme.textPrimary)
-                    Text("Media Locations")
+                    Text("Catalogues")
                         .font(.title2)
                         .textCase(.uppercase)
                         .fontWeight(.semibold)
@@ -51,9 +51,94 @@ struct MediaLocationsView: View {
             .buttonStyle(PlainButtonStyle())
             
             if !isCollapsed {
-                VStack(alignment: .leading, spacing: 20) {
-            
-            Text("Register and manage the folders you want the deduplication service to scan.")
+                // CAT-3: every catalogue, each with what belongs to it; the
+                // open one carries the folders it scans.
+                CatalogueSettingsView { locationsContent }
+                    .padding()
+            }
+        }
+        .background(Theme.surface)
+        .cornerRadius(10)
+        .shadow(color: Color.black.opacity(0.3), radius: 10, x: 0, y: 5)
+        .onAppear {
+            Task {
+                await appState.fetchStatus()
+            }
+        }
+        .overlay(
+            Group {
+                if isDeregistering || isRemapping {
+                    ZStack {
+                        Color.black.opacity(0.4)
+                            .edgesIgnoringSafeArea(.all)
+                        
+                        VStack(spacing: 16) {
+                            ProgressView()
+                                .controlSize(.regular)
+                            Text(isDeregistering ? "Deregistering location..." : "Remapping location...")
+                                .font(.headline)
+                            Text(isDeregistering ? "Please wait while the location is removed." : "Please wait while the file paths are updated.")
+                                .font(.subheadline)
+                                .foregroundColor(Theme.textSecondary)
+                        }
+                        .padding(30)
+                        .background(Theme.background)
+                        .cornerRadius(12)
+                        .shadow(radius: 10)
+                    }
+                }
+            }
+        )
+        .alert("Confirm Deregistration", isPresented: $showDeregisterAlert) {
+            Button("Cancel", role: .cancel) { }
+            // ADJ-2 (decision 9): ask about the edit files; Keep is the default.
+            if deregisterSummary.sidecars + deregisterSummary.spooled > 0 {
+                Button("Deregister, keep \(editFilesLabel) edit files") {
+                    if let location = selectedRegisteredLocation {
+                        Task { await deregisterLocation(path: location, deleteAdjustmentFiles: false) }
+                    }
+                }
+                Button("Deregister and delete \(editFilesLabel) edit files", role: .destructive) {
+                    if let location = selectedRegisteredLocation {
+                        Task { await deregisterLocation(path: location, deleteAdjustmentFiles: true) }
+                    }
+                }
+            } else {
+                Button("Deregister", role: .destructive) {
+                    if let location = selectedRegisteredLocation {
+                        Task { await deregisterLocation(path: location, deleteAdjustmentFiles: false) }
+                    }
+                }
+            }
+        } message: {
+            Text(deregisterMessage)
+        }
+        .confirmationDialog("Move edit files?", isPresented: $showMoveConfirm, titleVisibility: .visible) {
+            if let pending = pendingEditsRoot {
+                Button("Move \(pending.count) edit file\(pending.count == 1 ? "" : "s")") {
+                    Task { await applyEditsRoot(location: pending.location, root: pending.root) }
+                    pendingEditsRoot = nil
+                }
+                Button("Cancel", role: .cancel) { pendingEditsRoot = nil }
+            }
+        } message: {
+            if let pending = pendingEditsRoot {
+                Text("The location's edit files move to \(pending.root.isEmpty ? "the photos' own folders" : pending.root), mirroring the photo folders.")
+            }
+        }
+        .disabled(isDeregistering || isRemapping)
+    }
+
+    // MARK: - The open catalogue's locations
+
+    private var locationsContent: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Media Locations")
+                .font(.title3)
+                .textCase(.uppercase)
+                .fontWeight(.bold)
+
+            Text("Register and manage the folders this catalogue scans.")
                 .foregroundColor(Theme.textSecondary)
                 .font(.subheadline)
             
@@ -129,10 +214,13 @@ struct MediaLocationsView: View {
                 } else {
                     ForEach(appState.registeredDirs, id: \.self) { location in
                         HStack {
-                            Text(location)
+                            // CAT-4: the catalogue's own two locations go by
+                            // what they hold, not by their path.
+                            Text(CatalogueModel.shared.builtInLocationName(location) ?? location)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                                 .foregroundColor(Theme.textPrimary)
+                                .help(location)
                             
                             Spacer()
                             
@@ -146,6 +234,7 @@ struct MediaLocationsView: View {
                                     Text("Remap").frame(width: 140)
                                 }
                                 .vurioButtonStyle(tint: Theme.textAccent)
+                                .disabled(CatalogueModel.shared.builtInLocationName(location) != nil)
                                 .help("Remap this location to a different path")
                                 
                                 Button(action: {
@@ -203,82 +292,12 @@ struct MediaLocationsView: View {
                 }
             }
             .vurioButtonStyle(tint: Theme.error)
-            .disabled(selectedRegisteredLocation == nil || isDeregistering)
-                .help("Deregister and stop scanning the selected location")
-                }
-                .padding()
-            }
+            .disabled(selectedRegisteredLocation == nil || isDeregistering
+                      || CatalogueModel.shared.builtInLocationName(selectedRegisteredLocation ?? "") != nil)
+                .help(CatalogueModel.shared.builtInLocationName(selectedRegisteredLocation ?? "") != nil
+                      ? "This location belongs to the catalogue and cannot be removed"
+                      : "Deregister and stop scanning the selected location")
         }
-        .background(Theme.surface)
-        .cornerRadius(10)
-        .shadow(color: Color.black.opacity(0.3), radius: 10, x: 0, y: 5)
-        .onAppear {
-            Task {
-                await appState.fetchStatus()
-            }
-        }
-        .overlay(
-            Group {
-                if isDeregistering || isRemapping {
-                    ZStack {
-                        Color.black.opacity(0.4)
-                            .edgesIgnoringSafeArea(.all)
-                        
-                        VStack(spacing: 16) {
-                            ProgressView()
-                                .controlSize(.regular)
-                            Text(isDeregistering ? "Deregistering location..." : "Remapping location...")
-                                .font(.headline)
-                            Text(isDeregistering ? "Please wait while the location is removed." : "Please wait while the file paths are updated.")
-                                .font(.subheadline)
-                                .foregroundColor(Theme.textSecondary)
-                        }
-                        .padding(30)
-                        .background(Theme.background)
-                        .cornerRadius(12)
-                        .shadow(radius: 10)
-                    }
-                }
-            }
-        )
-        .alert("Confirm Deregistration", isPresented: $showDeregisterAlert) {
-            Button("Cancel", role: .cancel) { }
-            // ADJ-2 (decision 9): ask about the edit files; Keep is the default.
-            if deregisterSummary.sidecars + deregisterSummary.spooled > 0 {
-                Button("Deregister, keep \(editFilesLabel) edit files") {
-                    if let location = selectedRegisteredLocation {
-                        Task { await deregisterLocation(path: location, deleteAdjustmentFiles: false) }
-                    }
-                }
-                Button("Deregister and delete \(editFilesLabel) edit files", role: .destructive) {
-                    if let location = selectedRegisteredLocation {
-                        Task { await deregisterLocation(path: location, deleteAdjustmentFiles: true) }
-                    }
-                }
-            } else {
-                Button("Deregister", role: .destructive) {
-                    if let location = selectedRegisteredLocation {
-                        Task { await deregisterLocation(path: location, deleteAdjustmentFiles: false) }
-                    }
-                }
-            }
-        } message: {
-            Text(deregisterMessage)
-        }
-        .confirmationDialog("Move edit files?", isPresented: $showMoveConfirm, titleVisibility: .visible) {
-            if let pending = pendingEditsRoot {
-                Button("Move \(pending.count) edit file\(pending.count == 1 ? "" : "s")") {
-                    Task { await applyEditsRoot(location: pending.location, root: pending.root) }
-                    pendingEditsRoot = nil
-                }
-                Button("Cancel", role: .cancel) { pendingEditsRoot = nil }
-            }
-        } message: {
-            if let pending = pendingEditsRoot {
-                Text("The location's edit files move to \(pending.root.isEmpty ? "the photos' own folders" : pending.root), mirroring the photo folders.")
-            }
-        }
-        .disabled(isDeregistering || isRemapping)
     }
 
     // MARK: - ADJ-2: edits folder

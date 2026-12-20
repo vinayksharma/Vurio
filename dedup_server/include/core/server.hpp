@@ -88,6 +88,7 @@ namespace MediaDedup
 
         void handleConfig(const std::string &name, const std::string &value);
         void handleDebug(const std::string &name, const std::string &value);
+        void handleCatalogue(const std::string &name, const std::string &value);
 
         /**
          * @brief Main application logic
@@ -115,6 +116,7 @@ namespace MediaDedup
 
         // Configuration options
         std::string config_file_;
+        std::string requested_catalogue_; // CAT-1: --catalogue
         std::string database_path_;
         std::string logging_level_;
         std::string server_mode_;

@@ -16,6 +16,7 @@
 // exist.) The pairing lock is the Session stream: whoever holds it owns the
 // instance; when it ends the instance shuts down.
 
+#include "core/process_restart.hpp"
 #include "core/grpc_server/grpc_service_common.hpp"
 #include "core/grpc_server/grpc_auth.hpp"
 #include "core/grpc_server/version_check.hpp"
@@ -45,6 +46,10 @@ public:
     grpc::Status Handshake(grpc::ServerContext* /*context*/,
                            const vurio::dedup::HandshakeRequest* request,
                            vurio::dedup::HandshakeResponse* reply) override {
+        // CAT-2: a server about to start again on another catalogue pairs
+        // with nobody; the client tries again and finds the new one.
+        if (ProcessRestart::requested())
+            return grpc::Status(grpc::StatusCode::UNAVAILABLE, "The server is restarting");
         std::string cookie, token, holder;
         bool held = false;
         {

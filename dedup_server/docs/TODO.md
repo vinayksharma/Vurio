@@ -13,6 +13,14 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
 
 ## Open
 
+- **CAT-1..5 — catalogues: a library is one folder (database, caches,
+  imported photos), the app knows several, and dropping photos on the app
+  imports (copies into `vurio/<day>/`) or links them.**
+  *Designed and implemented 2026-12-19 (CAT-1..5). Left open until the owner
+  has tried it: drag and drop, the delete confirmation and the "catalogue
+  could not be opened" alert were not exercised in the running app; a large
+  import shows no progress.*
+  Spec: [todo_catalogue.md](todo_catalogue.md).
 - **LOOK-1..6 — film looks built from generic tools and driven by the scene
   (800T as the reference): light tools, colour tools, the recipe, then
   per-photo signals, parameter drivers and the link-by-example UI.**

@@ -38,6 +38,7 @@ namespace MediaDedup
             void abortCurrentScan();
 
             std::shared_ptr<FilesService> getFilesService() const { return filesService_; }
+            std::shared_ptr<MediaProcessor> getMediaProcessor() const { return mediaProcessor_; }
 
         private:
             std::shared_ptr<UnifiedObservableConfigManager> cfg_;

@@ -27,6 +27,23 @@ namespace MediaDedup
         inline constexpr std::string_view kListUserSettings =
             "SELECT key, value FROM user_settings";
 
+        // CAT-1: the catalogue list, in the app database (~/.vurio/app.db),
+        // never in a catalogue's own. `path` is the catalogue's folder.
+        inline constexpr std::string_view kCreateCataloguesTable =
+            "CREATE TABLE IF NOT EXISTS catalogues (\n"
+            "    id TEXT PRIMARY KEY,\n"
+            "    name TEXT NOT NULL UNIQUE COLLATE NOCASE,\n"
+            "    path TEXT NOT NULL,\n"
+            "    created_at INTEGER NOT NULL,\n"
+            "    last_opened_at INTEGER NOT NULL DEFAULT 0\n"
+            ");";
+        inline constexpr std::string_view kUpsertCatalogue =
+            "INSERT INTO catalogues(id, name, path, created_at, last_opened_at) VALUES(?, ?, ?, ?, ?)\n"
+            "ON CONFLICT(id) DO UPDATE SET name=excluded.name, path=excluded.path, last_opened_at=excluded.last_opened_at";
+        inline constexpr std::string_view kDeleteCatalogue = "DELETE FROM catalogues WHERE id=?";
+        inline constexpr std::string_view kSelectCatalogues =
+            "SELECT id, name, path, created_at, last_opened_at FROM catalogues ORDER BY last_opened_at DESC, name";
+
         // Generic utility SQL
         inline constexpr std::string_view kTableExistsQuery =
             "SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name=?";

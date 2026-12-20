@@ -30,13 +30,15 @@ namespace MediaDedup
     }
 
     DiskCache::DiskCache(std::shared_ptr<UnifiedObservableConfigManager> config_manager,
-                         const std::string &config_prefix)
+                         const std::string &config_prefix,
+                         const std::string &location)
         : config_manager_(config_manager),
           cache_location_(DEFAULT_CACHE_LOCATION),
           size_limit_bytes_(DEFAULT_CACHE_SIZE_LIMIT_MB * 1024ULL * 1024ULL),
           current_size_bytes_(0),
           initialized_(false),
-          config_prefix_(config_prefix)
+          config_prefix_(config_prefix),
+          location_override_(location)
     {
         // Construct config keys from prefix
         config_key_size_limit_ = config_prefix_ + ".size_limit_mb";
@@ -69,7 +71,9 @@ namespace MediaDedup
         {
             // Get cache location from config
             std::string config_key_location = config_prefix_ + ".location";
-            std::string location = config_manager_->getPropertyValue<std::string>(config_key_location, "./" + config_prefix_);
+            std::string location = !location_override_.empty()
+                                       ? location_override_
+                                       : config_manager_->getPropertyValue<std::string>(config_key_location, "./" + config_prefix_);
 
             std::filesystem::path base_path(location);
             if (!base_path.is_absolute()) {

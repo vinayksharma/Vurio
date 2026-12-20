@@ -1,4 +1,5 @@
 #include "core/media_ready_bus.hpp"
+#include "catalogue/catalogue_manager.hpp"
 #include "database/faces_ops.hpp"
 #include "adjustments/scene_signals.hpp"
 #include "adjustments/mask_service.hpp"
@@ -23,6 +24,7 @@
 #include "core/grpc_server/adjustments_service.hpp"
 #include "core/grpc_server/preview_service.hpp"
 #include "core/grpc_server/recipes_service.hpp"
+#include "core/grpc_server/catalogue_service.hpp"
 #include "adjustments/adjustment_store.hpp"
 #include "adjustments/chain_engine.hpp"
 #include "database/preview_cache_ops.hpp"
@@ -121,7 +123,9 @@ void GrpcServerCore::start(const std::string& instance_dir,
         config_manager && config_manager->getPropertyValue<bool>("media.face.enabled", false));
     text_search_engine_ = std::make_shared<TextSearchEngine>(config_manager, database_manager.get());
     auto duplicates_service = std::make_unique<DuplicatesServiceImpl>(database_manager.get(), text_search_engine_.get(), config_manager);
-    std::unique_ptr<vurio::dedup::AdvancedSettingsService::Service> advanced_settings_service = std::make_unique<AdvancedSettingsServiceImpl>(database_manager, config_manager, thumbnail_cache, transcoding_cache, scheduler_service, thread_pool_manager);
+    auto advanced_settings_impl = std::make_unique<AdvancedSettingsServiceImpl>(database_manager, config_manager, thumbnail_cache, transcoding_cache, scheduler_service, thread_pool_manager);
+    advanced_settings_impl->setAppDatabase(MediaDedup::Catalogue::Manager::instance().appDatabase()); // CAT-1: the theme is the app's
+    std::unique_ptr<vurio::dedup::AdvancedSettingsService::Service> advanced_settings_service = std::move(advanced_settings_impl);
     auto media_streaming_service = std::make_unique<MediaServiceImpl>(config_manager, database_manager, thumbnail_cache, transcoding_cache, thread_pool_manager);
     auto adjustments_service = std::make_unique<AdjustmentsServiceImpl>(); // ADJ-1
     // CHAIN-1 (docs/todo_tool_chain.md §5.4): live preview sessions. The
@@ -129,6 +133,9 @@ void GrpcServerCore::start(const std::string& instance_dir,
     // the format needs one, the original (scaled decode) otherwise.
     auto preview_service = std::make_unique<PreviewServiceImpl>();
     auto recipes_service = std::make_unique<RecipesServiceImpl>(); // CHAIN-3
+    auto catalogue_service = std::make_unique<CatalogueServiceImpl>(); // CAT-2
+    if (files_manager)
+        catalogue_service->setFiles(files_manager->getFilesService(), files_manager->getMediaProcessor(), database_manager); // CAT-4
     {
         auto cfg = config_manager;
         auto db_shared = database_manager;
@@ -210,7 +217,7 @@ void GrpcServerCore::start(const std::string& instance_dir,
             MaskService::Config mc;
             mc.enabled = cfg ? cfg->getPropertyValue<bool>("media.adjustments.masks.enabled", true) : true;
             mc.size = cfg ? cfg->getPropertyValue<int>("media.adjustments.masks.size", 1024) : 1024;
-            std::string cache_root = cfg ? cfg->getPropertyValue<std::string>("cache.disk.location", "data/cache.previews") : "data/cache.previews";
+            std::string cache_root = MediaDedup::Catalogue::Manager::instance().paths().previews().string();
             mc.cache_dir = (std::filesystem::path(cache_root) / "masks").string();
             mc.models.prompt_model = cfg ? cfg->getPropertyValue<std::string>("media.adjustments.masks.promptModelPath", "models/clipseg-rd64-refined-q8.onnx") : "models/clipseg-rd64-refined-q8.onnx";
             mc.models.people_model = cfg ? cfg->getPropertyValue<std::string>("media.adjustments.masks.peopleModelPath", "models/selfie-segmentation.onnx") : "models/selfie-segmentation.onnx";
@@ -343,6 +350,7 @@ void GrpcServerCore::start(const std::string& instance_dir,
     builder.RegisterService(adjustments_service.get()); // ADJ-1
     builder.RegisterService(preview_service.get()); // CHAIN-1
     builder.RegisterService(recipes_service.get()); // CHAIN-3
+    builder.RegisterService(catalogue_service.get()); // CAT-2
     
     services_.push_back(std::move(security_service));
     services_.push_back(std::move(config_service));
@@ -353,6 +361,7 @@ void GrpcServerCore::start(const std::string& instance_dir,
     services_.push_back(std::move(adjustments_service));
     services_.push_back(std::move(preview_service));
     services_.push_back(std::move(recipes_service));
+    services_.push_back(std::move(catalogue_service));
 
     server_ = builder.BuildAndStart();
 

@@ -26,6 +26,8 @@ struct VurioApp: App {
         StripWheelScroll.shared.install()
         // Connect to the C++ backend via UDS
         VurioGrpcClient.shared.connect()
+        // CAT-3: the catalogue list, and a word if the catalogue did not open.
+        Task { @MainActor in CatalogueModel.shared.start() }
     }
     
     var body: some Scene {
@@ -34,9 +36,14 @@ struct VurioApp: App {
                 .environmentObject(appState)
                 .environmentObject(MessageCenter.shared)
                 .preferredColorScheme(.dark)
+                .modifier(CatalogueDropTarget()) // CAT-5
+                .onReceive(NotificationCenter.default.publisher(for: .catalogueContentsChanged)) { _ in
+                    Task { await appState.fetchStatus() }
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
+        .commands { CatalogueCommands(model: CatalogueModel.shared) }
     }
 }
 
@@ -893,12 +900,24 @@ struct StatusBarView: View {
     // published to CalloutState in window coordinates against it.
     @State private var containerFrame: CGRect = .zero
     @State private var isBreathing = false
+    @ObservedObject private var catalogueModel = CatalogueModel.shared
 
     var body: some View {
         VStack(spacing: 0) {
             Divider().background(Theme.border)
 
             VStack(spacing: 6) {
+                // CAT-3: which catalogue this window is on.
+                if let catalogue = catalogueModel.open {
+                    Text(catalogue.name)
+                        .font(.custom("Menlo", size: 9))
+                        .foregroundColor(Theme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .help("Catalogue: \(CatalogueModel.tilde(catalogue.path))")
+                }
+
                 // VER-1: build identity, advanced-overlay only. Shows the
                 // version when built from main, the branch name otherwise;
                 // '*' marks a build from a dirty tree.

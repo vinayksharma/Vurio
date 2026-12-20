@@ -7,6 +7,7 @@
 
 #include "database/faces_ops.hpp"
 #include "adjustments/adjustment_store.hpp"
+#include "core/grpc_server/catalogue_service.hpp"
 #include "core/grpc_server/grpc_service_common.hpp"
 // repairProgress() is called inline below, so the full type is needed.
 #include "orchestration/duplicate_finder.hpp"
@@ -124,6 +125,12 @@ public:
 
     grpc::Status DeregisterLocation(grpc::ServerContext* context, const vurio::dedup::DeregisterLocationRequest* request,
                                     vurio::dedup::DeregisterLocationResponse* reply) override {
+        // CAT-4: imported and linked photos are the catalogue's own.
+        if (CatalogueServiceImpl::isBuiltInLocation(request->path())) {
+            reply->set_success(false);
+            reply->set_error_message("This location belongs to the catalogue and cannot be removed.");
+            return grpc::Status::OK;
+        }
         if (tpm_) {
             Poco::Logger::get("DedupServiceImpl").information("Clearing thread pool queues prior to deregistering a path.");
             tpm_->clearQueues();

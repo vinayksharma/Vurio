@@ -171,15 +171,15 @@ namespace MediaDedupServer
             running_.store(false);
             condition_.notify_all();
 
-            if (console_thread_ && console_thread_->joinable())
+            // Avoid joining from the console thread itself: waitForShutdown()
+            // joins it later. Anyone else takes turns: a stop from a gRPC
+            // thread used to join at the same moment as waitForShutdown()
+            // on the main thread, which is undefined and at times fatal.
+            if (console_thread_ && std::this_thread::get_id() != console_thread_->get_id())
             {
-                // Avoid joining from the console thread itself
-                if (std::this_thread::get_id() != console_thread_->get_id())
-                {
+                std::lock_guard<std::mutex> lock(join_mutex_);
+                if (console_thread_->joinable())
                     console_thread_->join();
-                    console_thread_.reset();
-                }
-                // If called from the console thread, let the caller or waitForShutdown() join later
             }
             // Don't log during static destruction as Poco::Logger might be destroyed
             try
@@ -194,10 +194,11 @@ namespace MediaDedupServer
 
         void ConsoleInputManager::waitForShutdown()
         {
-            if (console_thread_ && console_thread_->joinable())
-            {
+            if (!console_thread_)
+                return;
+            std::lock_guard<std::mutex> lock(join_mutex_);
+            if (console_thread_->joinable())
                 console_thread_->join();
-            }
         }
 
         size_t ConsoleInputManager::getSubscriptionCount() const

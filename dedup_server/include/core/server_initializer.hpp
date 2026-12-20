@@ -50,6 +50,12 @@ namespace MediaDedup
         bool initializeDatabase();
 
         /**
+         * @brief CAT-1: the catalogue to open (name, id or folder); empty for
+         * the last one used. Call before initializeDatabase().
+         */
+        void setRequestedCatalogue(std::string requested) { requested_catalogue_ = std::move(requested); }
+
+        /**
          * @brief Initialize TPM (Thread Pool Manager)
          * @return true if successful, false otherwise
          */
@@ -80,6 +86,7 @@ namespace MediaDedup
 
     private:
         std::shared_ptr<UnifiedObservableConfigManager> config_manager_;
+        std::string requested_catalogue_;
         // CC-5: REAL shared ownership. The old unique_ptr was laundered
         // through no-op-deleter shared_ptrs handed to every consumer and
         // fire-and-forget task - lifetime safety that looked real but wasn't.

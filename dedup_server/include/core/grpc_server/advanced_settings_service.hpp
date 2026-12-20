@@ -21,8 +21,14 @@ class AdvancedSettingsServiceImpl final : public vurio::dedup::AdvancedSettingsS
     std::shared_ptr<DiskCache> transcoding_cache_;
     std::shared_ptr<MediaDedup::Orchestration::SchedulerService> scheduler_;
     std::shared_ptr<MediaDedup::ThreadPoolManager> tpm_;
+    // CAT-1: app-wide settings (the theme) live in the app database, not in
+    // a catalogue's. Unset = the catalogue database, as before.
+    std::shared_ptr<DatabaseManager> app_db_;
+    DatabaseManager *settingsDb() const { return app_db_ ? app_db_.get() : db_; }
 
 public:
+    void setAppDatabase(std::shared_ptr<DatabaseManager> app_db) { app_db_ = std::move(app_db); }
+
     // CC-5: owns a real share of the DB; db_ stays as the raw convenience
     // pointer the method bodies use.
     explicit AdvancedSettingsServiceImpl(std::shared_ptr<DatabaseManager> db,
@@ -260,8 +266,8 @@ public:
     grpc::Status GetUserTheme(grpc::ServerContext* context, const vurio::dedup::Empty* request,
                               vurio::dedup::GetUserThemeResponse* reply) override {
         std::string theme = "os";
-        if (db_) {
-            MediaDedup::UserSettingsOps::get(*db_, "ui_theme", theme);
+        if (DatabaseManager *db = settingsDb()) {
+            MediaDedup::UserSettingsOps::get(*db, "ui_theme", theme);
         }
         reply->set_theme(theme);
         return grpc::Status::OK;
@@ -269,8 +275,8 @@ public:
 
     grpc::Status SetUserTheme(grpc::ServerContext* context, const vurio::dedup::SetUserThemeRequest* request,
                               vurio::dedup::AdvancedActionResponse* reply) override {
-        if (db_) {
-            MediaDedup::UserSettingsOps::upsert(*db_, "ui_theme", request->theme());
+        if (DatabaseManager *db = settingsDb()) {
+            MediaDedup::UserSettingsOps::upsert(*db, "ui_theme", request->theme());
             reply->set_success(true);
         } else {
             reply->set_success(false);
