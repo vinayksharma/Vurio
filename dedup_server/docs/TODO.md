@@ -13,6 +13,94 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
 
 ## Open
 
+- **SPEC-3 — the specification grows after release without breaking recipes.**
+  *Discussed 2026-12-20. To be settled BEFORE the first release: cheap now,
+  awkward once recipes are in circulation. Nothing is built.*
+  - *New software reading old recipes is already safe: each tool's `params`
+    carries its own version and the tool upgrades older ones on read;
+    `spec/pipeline/v1` is never edited in a way that changes an answer; the
+    API lock (`ApiSpecTest`) refuses removals and retyping; the older
+    `vurio-recipes` format still imports.*
+  - *The gap is old software reading new recipes. Today an unknown tool,
+    mask source, blend or signal is refused with a bare error ("unknown tool
+    'halation'"). Three additions:*
+    1. *A `requires` list in the pipeline file: what it uses beyond the
+       base, e.g. `"requires": ["tool.halation@1",
+       "field.source.face_count"]`, so an older reader can say "this recipe
+       needs Vurio 1.3 or later" instead of failing to parse.*
+    2. *An `optional` flag on a node. An older reader drops an optional
+       step it does not know and tells the user; an unknown required step
+       still refuses the recipe. NOT DECIDED: the same recipe then looks
+       different on an older build. The alternative is strict refusal with
+       the clear message from (1), which needs only (1).*
+    3. *A capabilities call: `DescribeTools` already lists tools and
+       versions; add the environment's fields and the spec's minor version,
+       so a client or an AI writing a recipe can target what a server
+       supports.*
+  - *Versioning rules to write into `docs/todo_pipeline_spec.md`:*
+    - *Minor versions are additive: `vurio.pipeline.v1` gains fields, tools
+      and functions as 1.1, 1.2…; every valid 1.0 file stays valid and
+      gives the same result.*
+    - *A new condition field is always optional and tested with `has()`,
+      as ISO is today, so one recipe works on a photo or a server without
+      the fact.*
+    - *A tool's output never changes under the same parameter version: a
+      visible change is a new version, with an upgrade that keeps the old
+      look.*
+    - *v2 only for a real break (something removed, a meaning changed); the
+      reader keeps reading v1 indefinitely.*
+    - *Conformance vectors grow with each minor version and old vectors are
+      never edited: that is the proof old recipes still answer the same.*
+  - *Suggested: do (1) and the versioning rules regardless; decide (2)
+    separately.*
+
+- **CAP-1 — more for a programmable recipe to decide on, branch through and
+  do.**
+  *Discussed 2026-12-20. Today: 24 tools, 11 mask sources, 18 blend modes;
+  global tone, colour and finishing are covered. Listed by what each adds
+  to programmability, in the suggested order: condition inputs, recipe
+  parameters, local tone and lens tools, LUT. Every addition follows the
+  SPEC-3 rules. Nothing is built.*
+  - *CAP-1a, condition inputs (new facts, little image code; the most
+    programmability for the work):*
+    - *File facts: width, height, orientation, RAW or not, capture time,
+      lens model (the open item of `docs/todo_pipeline_spec.md` §7).*
+    - *Content facts: face count, has sky, has people, subject area. The
+      detectors exist as mask sources but conditions cannot read them.*
+    - *Histogram facts: shadow and highlight clipping, contrast spread,
+      colourfulness, a sharpness or blur estimate.*
+    - *Place and time facts: daylight or night from capture time and
+      location, indoor or outdoor.*
+  - *CAP-1b, the language:*
+    - *Recipe parameters: a recipe exposes a few named knobs ("strength",
+      "warmth") that its steps read, making it a function, not a fixed
+      program.*
+    - *Computed values: a parameter given as a CEL expression returning a
+      number (deferred at SPEC-1 in favour of drivers; the driver editor
+      cannot show an arbitrary expression).*
+    - *Recipes calling recipes: a node that runs another recipe by name.*
+    - *Choose-one branches: the first branch whose condition holds, beside
+      today's "every branch that holds".*
+  - *CAP-1c, masks: depth range, edges, hue/saturation/luminance combined
+    in one source, a mask taken from another branch's result. LAYER-1 is
+    the large version of this.*
+  - *CAP-1d, tools:*
+    - *Local tone: shadows/highlights, tone mapping, local contrast. The
+      usual "if the scene is contrasty" branch has no proper tool today.*
+    - *Lens: distortion, chromatic aberration, lens vignetting removal;
+      naturally conditional on camera and lens.*
+    - *Colour: 3D LUT (a recipe can carry a look the tools cannot express),
+      colour-space conversion, split toning, selective colour.*
+    - *Detail: deconvolution sharpen, texture, AI denoise and upscale as
+      chain steps (today export-only; see the deferred entry below).*
+    - *Film effects as single tools: halation, bloom, light leak, chromatic
+      fringing. Halation is a three-step branch today; one tool is simpler
+      to drive.*
+    - *Retouch: inpaint or heal, defringe. Lower priority; hard to make
+      conditional.*
+    - *Geometry: auto straighten, auto upright, aspect-aware crop; needs a
+      condition input for tilt.*
+
 - **SPEC-1 — a published specification for the processing pipeline.**
   *Discussed 2026-12-18 (claude.ai chat "Vurio image pipeline layers").
   Goal: the pipeline is expressed as a specification that people and AIs
