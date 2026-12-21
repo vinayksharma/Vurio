@@ -49,9 +49,9 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
   photo) and an IF mark in the chain list. Conditions are answered again when a
   chain or tool is pasted onto another photo.*
 - **SPEC-2 — maintained specs for the API endpoints.**
-  *Asked for 2026-12-18 with SPEC-1. Decided 2026-12-21: the gRPC
+  *Asked for 2026-12-18 with SPEC-1. Decided 2026-12-20: the gRPC
   definition is the specification (no OpenAPI, no HTTP API), and the
-  pipeline services come first. Implemented 2026-12-21 for
+  pipeline services come first. Implemented 2026-12-20 for
   `AdjustmentsService`, `RecipesService` and `PreviewService`
   (`spec/api/v1/README.md`): every call, message and field described in
   `src/api/dedup.proto`; `reference.md` and `api.lock.json` generated from
