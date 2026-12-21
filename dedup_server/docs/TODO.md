@@ -49,11 +49,18 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
   photo) and an IF mark in the chain list. Conditions are answered again when a
   chain or tool is pasted onto another photo.*
 - **SPEC-2 — maintained specs for the API endpoints.**
-  *Asked for 2026-12-18 with SPEC-1. The API description should reference
-  the same JSON Schema as the pipeline graph, so pipeline schema, CEL
-  environment and API share one definition of the types. The chat suggested
-  OpenAPI; the API today is gRPC (`src/api/dedup.proto`), so the form is
-  open.*
+  *Asked for 2026-12-18 with SPEC-1. Decided 2026-12-21: the gRPC
+  definition is the specification (no OpenAPI, no HTTP API), and the
+  pipeline services come first. Implemented 2026-12-21 for
+  `AdjustmentsService`, `RecipesService` and `PreviewService`
+  (`spec/api/v1/README.md`): every call, message and field described in
+  `src/api/dedup.proto`; `reference.md` and `api.lock.json` generated from
+  it; JSON and CEL fields tagged with the pipeline schema definition or
+  environment they follow (`$defs/chain` and `$defs/document` were added to
+  the schema for this); `ApiSpecTest` fails on a missing description, a
+  stale generated file, a change that breaks a client, or server output
+  that does not validate. Not done: the other seven services (library,
+  duplicates, catalogues, settings, pairing, config, media).*
 - **LAYER-1 — branch the image into layers, so conditions and tools can
   apply to parts of the picture.**
   *Discussed 2026-12-18. Today conditions see only the source and its

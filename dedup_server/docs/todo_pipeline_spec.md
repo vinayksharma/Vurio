@@ -204,6 +204,15 @@ the committed file and the registry differ; run it once with
   migration, where the schema is still the stricter of the two. A saved
   edit is not checked this way: one written by a newer build keeps the
   keys this build does not know.
+- The schema also defines the two shapes the API carries as JSON text
+  (SPEC-2, `spec/api/v1`): `$defs/chain`, the nested form with split
+  nodes and their branches, and `$defs/document`, a photograph's saved
+  edit. They use the same tool definitions as the file. A step's `id` is
+  required in a pipeline file, where edges name it, and optional in a
+  chain, where the server gives one.
+- `ApiSpecTest.WhatTheServerWritesConformsToTheSchemas` validates the
+  starters, the example, and the chain and document made from each, with
+  a small validator in the tests (`tests/unit/mini_json_schema.hpp`).
 - The wiring rules (§5.1) and the conditions cannot be expressed in JSON
   Schema. The server checks those on import.
 - Checked once by hand with a validator (Python `jsonschema`): the four

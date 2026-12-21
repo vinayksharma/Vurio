@@ -583,6 +583,7 @@ service AdvancedSettingsService {
   rpc SetUserTheme(SetUserThemeRequest) returns (AdvancedActionResponse);
 }
 
+// Nothing: a call that takes or returns no data.
 message Empty {}
 
 message AdvancedActionResponse {
@@ -693,504 +694,833 @@ message MediaReadyEvent {
   int32 display_height = 8;
 }
 
-// ---------------------------------------------------------
-// Adjustments Service (ADJ-1, docs/todo_image_adjustments.md §5.8)
+// =========================================================
+// The pipeline services: Adjustments, Recipes, Preview.
 //
-// Non-destructive per-image edits. The document crosses the wire as JSON
-// (the sidecar body), so adding a tool never changes this file. Limits and
-// defaults come from DescribeTools: the client builds its controls from
-// them and never hard-codes a range.
-// ---------------------------------------------------------
+// These three are a published specification (spec/api/v1, SPEC-2). Every
+// call, message and field here carries a description, and the reference
+// page spec/api/v1/reference.md is generated from them; a unit test fails
+// when one is missing or when a change would break a client.
+//
+// Two tags in a field's description link it to the pipeline specification
+// (spec/pipeline/v1), so the API and the pipeline file share one
+// definition of their types:
+//   @json <schema>   the text is JSON that conforms to that JSON Schema.
+//                    More than one tag: it may be any of them.
+//   @cel <name>      the text is a CEL expression in that environment.
+// =========================================================
+
+// Non-destructive edits to one photograph.
+//
+// An edit is a document: a chain of tools with their settings, and the
+// photograph's undo history. It crosses the API as JSON text, the same
+// text its sidecar file holds, so adding a tool never changes this file.
+// The limits and defaults of every tool come from DescribeTools: a client
+// builds its controls from them and hard-codes no range.
+//
+// A photograph is named by `file_path`, its absolute path in the library.
 service AdjustmentsService {
+  // The tools, mask sources and blend modes this server offers.
   rpc DescribeTools(Empty) returns (ToolDescriptors);
+  // The photograph's saved edit and its history.
   rpc GetAdjustments(AdjustmentsFileRequest) returns (AdjustmentDocumentResponse);
-  // Validates, stores, writes the sidecar (or spools it), invalidates the
-  // file's cached renders and pushes a MediaReadyEvent "adjustments".
-  // INVALID_ARGUMENT carries the tool's error text; NOT_FOUND = unregistered.
+  // Checks and saves an edit, writes its sidecar file (or queues it while
+  // the folder is unreachable), discards the photograph's cached renders
+  // and sends a MediaReadyEvent "adjustments".
+  // INVALID_ARGUMENT carries the refusing tool's message; NOT_FOUND: the
+  // file is not in the library.
   rpc SetAdjustments(SetAdjustmentsRequest) returns (SetAdjustmentsResponse);
-  // Per-location edits folder (default: the location itself).
+  // The folder a media location's sidecar files are kept in. By default
+  // it is the location itself.
   rpc GetEditsRoot(EditsRootRequest) returns (EditsRootResponse);
-  // "" = back to the default. Existing sidecars are moved into the new
-  // layout. Refused when another location uses or nests with the folder.
+  // Changes that folder and moves the existing sidecars into it. Refused
+  // when another location uses the folder, or when one lies inside the
+  // other.
   rpc SetEditsRoot(SetEditsRootRequest) returns (SetEditsRootResponse);
-  // CHAIN-1 (docs/todo_tool_chain.md §9.2): move through the photo's
-  // persisted undo/redo history. `delta` steps relative to the current
-  // index (-1 undo, +1 redo); `use_index` jumps to `index`. The step's
-  // chain is committed like any edit (without appending a new step) and the
-  // resulting document is returned. OUT_OF_RANGE when there is no such step.
+  // Moves through the photograph's undo history. The chain of the step
+  // moved to is saved like any edit, without adding a step, and the
+  // resulting document is returned. OUT_OF_RANGE: there is no such step.
   rpc StepHistory(StepHistoryRequest) returns (AdjustmentDocumentResponse);
-  // CHAIN-7e: save / restore / rename / delete a named snapshot of the chain.
+  // Saves, restores, renames or deletes a named snapshot of the chain,
+  // kept beside the undo history.
   rpc SnapshotHistory(SnapshotRequest) returns (AdjustmentDocumentResponse);
-  // CHAIN-5 (docs §9.3): detected-mask backends, models and cache.
+  // The state of the detected-mask sources: backends, models and cache.
   rpc MaskStatus(Empty) returns (MaskStatusResponse);
+  // Deletes the cached detected masks and returns the state afterwards.
   rpc ClearMaskCache(Empty) returns (MaskStatusResponse);
-  // CHAIN-6 (docs §8): render the chain at full resolution and write a NEW
-  // file into `folder`. The source is never touched; an existing name is
-  // never reused (" (2)", " (3)"…); no sidecar, no embedded chain. Not
-  // registered: a folder inside a location is seen by the ordinary scan.
-  // INVALID_ARGUMENT: format/quality/folder; NOT_FOUND: unregistered or
-  // missing file; PERMISSION_DENIED: folder not writable; INTERNAL: decode
-  // or encode failed. A MediaReadyEvent "export" follows every attempt.
+  // Renders the saved chain at full resolution and writes a NEW file into
+  // `folder`. The source is never touched and an existing name is never
+  // reused (" (2)", " (3)" are appended). The new file gets no sidecar and
+  // is not added to the library by this call.
+  // INVALID_ARGUMENT: format, quality or folder; NOT_FOUND: the file is
+  // not in the library or is missing; PERMISSION_DENIED: the folder is not
+  // writable; INTERNAL: decoding or encoding failed. A MediaReadyEvent
+  // "export" follows every attempt.
   rpc ExportRendered(ExportRequest) returns (ExportResponse);
 }
 
+// What to export and how.
 message ExportRequest {
+  // The photograph to render.
   string file_path = 1;
-  string folder = 2;      // destination directory the user picked
-  string format = 3;      // "jpeg" | "png" | "tiff" ("" = server default)
-  int32 quality = 4;      // JPEG 1..100 (0 = server default)
-  int32 max_side = 5;     // long-side limit in pixels (0 = native)
-  string name_suffix = 6; // <stem>-<suffix>.<ext>; "" = the applied recipe's name or "edit"
-  // CHAIN-7h: AI finishing, run once over the rendered frame.
-  double denoise = 7;     // 0 = off, else the strength (0, 1]
-  int32 upscale = 8;      // 1 = off, 2 = ×2 (applied after the long-side limit)
+  // The destination directory.
+  string folder = 2;
+  // "jpeg", "png" or "tiff"; "" = the server's default
+  // (ToolDescriptors.export_default_format).
+  string format = 3;
+  // JPEG quality, 1 to 100; 0 = the server's default.
+  int32 quality = 4;
+  // Limit on the longer side, in pixels; 0 = the full size.
+  int32 max_side = 5;
+  // The file is named <stem>-<suffix>.<ext>; "" = the applied recipe's
+  // name, or "edit".
+  string name_suffix = 6;
+  // AI denoise run once over the rendered picture: 0 = off, otherwise the
+  // strength, up to 1. Needs ToolDescriptors.export_denoise_available.
+  double denoise = 7;
+  // AI upscale after the size limit: 1 = off, 2 = twice the size. Needs
+  // ToolDescriptors.export_upscale_available.
+  int32 upscale = 8;
 }
 
+// The file an export wrote.
 message ExportResponse {
+  // Its absolute path.
   string written_path = 1;
+  // Its width in pixels.
   int32 width = 2;
+  // Its height in pixels.
   int32 height = 3;
+  // The source's EXIF data was copied into it.
   bool exif_copied = 4;
-  string warning = 5;     // why EXIF was not (fully) copied, when it was not
+  // Why EXIF was not copied, or not completely; "" otherwise.
+  string warning = 5;
 }
 
-// ---------------------------------------------------------
-// Recipes Service (CHAIN-3, docs/todo_tool_chain.md §7)
+// Recipes: named chains that can be applied to any photograph.
 //
-// Named chains saved from a photo, validated at save, import and apply,
-// applied to other photos, exported to and imported from
-// `.vurio-recipes.json`. The client reads and writes the files; the server
-// stays out of the user's folders.
-// ---------------------------------------------------------
+// A recipe is checked when it is saved, imported and applied. Recipes are
+// exchanged as pipeline files (spec/pipeline/v1). The client reads and
+// writes those files: the server takes and returns their text and stays
+// out of the user's folders.
 service RecipesService {
+  // Every stored recipe, by name, archived ones included.
   rpc ListRecipes(Empty) returns (RecipeList);
-  // INVALID_ARGUMENT: the chain was refused (message names the node);
-  // ALREADY_EXISTS: the name is taken; NOT_FOUND: from_file_path has no edits.
+  // Saves a chain as a new recipe.
+  // INVALID_ARGUMENT: the chain was refused (the message names the step);
+  // ALREADY_EXISTS: the name is taken; NOT_FOUND: `from_file_path` has no
+  // edit.
   rpc SaveRecipe(SaveRecipeRequest) returns (RecipeResponse);
+  // Renames a recipe, changes its description or replaces its chain.
   rpc UpdateRecipe(UpdateRecipeRequest) returns (RecipeResponse);
-  // Any recipe, starters included; a deleted starter is not offered again.
+  // Deletes a recipe. A deleted starter recipe is not offered again.
   rpc DeleteRecipe(RecipeIdRequest) returns (Empty);
-  // Archive or restore: an archived recipe stays stored (and keeps its
-  // name) but is left out of the viewer's catalogue.
+  // Archives or restores a recipe. An archived recipe stays stored and
+  // keeps its name, but clients leave it out of the list they offer.
   rpc SetRecipeArchived(SetRecipeArchivedRequest) returns (RecipeResponse);
-  // Compile + validate a chain, against a photo's base when file_path is set.
+  // Checks a chain without saving anything; against a photograph when
+  // `file_path` is set.
   rpc ValidateChain(ValidateChainRequest) returns (ValidateChainResponse);
-  // Commits the recipe onto the photo as one history step.
+  // Applies a recipe to a photograph and saves the result as one history
+  // step. Conditions are answered and driven values written for that
+  // photograph first.
   rpc ApplyRecipe(ApplyRecipeRequest) returns (SetAdjustmentsResponse);
-  // AUTO-1: measure the photo as it looks now and write the chain of tools
-  // that corrects it, as one group named "Auto" (replacing the last one).
+  // Measures the photograph as it looks now and saves the tools that
+  // correct it, as one group named "Auto" that replaces the previous one.
   rpc AutoEnhance(AdjustmentsFileRequest) returns (SetAdjustmentsResponse);
-  // SPEC-1e (docs/todo_pipeline_spec.md): a step's condition, as the app
-  // edits it. Checks the expression against the pipeline environment and,
-  // when a file is given, answers it for that photograph. Also lists what
-  // a condition can read, with the photograph's values. An empty
-  // expression is not checked: the reply carries the fields alone.
+  // Checks a condition and, when a file is given, answers it for that
+  // photograph. Also lists what a condition can read, with the
+  // photograph's values. An empty expression is not checked: the reply
+  // carries the list alone.
   rpc CheckCondition(CheckConditionRequest) returns (CheckConditionResponse);
+  // The text of a pipeline file holding the named recipes.
   rpc ExportRecipes(RecipeIdsRequest) returns (RecipesFile);
+  // Stores the recipes in a pipeline file's text and reports what became
+  // of each.
   rpc ImportRecipes(ImportRecipesRequest) returns (ImportRecipesResult);
-  // LOOK-4: the scene signals a driver may follow, with this photo's
-  // values (an empty file_path returns the catalogue alone).
+  // The scene signals a value may follow, with the photograph's readings.
+  // An empty `file_path` returns the list without readings.
   rpc GetSceneSignals(SceneSignalsRequest) returns (SceneSignalsResponse);
-  // LOOK-5: the chain with every driven value written in for the photo.
-  // SPEC-1: and every step and branch with a condition switched on or off
-  // by its answer for the photo. Nothing is committed.
+  // Makes a chain that comes from another photograph this photograph's:
+  // every value that follows a signal is written for it, and every step
+  // and branch with a condition is switched on or off by the condition's
+  // answer. Nothing is saved.
   rpc ResolveDrivers(ResolveDriversRequest) returns (ResolveDriversResponse);
 }
 
+// A measure of the scene or a camera value that a tool's value can follow.
 message SceneSignal {
-  string id = 1;               // "scene_brightness"
-  string label = 2;            // "Scene brightness"
-  string low_label = 3;        // "Dark"
-  string high_label = 4;       // "Bright"
+  // Its name in a chain: "scene_brightness".
+  string id = 1;
+  // Its name for people: "Scene brightness".
+  string label = 2;
+  // What the low end means: "Dark".
+  string low_label = 3;
+  // What the high end means: "Bright".
+  string high_label = 4;
+  // The lowest value it takes.
   double min = 5;
+  // The highest value it takes.
   double max = 6;
-  bool advanced = 7;           // a raw camera value (ISO, shutter, …)
-  bool available = 8;          // this photo has it
-  double value = 9;            // when available
+  // A raw camera value (ISO, shutter, aperture), listed apart from the
+  // scene measures.
+  bool advanced = 7;
+  // The photograph has it. False without a file, and for a camera value
+  // the file does not record.
+  bool available = 8;
+  // The photograph's reading; meaningful when `available`.
+  double value = 9;
 }
 
+// Which photograph to read the signals for.
 message SceneSignalsRequest {
-  string file_path = 1;        // optional
+  // The photograph; "" = list the signals without readings.
+  string file_path = 1;
 }
 
+// The scene signals.
 message SceneSignalsResponse {
+  // Every signal this server offers, the scene measures first.
   repeated SceneSignal signals = 1;
 }
 
+// A chain and the photograph it is to be made ready for.
 message ResolveDriversRequest {
+  // The photograph.
   string file_path = 1;
+  // The chain.
+  // @json urn:vurio:pipeline:v1#/$defs/chain
+  // @json urn:vurio:pipeline:v1#/$defs/document
   string chain_json = 2;
 }
 
+// The chain made ready for the photograph.
 message ResolveDriversResponse {
+  // False: the chain was refused; `error_message` says why.
   bool ok = 1;
+  // Why the chain was refused; "" otherwise.
   string error_message = 2;
+  // The chain, as a node array.
+  // @json urn:vurio:pipeline:v1#/$defs/chain
   string chain_json = 3;
-  int32 resolved = 4;          // how many values were written
-  int32 conditions_changed = 5; // steps and branches switched by their condition
-  repeated string condition_errors = 6; // conditions with no answer for the photo; those steps are as they came
+  // How many values were written from signals.
+  int32 resolved = 4;
+  // How many steps and branches their condition switched on or off.
+  int32 conditions_changed = 5;
+  // One message for each condition that has no answer for the photograph.
+  // Those steps are returned as they came.
+  repeated string condition_errors = 6;
 }
 
+// A stored recipe.
 message Recipe {
+  // Its identifier; stable for the life of the recipe.
   string id = 1;
+  // Its name, unique among recipes.
   string name = 2;
+  // What it does, in a sentence.
   string description = 3;
-  string chain_json = 4;       // the node array
+  // Its chain, as a node array.
+  // @json urn:vurio:pipeline:v1#/$defs/chain
+  string chain_json = 4;
+  // How many top-level steps the chain has.
   int32 node_count = 5;
+  // The chain crops, rotates or corrects perspective.
   bool includes_geometry = 6;
-  string source = 7;           // "user" | "imported" | "builtin"
-  int64 created_at = 8;        // unix seconds
+  // Where it came from: "user", "imported" or "builtin" (a starter).
+  string source = 7;
+  // When it was created, in seconds since 1970 UTC.
+  int64 created_at = 8;
+  // When it last changed, in seconds since 1970 UTC.
   int64 updated_at = 9;
-  bool archived = 10;          // kept, but out of the catalogue
+  // Kept, but left out of the list clients offer.
+  bool archived = 10;
 }
 
+// The stored recipes.
 message RecipeList {
-  repeated Recipe recipes = 1; // by name, archived ones included
+  // By name, archived ones included.
+  repeated Recipe recipes = 1;
 }
 
+// Archive or restore one recipe.
 message SetRecipeArchivedRequest {
+  // The recipe.
   string id = 1;
+  // True to archive, false to restore.
   bool archived = 2;
 }
 
+// A new recipe.
 message SaveRecipeRequest {
+  // Its name.
   string name = 1;
+  // What it does; may be empty.
   string description = 2;
-  string chain_json = 3;       // a node array or a whole document; ignored when from_file_path is set
-  string from_file_path = 4;   // save the photo's committed chain
-  bool include_geometry = 5;   // keep crop and rotation nodes (off by default)
+  // The chain to save, as a node array or a whole document. Ignored when
+  // `from_file_path` is set.
+  // @json urn:vurio:pipeline:v1#/$defs/chain
+  // @json urn:vurio:pipeline:v1#/$defs/document
+  string chain_json = 3;
+  // Save this photograph's saved chain instead of `chain_json`.
+  string from_file_path = 4;
+  // Keep crop, rotation and perspective steps. They are left out by
+  // default, because they rarely suit another photograph.
+  bool include_geometry = 5;
 }
 
+// The recipe after a change, or why the change was refused.
 message RecipeResponse {
+  // False: nothing was changed; `error_message` says why.
   bool success = 1;
+  // Why the change was refused; "" otherwise.
   string error_message = 2;
+  // The recipe as it is now stored.
   Recipe recipe = 3;
 }
 
+// Changes to one recipe.
 message UpdateRecipeRequest {
+  // The recipe.
   string id = 1;
-  string name = 2;             // "" = keep
+  // Its new name; "" = keep the name.
+  string name = 2;
+  // Its new description.
   string description = 3;
+  // True: replace the chain with `chain_json`.
   bool set_chain = 4;
+  // The new chain; read only when `set_chain`.
+  // @json urn:vurio:pipeline:v1#/$defs/chain
+  // @json urn:vurio:pipeline:v1#/$defs/document
   string chain_json = 5;
 }
 
+// One recipe, by identifier.
 message RecipeIdRequest {
+  // The recipe.
   string id = 1;
 }
 
+// A chain to check.
 message ValidateChainRequest {
+  // The chain.
+  // @json urn:vurio:pipeline:v1#/$defs/chain
+  // @json urn:vurio:pipeline:v1#/$defs/document
   string chain_json = 1;
-  string file_path = 2;        // optional
-}
-
-message ValidateChainResponse {
-  bool ok = 1;
-  string error_message = 2;
-  int32 node_count = 3;
-}
-
-message CheckConditionRequest {
-  string expression = 1;
+  // Check it against this photograph (its size, its crop); "" = check the
+  // chain on its own.
   string file_path = 2;
 }
 
-message ConditionField {
-  string path = 1;       // "source.iso"
-  string kind = 2;       // number | text | bool
-  bool optional = 3;     // a photograph may not have it
-  bool has_value = 4;    // this photograph has it (always false without a file)
-  string value_text = 5; // its value, formatted for display
+// Whether the chain is sound.
+message ValidateChainResponse {
+  // True: the chain can be saved and rendered.
+  bool ok = 1;
+  // Why it was refused, naming the step; "" otherwise.
+  string error_message = 2;
+  // How many top-level steps it has.
+  int32 node_count = 3;
 }
 
+// A condition to check.
+message CheckConditionRequest {
+  // The condition; "" = only list what a condition can read.
+  // @cel vurio.pipeline.v1
+  string expression = 1;
+  // Answer it for this photograph; "" = check it without answering.
+  string file_path = 2;
+}
+
+// One value a condition can read.
+message ConditionField {
+  // How a condition names it: "source.iso".
+  string path = 1;
+  // "number", "text" or "bool".
+  string kind = 2;
+  // A photograph may be without it; a condition can test for it with
+  // has().
+  bool optional = 3;
+  // The photograph has it. Always false without a file.
+  bool has_value = 4;
+  // The photograph's value, written out for display.
+  string value_text = 5;
+}
+
+// What the check found.
 message CheckConditionResponse {
-  bool ok = 1;              // the expression checks (false for an empty one)
-  string error_message = 2; // the checker's message, or why it could not be answered
-  bool answered = 3;        // `answer` is this photograph's answer
+  // True: the expression is a valid condition. False for an empty one.
+  bool ok = 1;
+  // The checker's message, or why the condition could not be answered;
+  // "" otherwise.
+  string error_message = 2;
+  // True: `answer` holds the photograph's answer.
+  bool answered = 3;
+  // The condition's answer for the photograph.
   bool answer = 4;
+  // Everything a condition can read, in declaration order.
   repeated ConditionField fields = 5;
 }
 
+// A recipe to apply and where.
 message ApplyRecipeRequest {
+  // The photograph.
   string file_path = 1;
+  // The recipe.
   string recipe_id = 2;
-  string mode = 3;             // "replace" | "append" | "insert"
-  int32 index = 4;             // insert position
+  // "replace" the photograph's chain, "append" to it, or "insert" into
+  // it at `index`.
+  string mode = 3;
+  // Where to insert, counted in top-level steps from 0.
+  int32 index = 4;
 }
 
+// Several recipes, by identifier.
 message RecipeIdsRequest {
-  repeated string ids = 1;     // empty = all
+  // The recipes; empty = all of them.
+  repeated string ids = 1;
 }
 
+// The text of a pipeline file.
 message RecipesFile {
+  // The file's text.
+  // @json urn:vurio:pipeline:v1
   string json = 1;
 }
 
+// A pipeline file to import.
 message ImportRecipesRequest {
+  // The file's text. A file in the older "vurio-recipes" format is
+  // accepted too.
+  // @json urn:vurio:pipeline:v1
   string json = 1;
-  string conflict_policy = 2;  // "keep_both" | "replace" | "skip"
+  // What to do when a name is already taken: "keep_both" (the new one is
+  // renamed), "replace" or "skip".
+  string conflict_policy = 2;
 }
 
+// What became of one recipe in an imported file.
 message ImportOutcome {
+  // The recipe's name in the file.
   string name = 1;
-  string outcome = 2;          // imported | renamed | replaced | skipped | error
+  // "imported", "renamed", "replaced", "skipped" or "error".
+  string outcome = 2;
+  // The new name when renamed, the reason when refused; "" otherwise.
   string message = 3;
 }
 
+// What an import did.
 message ImportRecipesResult {
-  bool success = 1;            // the file was readable
+  // False: the text is not a pipeline file; `error_message` says why.
+  bool success = 1;
+  // Why the file was refused as a whole; "" otherwise.
   string error_message = 2;
+  // How many recipes were stored as new.
   int32 imported = 3;
+  // How many replaced a stored recipe.
   int32 replaced = 4;
+  // How many were skipped.
   int32 skipped = 5;
+  // One entry for each recipe in the file, in the file's order.
   repeated ImportOutcome outcomes = 6;
 }
 
-// ---------------------------------------------------------
-// Preview Service (CHAIN-1, docs/todo_tool_chain.md §5.4)
+// The live preview of an edit in progress.
 //
-// The viewer's live preview. Every frame is rendered by the server's engine
-// from the file's decoded working-size base, through the chain the client
-// is editing (committed or not). One request in flight per client; the
-// client sends the newest document when the previous frame returns.
-// ---------------------------------------------------------
+// Every frame is rendered by the server from the photograph's decoded
+// working-size picture, through the document the client is editing,
+// saved or not. A client keeps one request in flight and sends its newest
+// document when the previous frame returns.
 service PreviewService {
+  // Renders one frame.
+  // INVALID_ARGUMENT: the document was refused; NOT_FOUND: the file is not
+  // in the library.
   rpc RenderPreview(RenderPreviewRequest) returns (PreviewFrame);
-  // Drop the file's render session (decoded base + node cache) early;
-  // sessions also expire on their own.
+  // Drops the photograph's render session (the decoded picture and the
+  // cached steps) now. Sessions also expire on their own.
   rpc ReleasePreview(AdjustmentsFileRequest) returns (Empty);
-  // The eyedropper (ToolDescriptor.pick_hint): the params node `node_id`
-  // should take for a point picked on the image. The server reads the
-  // colour ENTERING that node there and the node's tool solves for it.
-  // INVALID_ARGUMENT carries the reason (no such node, no eyedropper, the
-  // spot is too dark / clipped / outside the canvas); NOT_FOUND as above.
+  // The eyedropper: the values a step should take for a point picked on
+  // the picture. The server reads the colour ENTERING that step at the
+  // point, and the step's tool works out the values.
+  // INVALID_ARGUMENT carries the reason (no such step, the tool has no
+  // eyedropper, the spot is too dark, clipped or outside the picture);
+  // NOT_FOUND: the file is not in the library.
   rpc PickParams(PickParamsRequest) returns (PickParamsResponse);
 }
 
+// A point picked on the picture, for one step.
 message PickParamsRequest {
+  // The photograph.
   string file_path = 1;
-  string document_json = 2; // the chain being edited
+  // The document being edited.
+  // @json urn:vurio:pipeline:v1#/$defs/document
+  string document_json = 2;
+  // The step the values are for.
   string node_id = 3;
-  double x = 4;             // normalised base coordinates, as mask pins use
+  // The point's horizontal position in the unedited picture, 0 at the
+  // left edge and 1 at the right.
+  double x = 4;
+  // The point's vertical position in the unedited picture, 0 at the top
+  // and 1 at the bottom.
   double y = 5;
 }
 
+// What the eyedropper found.
 message PickParamsResponse {
-  map<string, double> values = 1; // param id → value, within the limits
-  string note = 2;                // non-empty: a remark to show the user
+  // Parameter name to value, each within the parameter's limits. When
+  // ToolDescriptor.pick_drag is set these are weights instead.
+  map<string, double> values = 1;
+  // A remark to show the user; "" = none.
+  string note = 2;
 }
 
+// One frame to render.
 message RenderPreviewRequest {
+  // The photograph.
   string file_path = 1;
-  string document_json = 2;    // the chain being edited; "" = the committed one
-  int32 max_side = 3;          // longest side of the frame (1280 while dragging, 2560 at rest)
-  int32 quality = 4;           // JPEG quality; 0 = server default
-  int64 seq = 5;               // echoed so the client can drop stale frames
-  // Crop editing: render the chain only up to (not including) this node, so
-  // the frame is exactly the canvas that node receives.
+  // The document being edited; "" = the saved one.
+  // @json urn:vurio:pipeline:v1#/$defs/document
+  string document_json = 2;
+  // The frame's longer side, in pixels.
+  int32 max_side = 3;
+  // JPEG quality, 1 to 100; 0 = the server's default.
+  int32 quality = 4;
+  // Returned in the frame, so a client can drop frames that arrive late.
+  int64 seq = 5;
+  // Render the chain only up to this step, not including it: the frame is
+  // then exactly the picture that step receives. Used while cropping.
   string truncate_at_node_id = 6;
-  bool before = 7;             // before/after: render the base image
-  // CHAIN-4: view modes for lanes — the lane alone over mid-grey, or the
-  // lane's coverage tinted red on the normal render.
+  // Render the unedited picture, for a before/after comparison.
+  bool before = 7;
+  // Show this branch alone, over mid-grey.
   string solo_lane_id = 8;
+  // Tint this branch's mask red over the normal render.
   string overlay_lane_id = 9;
-  // The lane's thumbnail view: the normal render, darkened and drained of
-  // colour wherever the lane's mask does not reach.
+  // Darken and drain of colour wherever this branch's mask does not reach.
   string focus_lane_id = 10;
 }
 
+// A rendered frame.
 message PreviewFrame {
+  // The frame, as a JPEG.
   bytes jpeg = 1;
-  int32 width = 2;             // frame pixels
+  // The frame's width in pixels.
+  int32 width = 2;
+  // The frame's height in pixels.
   int32 height = 3;
+  // The request's `seq`.
   int64 seq = 4;
-  int32 render_ms = 5;         // engine + encode time, for the debug overlay
-  int32 base_width = 6;        // the full-resolution base (EXIF-oriented)
+  // Time spent rendering and encoding, in milliseconds.
+  int32 render_ms = 5;
+  // Width of the unedited picture at full resolution, upright.
+  int32 base_width = 6;
+  // Height of the unedited picture at full resolution, upright.
   int32 base_height = 7;
-  int32 display_width = 8;     // full-resolution size of what the frame shows
+  // Width, at full resolution, of what the frame shows (after crop and
+  // rotation).
+  int32 display_width = 8;
+  // Height, at full resolution, of what the frame shows.
   int32 display_height = 9;
-  // CHAIN-4 (docs §3.4): normalised base coordinates → frame pixels, for
-  // mask pins drawn over the frame. 9 values, a row-major 3×3 homography
-  // since CHAIN-7f (Perspective); a client may still receive the 6 values
-  // of a 2×3 affine from an older server.
+  // Maps a position in the unedited picture (0..1 on each axis) to frame
+  // pixels, for drawing mask handles over the frame: 9 values, a 3x3
+  // matrix row by row. An older server may send the 6 values of a 2x3
+  // matrix.
   repeated double base_to_canvas = 10;
-  // CHAIN-5 (docs §5.6): lanes whose detected mask is still computing;
-  // they rendered as no-ops. A MediaReadyEvent "mask" follows.
+  // Branches whose detected mask is still being computed. They were
+  // rendered as if absent; a MediaReadyEvent "mask" follows.
   repeated string pending_lane_ids = 11;
 }
 
-// CHAIN-5: one detected mask source's backend and model state.
+// The state of one detected mask source.
 message MaskSourceStatus {
-  string id = 1;            // subject | people | faces | prompt
-  string backend = 2;       // vision | onnx | database
+  // The source: "subject", "sky", "people", "faces" or "prompt".
+  string id = 1;
+  // What computes it: "vision", "onnx" or "database".
+  string backend = 2;
+  // Where its model file is expected; "" when it needs none.
   string model_path = 3;
+  // It can be used on this machine.
   bool available = 4;
+  // Its model file is there.
   bool model_present = 5;
+  // Its model is loaded in memory.
   bool loaded = 6;
+  // Why it is unavailable, or another remark; "" otherwise.
   string note = 7;
 }
 
+// The state of the detected-mask sources and their cache.
 message MaskStatusResponse {
+  // One entry for each detected source.
   repeated MaskSourceStatus sources = 1;
-  int64 cache_bytes = 2;    // detected-mask PNGs on disk
+  // Size of the cached masks on disk, in bytes.
+  int64 cache_bytes = 2;
+  // How many cached masks there are.
   int32 cache_files = 3;
-  int32 pending = 4;        // detections queued or running
+  // Detections queued or running.
+  int32 pending = 4;
+  // Detected masks are switched on in the server's configuration.
   bool enabled = 5;
 }
 
+// Where to move in the undo history.
 message StepHistoryRequest {
+  // The photograph.
   string file_path = 1;
+  // Steps from the current position: -1 undoes, +1 redoes.
   int32 delta = 2;
+  // The position to go to; read only when `use_index`.
   int32 index = 3;
+  // True: go to `index` and ignore `delta`.
   bool use_index = 4;
 }
 
+// One step of the undo history.
 message HistoryStep {
+  // What the edit did: "Rotate -2.5°".
   string label = 1;
-  string at = 2; // ISO-8601 UTC
+  // When, as ISO-8601 in UTC.
+  string at = 2;
 }
 
-// CHAIN-7e: a named copy of the chain beside the undo stack.
+// A named copy of the chain, kept beside the undo history.
 message HistorySnapshot {
+  // Its identifier.
   string id = 1;
+  // Its name.
   string name = 2;
-  string at = 3; // ISO-8601 UTC
+  // When it was saved, as ISO-8601 in UTC.
+  string at = 3;
+  // How many top-level steps its chain has.
   int32 node_count = 4;
 }
 
+// An action on a snapshot.
 message SnapshotRequest {
+  // The photograph.
   string file_path = 1;
-  string action = 2;      // "save" | "restore" | "rename" | "delete"
-  string name = 3;        // save, rename ("" on save = "Snapshot N")
-  string snapshot_id = 4; // restore, rename, delete
+  // "save", "restore", "rename" or "delete".
+  string action = 2;
+  // The name, for save and rename; "" on save = "Snapshot N".
+  string name = 3;
+  // The snapshot, for restore, rename and delete.
+  string snapshot_id = 4;
 }
 
+// One parameter of a tool or a mask source: its type, limits and default.
 message ParamSpec {
+  // Its name in a chain's `params`.
   string id = 1;
+  // Its name for people.
   string label = 2;
-  string kind = 3; // "number" | "integer" | "enum" | "bool" | "text" | "curve" | "strokes" (CHAIN-7)
+  // "number", "integer", "enum", "bool", "text", "curve" or "strokes".
+  string kind = 3;
+  // The lowest value (number, integer).
   double min = 4;
+  // The highest value (number, integer).
   double max = 5;
-  double step = 6;          // 0 = continuous
-  double default_value = 7; // number/integer
-  string default_option = 8; // enum
+  // The step between values a control should offer; 0 = continuous.
+  double step = 6;
+  // The default (number, integer).
+  double default_value = 7;
+  // The default (enum).
+  string default_option = 8;
+  // The values an enum takes.
   repeated string options = 9;
-  // CHAIN-7: array-valued kinds carry their default as JSON — "curve" is
-  // [[x, y], …] (2..16 points, x strictly increasing in [0,1]), "strokes" is
-  // [{r, e, p: [[x, y], …]}, …] in base space (≤ 200 strokes).
+  // The default of an array-valued kind, as JSON. A "curve" is
+  // [[x, y], ...]: 2 to 16 points with x strictly increasing in 0..1.
+  // "strokes" is [{r, e, p: [[x, y], ...]}, ...]: at most 200 brush
+  // strokes, positioned in the unedited picture.
+  // @json none
   string default_json = 10;
-  // CHAIN-7: params sharing a group are shown one group at a time behind a
-  // chip row (HSL's bands, Curves' channels); empty = ungrouped.
+  // Parameters sharing a group are shown one group at a time (the colour
+  // bands of HSL, the channels of Curves); "" = not grouped.
   string group = 11;
-  // An enum whose options are shortcuts for values of OTHER params
-  // (Monochrome's filters → its red/green/blue weights). Picking an option
-  // that has a preset sets those params; editing any param a preset names
-  // selects `custom_option` (when set).
+  // For an enum whose options are shortcuts for values of OTHER
+  // parameters: picking an option that has a preset sets those
+  // parameters.
   repeated ParamPreset presets = 12;
+  // The option to select when a parameter named by a preset is changed by
+  // hand; "" = none.
   string custom_option = 13;
-  // A number whose slider track is a gradient through these "#RRGGBB"
-  // stops, left to right (Color Mixer's bands); empty = the plain track.
+  // "#RRGGBB" colours for the slider's track, left to right; empty = a
+  // plain track.
   repeated string track_colors = 14;
 }
 
+// The parameter values an enum option stands for.
 message ParamPreset {
+  // The option.
   string option = 1;
-  map<string, double> values = 2; // param id → value
+  // Parameter name to value.
+  map<string, double> values = 2;
 }
 
+// One tool, or one mask source: what it is called, what it takes and
+// where it may be placed.
 message ToolDescriptor {
-  string id = 1;    // "rotate", "crop" — also the node's "tool" value
+  // Its name in a chain: a step's "tool", or a mask component's "source".
+  string id = 1;
+  // Its name for people.
   string label = 2;
-  int32 version = 3; // the params version this build writes
+  // The version of its parameters this server writes. A chain carrying an
+  // older version is upgraded when it is read.
+  int32 version = 3;
+  // Its parameters.
   repeated ParamSpec params = 4;
-  // CHAIN-1 (docs/todo_tool_chain.md §3.2, §5.6): how the engine composes
-  // the tool and where it may be placed.
-  string category = 5;         // "geometry" | "raster" | "layer" | "mask" | "split"
-  string icon = 6;             // SF Symbol name for the catalogue and chain rows
-  bool lane_allowed = 7;       // false for geometry (a lane must keep its canvas)
+  // How the engine uses it: "geometry" (changes the picture's shape),
+  // "raster" (works on neighbouring pixels), "layer" (works pixel by
+  // pixel and can be blended), "mask" (a mask source) or "split" (starts
+  // branches).
+  string category = 5;
+  // An SF Symbols icon name.
+  string icon = 6;
+  // It may be used inside a branch. False for geometry: a branch must
+  // keep the picture's shape.
+  bool lane_allowed = 7;
+  // Its result depends on the size of the picture it is given, so a small
+  // preview only approximates it.
   bool resolution_dependent = 8;
-  string summary = 9;          // chain-row text template, "{param:fmt}" placeholders
-  bool active_at_defaults = 10; // the tool changes pixels even with every param at its default (Monochrome)
-  // Non-empty: the tool has an eyedropper (PreviewService.PickParams); the
-  // text says what to click on.
+  // A one-line summary of a step's settings, with "{param:format}"
+  // placeholders.
+  string summary = 9;
+  // It changes the picture even with every parameter at its default.
+  bool active_at_defaults = 10;
+  // Not empty: the tool has an eyedropper (PreviewService.PickParams),
+  // and this says what to click on.
   string pick_hint = 11;
-  // False: PickParams returns the values to set (one click). True: it
-  // returns a weight per param for the colour pressed on, and the client
-  // moves those params together in that ratio while the button is held.
+  // False: PickParams returns the values to set, for one click. True: it
+  // returns a weight for each parameter, and the client moves those
+  // parameters together in that ratio while the button is held.
   bool pick_drag = 12;
 }
 
+// Everything a client needs to build its editing controls.
 message ToolDescriptors {
-  repeated ToolDescriptor tools = 1; // catalogue order (by category, then label)
-  int32 document_version = 2;        // the document format version this build writes
-  repeated string blend_modes = 3;   // CHAIN-1: the blend names a layer node may carry
-  repeated ToolDescriptor mask_sources = 4; // CHAIN-4: the lane mask sources (category "mask")
-  string export_default_format = 5;  // CHAIN-6: media.adjustments.export.defaultFormat
-  int32 export_default_quality = 6;  // CHAIN-6: media.adjustments.export.defaultQuality
-  bool export_denoise_available = 7; // CHAIN-7h: the denoise model is installed
-  bool export_upscale_available = 8; // CHAIN-7h: the upscale model is installed
+  // The tools, by category and then by label.
+  repeated ToolDescriptor tools = 1;
+  // The document version this server writes.
+  int32 document_version = 2;
+  // The blend modes a step or a branch may use.
+  repeated string blend_modes = 3;
+  // The mask sources a branch may use.
+  repeated ToolDescriptor mask_sources = 4;
+  // The export format used when a request names none.
+  string export_default_format = 5;
+  // The JPEG quality used when a request names none.
+  int32 export_default_quality = 6;
+  // AI denoise on export can be used.
+  bool export_denoise_available = 7;
+  // AI upscale on export can be used.
+  bool export_upscale_available = 8;
 }
 
+// One photograph, by path.
 message AdjustmentsFileRequest {
+  // The photograph.
   string file_path = 1;
 }
 
+// A photograph's saved edit.
 message AdjustmentDocumentResponse {
+  // False: the photograph has no edit.
   bool has_adjustments = 1;
-  string document_json = 2;   // full sidecar body; empty when none
-  int32 render_revision = 3;  // 0 = none
-  int32 display_width = 4;    // post-edit geometry (0 = unknown)
-  int32 display_height = 5;
-  bool sidecar_spooled = 6;   // the sidecar waits for its folder to be reachable
-  string sidecar_path = 7;    // where it is (destination or spool)
-  // CHAIN-1: the photo's persisted undo/redo history (docs §4).
-  int32 history_index = 8;
-  repeated HistoryStep history_steps = 9;
-  repeated HistorySnapshot snapshots = 10; // CHAIN-7e
-}
-
-message SetAdjustmentsRequest {
-  string file_path = 1;
-  string document_json = 2;   // a complete document; an empty chain with no history deletes the edit
-  string step_label = 3;      // CHAIN-1: what this edit did, for the History list ("Rotate −2.5°")
-}
-
-message SetAdjustmentsResponse {
-  bool success = 1;
-  string error_message = 2;
+  // The document; "" when there is none.
+  // @json urn:vurio:pipeline:v1#/$defs/document
+  string document_json = 2;
+  // Counts the photograph's saved edits; a cached render belongs to one
+  // revision. 0 = no edit.
   int32 render_revision = 3;
+  // Width of the edited picture at full resolution; 0 = unknown.
   int32 display_width = 4;
+  // Height of the edited picture at full resolution; 0 = unknown.
   int32 display_height = 5;
+  // The sidecar file is queued until its folder can be reached.
   bool sidecar_spooled = 6;
+  // Where the sidecar file is: its place, or the queue.
   string sidecar_path = 7;
-  // CHAIN-1: history after this commit.
+  // The current position in the undo history, counted from 0.
   int32 history_index = 8;
+  // The undo history, oldest first.
   repeated HistoryStep history_steps = 9;
-  repeated HistorySnapshot snapshots = 10; // CHAIN-7e
+  // The named snapshots.
+  repeated HistorySnapshot snapshots = 10;
 }
 
-message EditsRootRequest {
-  string location_path = 1;
+// An edit to save.
+message SetAdjustmentsRequest {
+  // The photograph.
+  string file_path = 1;
+  // The complete document. An empty chain with no history deletes the
+  // edit.
+  // @json urn:vurio:pipeline:v1#/$defs/document
+  string document_json = 2;
+  // What this edit did, for the history list: "Rotate -2.5°".
+  string step_label = 3;
 }
 
-message EditsRootResponse {
-  string edits_root = 1;   // effective folder
-  bool is_default = 2;     // true when it is the location itself
-  int32 sidecar_count = 3; // delivered sidecars for this location
-  int32 spooled_count = 4; // sidecars waiting in the spool
-}
-
-message SetEditsRootRequest {
-  string location_path = 1;
-  string edits_root = 2;   // "" = default
-}
-
-message SetEditsRootResponse {
+// The photograph's state after a save.
+message SetAdjustmentsResponse {
+  // False: nothing was saved; `error_message` says why.
   bool success = 1;
+  // Why the edit was refused; "" otherwise.
   string error_message = 2;
+  // The new revision (see AdjustmentDocumentResponse.render_revision).
+  int32 render_revision = 3;
+  // Width of the edited picture at full resolution; 0 = unknown.
+  int32 display_width = 4;
+  // Height of the edited picture at full resolution; 0 = unknown.
+  int32 display_height = 5;
+  // The sidecar file is queued until its folder can be reached.
+  bool sidecar_spooled = 6;
+  // Where the sidecar file is: its place, or the queue.
+  string sidecar_path = 7;
+  // The current position in the undo history, counted from 0.
+  int32 history_index = 8;
+  // The undo history, oldest first.
+  repeated HistoryStep history_steps = 9;
+  // The named snapshots.
+  repeated HistorySnapshot snapshots = 10;
+}
+
+// One media location, by path.
+message EditsRootRequest {
+  // The location's folder.
+  string location_path = 1;
+}
+
+// Where a location's sidecar files are kept.
+message EditsRootResponse {
+  // The folder in use.
+  string edits_root = 1;
+  // True: it is the location itself.
+  bool is_default = 2;
+  // How many sidecar files are in place for this location.
+  int32 sidecar_count = 3;
+  // How many are queued, waiting for the folder to be reachable.
+  int32 spooled_count = 4;
+}
+
+// A new sidecar folder for a location.
+message SetEditsRootRequest {
+  // The location's folder.
+  string location_path = 1;
+  // The new folder; "" = the location itself.
+  string edits_root = 2;
+}
+
+// What changing the sidecar folder did.
+message SetEditsRootResponse {
+  // False: nothing was changed; `error_message` says why.
+  bool success = 1;
+  // Why the change was refused; "" otherwise.
+  string error_message = 2;
+  // How many sidecar files were moved.
   int32 moved = 3;
+  // How many could not be moved.
   int32 failed = 4;
-  string conflicting_location = 5; // set when refused as shared/nested
+  // The location that already uses the folder or overlaps it, when that
+  // is why the change was refused.
+  string conflicting_location = 5;
 }
 
 // ---------------------------------------------------------

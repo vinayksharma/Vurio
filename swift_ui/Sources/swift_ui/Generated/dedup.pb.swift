@@ -1235,6 +1235,7 @@ struct Vurio_Dedup_DuplicateGroupUpdate: Sendable {
   fileprivate var _group: Vurio_Dedup_DuplicateGroup? = nil
 }
 
+/// Nothing: a call that takes or returns no data.
 struct Vurio_Dedup_Empty: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1453,32 +1454,38 @@ struct Vurio_Dedup_MediaReadyEvent: Sendable {
   init() {}
 }
 
+/// What to export and how.
 struct Vurio_Dedup_ExportRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph to render.
   var filePath: String = String()
 
-  /// destination directory the user picked
+  /// The destination directory.
   var folder: String = String()
 
-  /// "jpeg" | "png" | "tiff" ("" = server default)
+  /// "jpeg", "png" or "tiff"; "" = the server's default
+  /// (ToolDescriptors.export_default_format).
   var format: String = String()
 
-  /// JPEG 1..100 (0 = server default)
+  /// JPEG quality, 1 to 100; 0 = the server's default.
   var quality: Int32 = 0
 
-  /// long-side limit in pixels (0 = native)
+  /// Limit on the longer side, in pixels; 0 = the full size.
   var maxSide: Int32 = 0
 
-  /// <stem>-<suffix>.<ext>; "" = the applied recipe's name or "edit"
+  /// The file is named <stem>-<suffix>.<ext>; "" = the applied recipe's
+  /// name, or "edit".
   var nameSuffix: String = String()
 
-  /// CHAIN-7h: AI finishing, run once over the rendered frame.
+  /// AI denoise run once over the rendered picture: 0 = off, otherwise the
+  /// strength, up to 1. Needs ToolDescriptors.export_denoise_available.
   var denoise: Double = 0
 
-  /// 1 = off, 2 = ×2 (applied after the long-side limit)
+  /// AI upscale after the size limit: 1 = off, 2 = twice the size. Needs
+  /// ToolDescriptors.export_upscale_available.
   var upscale: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1486,20 +1493,25 @@ struct Vurio_Dedup_ExportRequest: Sendable {
   init() {}
 }
 
+/// The file an export wrote.
 struct Vurio_Dedup_ExportResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Its absolute path.
   var writtenPath: String = String()
 
+  /// Its width in pixels.
   var width: Int32 = 0
 
+  /// Its height in pixels.
   var height: Int32 = 0
 
+  /// The source's EXIF data was copied into it.
   var exifCopied: Bool = false
 
-  /// why EXIF was not (fully) copied, when it was not
+  /// Why EXIF was not copied, or not completely; "" otherwise.
   var warning: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1507,34 +1519,39 @@ struct Vurio_Dedup_ExportResponse: Sendable {
   init() {}
 }
 
+/// A measure of the scene or a camera value that a tool's value can follow.
 struct Vurio_Dedup_SceneSignal: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// "scene_brightness"
+  /// Its name in a chain: "scene_brightness".
   var id: String = String()
 
-  /// "Scene brightness"
+  /// Its name for people: "Scene brightness".
   var label: String = String()
 
-  /// "Dark"
+  /// What the low end means: "Dark".
   var lowLabel: String = String()
 
-  /// "Bright"
+  /// What the high end means: "Bright".
   var highLabel: String = String()
 
+  /// The lowest value it takes.
   var min: Double = 0
 
+  /// The highest value it takes.
   var max: Double = 0
 
-  /// a raw camera value (ISO, shutter, …)
+  /// A raw camera value (ISO, shutter, aperture), listed apart from the
+  /// scene measures.
   var advanced: Bool = false
 
-  /// this photo has it
+  /// The photograph has it. False without a file, and for a camera value
+  /// the file does not record.
   var available: Bool = false
 
-  /// when available
+  /// The photograph's reading; meaningful when `available`.
   var value: Double = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1542,12 +1559,13 @@ struct Vurio_Dedup_SceneSignal: Sendable {
   init() {}
 }
 
+/// Which photograph to read the signals for.
 struct Vurio_Dedup_SceneSignalsRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// optional
+  /// The photograph; "" = list the signals without readings.
   var filePath: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1555,11 +1573,13 @@ struct Vurio_Dedup_SceneSignalsRequest: Sendable {
   init() {}
 }
 
+/// The scene signals.
 struct Vurio_Dedup_SceneSignalsResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Every signal this server offers, the scene measures first.
   var signals: [Vurio_Dedup_SceneSignal] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1567,13 +1587,18 @@ struct Vurio_Dedup_SceneSignalsResponse: Sendable {
   init() {}
 }
 
+/// A chain and the photograph it is to be made ready for.
 struct Vurio_Dedup_ResolveDriversRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph.
   var filePath: String = String()
 
+  /// The chain.
+  /// @json urn:vurio:pipeline:v1#/$defs/chain
+  /// @json urn:vurio:pipeline:v1#/$defs/document
   var chainJson: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1581,24 +1606,30 @@ struct Vurio_Dedup_ResolveDriversRequest: Sendable {
   init() {}
 }
 
+/// The chain made ready for the photograph.
 struct Vurio_Dedup_ResolveDriversResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// False: the chain was refused; `error_message` says why.
   var ok: Bool = false
 
+  /// Why the chain was refused; "" otherwise.
   var errorMessage: String = String()
 
+  /// The chain, as a node array.
+  /// @json urn:vurio:pipeline:v1#/$defs/chain
   var chainJson: String = String()
 
-  /// how many values were written
+  /// How many values were written from signals.
   var resolved: Int32 = 0
 
-  /// steps and branches switched by their condition
+  /// How many steps and branches their condition switched on or off.
   var conditionsChanged: Int32 = 0
 
-  /// conditions with no answer for the photo; those steps are as they came
+  /// One message for each condition that has no answer for the photograph.
+  /// Those steps are returned as they came.
   var conditionErrors: [String] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1606,33 +1637,41 @@ struct Vurio_Dedup_ResolveDriversResponse: Sendable {
   init() {}
 }
 
+/// A stored recipe.
 struct Vurio_Dedup_Recipe: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Its identifier; stable for the life of the recipe.
   var id: String = String()
 
+  /// Its name, unique among recipes.
   var name: String = String()
 
+  /// What it does, in a sentence.
   var description_p: String = String()
 
-  /// the node array
+  /// Its chain, as a node array.
+  /// @json urn:vurio:pipeline:v1#/$defs/chain
   var chainJson: String = String()
 
+  /// How many top-level steps the chain has.
   var nodeCount: Int32 = 0
 
+  /// The chain crops, rotates or corrects perspective.
   var includesGeometry: Bool = false
 
-  /// "user" | "imported" | "builtin"
+  /// Where it came from: "user", "imported" or "builtin" (a starter).
   var source: String = String()
 
-  /// unix seconds
+  /// When it was created, in seconds since 1970 UTC.
   var createdAt: Int64 = 0
 
+  /// When it last changed, in seconds since 1970 UTC.
   var updatedAt: Int64 = 0
 
-  /// kept, but out of the catalogue
+  /// Kept, but left out of the list clients offer.
   var archived: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1640,12 +1679,13 @@ struct Vurio_Dedup_Recipe: Sendable {
   init() {}
 }
 
+/// The stored recipes.
 struct Vurio_Dedup_RecipeList: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// by name, archived ones included
+  /// By name, archived ones included.
   var recipes: [Vurio_Dedup_Recipe] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1653,13 +1693,16 @@ struct Vurio_Dedup_RecipeList: Sendable {
   init() {}
 }
 
+/// Archive or restore one recipe.
 struct Vurio_Dedup_SetRecipeArchivedRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The recipe.
   var id: String = String()
 
+  /// True to archive, false to restore.
   var archived: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1667,22 +1710,29 @@ struct Vurio_Dedup_SetRecipeArchivedRequest: Sendable {
   init() {}
 }
 
+/// A new recipe.
 struct Vurio_Dedup_SaveRecipeRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Its name.
   var name: String = String()
 
+  /// What it does; may be empty.
   var description_p: String = String()
 
-  /// a node array or a whole document; ignored when from_file_path is set
+  /// The chain to save, as a node array or a whole document. Ignored when
+  /// `from_file_path` is set.
+  /// @json urn:vurio:pipeline:v1#/$defs/chain
+  /// @json urn:vurio:pipeline:v1#/$defs/document
   var chainJson: String = String()
 
-  /// save the photo's committed chain
+  /// Save this photograph's saved chain instead of `chain_json`.
   var fromFilePath: String = String()
 
-  /// keep crop and rotation nodes (off by default)
+  /// Keep crop, rotation and perspective steps. They are left out by
+  /// default, because they rarely suit another photograph.
   var includeGeometry: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1690,15 +1740,19 @@ struct Vurio_Dedup_SaveRecipeRequest: Sendable {
   init() {}
 }
 
+/// The recipe after a change, or why the change was refused.
 struct Vurio_Dedup_RecipeResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// False: nothing was changed; `error_message` says why.
   var success: Bool = false
 
+  /// Why the change was refused; "" otherwise.
   var errorMessage: String = String()
 
+  /// The recipe as it is now stored.
   var recipe: Vurio_Dedup_Recipe {
     get {_recipe ?? Vurio_Dedup_Recipe()}
     set {_recipe = newValue}
@@ -1715,20 +1769,27 @@ struct Vurio_Dedup_RecipeResponse: Sendable {
   fileprivate var _recipe: Vurio_Dedup_Recipe? = nil
 }
 
+/// Changes to one recipe.
 struct Vurio_Dedup_UpdateRecipeRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The recipe.
   var id: String = String()
 
-  /// "" = keep
+  /// Its new name; "" = keep the name.
   var name: String = String()
 
+  /// Its new description.
   var description_p: String = String()
 
+  /// True: replace the chain with `chain_json`.
   var setChain: Bool = false
 
+  /// The new chain; read only when `set_chain`.
+  /// @json urn:vurio:pipeline:v1#/$defs/chain
+  /// @json urn:vurio:pipeline:v1#/$defs/document
   var chainJson: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1736,11 +1797,13 @@ struct Vurio_Dedup_UpdateRecipeRequest: Sendable {
   init() {}
 }
 
+/// One recipe, by identifier.
 struct Vurio_Dedup_RecipeIdRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The recipe.
   var id: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1748,14 +1811,19 @@ struct Vurio_Dedup_RecipeIdRequest: Sendable {
   init() {}
 }
 
+/// A chain to check.
 struct Vurio_Dedup_ValidateChainRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The chain.
+  /// @json urn:vurio:pipeline:v1#/$defs/chain
+  /// @json urn:vurio:pipeline:v1#/$defs/document
   var chainJson: String = String()
 
-  /// optional
+  /// Check it against this photograph (its size, its crop); "" = check the
+  /// chain on its own.
   var filePath: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1763,15 +1831,19 @@ struct Vurio_Dedup_ValidateChainRequest: Sendable {
   init() {}
 }
 
+/// Whether the chain is sound.
 struct Vurio_Dedup_ValidateChainResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True: the chain can be saved and rendered.
   var ok: Bool = false
 
+  /// Why it was refused, naming the step; "" otherwise.
   var errorMessage: String = String()
 
+  /// How many top-level steps it has.
   var nodeCount: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1779,13 +1851,17 @@ struct Vurio_Dedup_ValidateChainResponse: Sendable {
   init() {}
 }
 
+/// A condition to check.
 struct Vurio_Dedup_CheckConditionRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The condition; "" = only list what a condition can read.
+  /// @cel vurio.pipeline.v1
   var expression: String = String()
 
+  /// Answer it for this photograph; "" = check it without answering.
   var filePath: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1793,24 +1869,26 @@ struct Vurio_Dedup_CheckConditionRequest: Sendable {
   init() {}
 }
 
+/// One value a condition can read.
 struct Vurio_Dedup_ConditionField: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// "source.iso"
+  /// How a condition names it: "source.iso".
   var path: String = String()
 
-  /// number | text | bool
+  /// "number", "text" or "bool".
   var kind: String = String()
 
-  /// a photograph may not have it
+  /// A photograph may be without it; a condition can test for it with
+  /// has().
   var optional: Bool = false
 
-  /// this photograph has it (always false without a file)
+  /// The photograph has it. Always false without a file.
   var hasValue_p: Bool = false
 
-  /// its value, formatted for display
+  /// The photograph's value, written out for display.
   var valueText: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1818,22 +1896,26 @@ struct Vurio_Dedup_ConditionField: Sendable {
   init() {}
 }
 
+/// What the check found.
 struct Vurio_Dedup_CheckConditionResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// the expression checks (false for an empty one)
+  /// True: the expression is a valid condition. False for an empty one.
   var ok: Bool = false
 
-  /// the checker's message, or why it could not be answered
+  /// The checker's message, or why the condition could not be answered;
+  /// "" otherwise.
   var errorMessage: String = String()
 
-  /// `answer` is this photograph's answer
+  /// True: `answer` holds the photograph's answer.
   var answered: Bool = false
 
+  /// The condition's answer for the photograph.
   var answer: Bool = false
 
+  /// Everything a condition can read, in declaration order.
   var fields: [Vurio_Dedup_ConditionField] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1841,19 +1923,23 @@ struct Vurio_Dedup_CheckConditionResponse: Sendable {
   init() {}
 }
 
+/// A recipe to apply and where.
 struct Vurio_Dedup_ApplyRecipeRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph.
   var filePath: String = String()
 
+  /// The recipe.
   var recipeID: String = String()
 
-  /// "replace" | "append" | "insert"
+  /// "replace" the photograph's chain, "append" to it, or "insert" into
+  /// it at `index`.
   var mode: String = String()
 
-  /// insert position
+  /// Where to insert, counted in top-level steps from 0.
   var index: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1861,12 +1947,13 @@ struct Vurio_Dedup_ApplyRecipeRequest: Sendable {
   init() {}
 }
 
+/// Several recipes, by identifier.
 struct Vurio_Dedup_RecipeIdsRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// empty = all
+  /// The recipes; empty = all of them.
   var ids: [String] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1874,11 +1961,14 @@ struct Vurio_Dedup_RecipeIdsRequest: Sendable {
   init() {}
 }
 
+/// The text of a pipeline file.
 struct Vurio_Dedup_RecipesFile: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The file's text.
+  /// @json urn:vurio:pipeline:v1
   var json: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1886,14 +1976,19 @@ struct Vurio_Dedup_RecipesFile: Sendable {
   init() {}
 }
 
+/// A pipeline file to import.
 struct Vurio_Dedup_ImportRecipesRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The file's text. A file in the older "vurio-recipes" format is
+  /// accepted too.
+  /// @json urn:vurio:pipeline:v1
   var json: String = String()
 
-  /// "keep_both" | "replace" | "skip"
+  /// What to do when a name is already taken: "keep_both" (the new one is
+  /// renamed), "replace" or "skip".
   var conflictPolicy: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1901,16 +1996,19 @@ struct Vurio_Dedup_ImportRecipesRequest: Sendable {
   init() {}
 }
 
+/// What became of one recipe in an imported file.
 struct Vurio_Dedup_ImportOutcome: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The recipe's name in the file.
   var name: String = String()
 
-  /// imported | renamed | replaced | skipped | error
+  /// "imported", "renamed", "replaced", "skipped" or "error".
   var outcome: String = String()
 
+  /// The new name when renamed, the reason when refused; "" otherwise.
   var message: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1918,22 +2016,28 @@ struct Vurio_Dedup_ImportOutcome: Sendable {
   init() {}
 }
 
+/// What an import did.
 struct Vurio_Dedup_ImportRecipesResult: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// the file was readable
+  /// False: the text is not a pipeline file; `error_message` says why.
   var success: Bool = false
 
+  /// Why the file was refused as a whole; "" otherwise.
   var errorMessage: String = String()
 
+  /// How many recipes were stored as new.
   var imported: Int32 = 0
 
+  /// How many replaced a stored recipe.
   var replaced: Int32 = 0
 
+  /// How many were skipped.
   var skipped: Int32 = 0
 
+  /// One entry for each recipe in the file, in the file's order.
   var outcomes: [Vurio_Dedup_ImportOutcome] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1941,21 +2045,28 @@ struct Vurio_Dedup_ImportRecipesResult: Sendable {
   init() {}
 }
 
+/// A point picked on the picture, for one step.
 struct Vurio_Dedup_PickParamsRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph.
   var filePath: String = String()
 
-  /// the chain being edited
+  /// The document being edited.
+  /// @json urn:vurio:pipeline:v1#/$defs/document
   var documentJson: String = String()
 
+  /// The step the values are for.
   var nodeID: String = String()
 
-  /// normalised base coordinates, as mask pins use
+  /// The point's horizontal position in the unedited picture, 0 at the
+  /// left edge and 1 at the right.
   var x: Double = 0
 
+  /// The point's vertical position in the unedited picture, 0 at the top
+  /// and 1 at the bottom.
   var y: Double = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1963,15 +2074,17 @@ struct Vurio_Dedup_PickParamsRequest: Sendable {
   init() {}
 }
 
+/// What the eyedropper found.
 struct Vurio_Dedup_PickParamsResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// param id → value, within the limits
+  /// Parameter name to value, each within the parameter's limits. When
+  /// ToolDescriptor.pick_drag is set these are weights instead.
   var values: Dictionary<String,Double> = [:]
 
-  /// non-empty: a remark to show the user
+  /// A remark to show the user; "" = none.
   var note: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1979,40 +2092,42 @@ struct Vurio_Dedup_PickParamsResponse: Sendable {
   init() {}
 }
 
+/// One frame to render.
 struct Vurio_Dedup_RenderPreviewRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph.
   var filePath: String = String()
 
-  /// the chain being edited; "" = the committed one
+  /// The document being edited; "" = the saved one.
+  /// @json urn:vurio:pipeline:v1#/$defs/document
   var documentJson: String = String()
 
-  /// longest side of the frame (1280 while dragging, 2560 at rest)
+  /// The frame's longer side, in pixels.
   var maxSide: Int32 = 0
 
-  /// JPEG quality; 0 = server default
+  /// JPEG quality, 1 to 100; 0 = the server's default.
   var quality: Int32 = 0
 
-  /// echoed so the client can drop stale frames
+  /// Returned in the frame, so a client can drop frames that arrive late.
   var seq: Int64 = 0
 
-  /// Crop editing: render the chain only up to (not including) this node, so
-  /// the frame is exactly the canvas that node receives.
+  /// Render the chain only up to this step, not including it: the frame is
+  /// then exactly the picture that step receives. Used while cropping.
   var truncateAtNodeID: String = String()
 
-  /// before/after: render the base image
+  /// Render the unedited picture, for a before/after comparison.
   var before: Bool = false
 
-  /// CHAIN-4: view modes for lanes — the lane alone over mid-grey, or the
-  /// lane's coverage tinted red on the normal render.
+  /// Show this branch alone, over mid-grey.
   var soloLaneID: String = String()
 
+  /// Tint this branch's mask red over the normal render.
   var overlayLaneID: String = String()
 
-  /// The lane's thumbnail view: the normal render, darkened and drained of
-  /// colour wherever the lane's mask does not reach.
+  /// Darken and drain of colour wherever this branch's mask does not reach.
   var focusLaneID: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2020,41 +2135,48 @@ struct Vurio_Dedup_RenderPreviewRequest: Sendable {
   init() {}
 }
 
+/// A rendered frame.
 struct Vurio_Dedup_PreviewFrame: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The frame, as a JPEG.
   var jpeg: Data = Data()
 
-  /// frame pixels
+  /// The frame's width in pixels.
   var width: Int32 = 0
 
+  /// The frame's height in pixels.
   var height: Int32 = 0
 
+  /// The request's `seq`.
   var seq: Int64 = 0
 
-  /// engine + encode time, for the debug overlay
+  /// Time spent rendering and encoding, in milliseconds.
   var renderMs: Int32 = 0
 
-  /// the full-resolution base (EXIF-oriented)
+  /// Width of the unedited picture at full resolution, upright.
   var baseWidth: Int32 = 0
 
+  /// Height of the unedited picture at full resolution, upright.
   var baseHeight: Int32 = 0
 
-  /// full-resolution size of what the frame shows
+  /// Width, at full resolution, of what the frame shows (after crop and
+  /// rotation).
   var displayWidth: Int32 = 0
 
+  /// Height, at full resolution, of what the frame shows.
   var displayHeight: Int32 = 0
 
-  /// CHAIN-4 (docs §3.4): normalised base coordinates → frame pixels, for
-  /// mask pins drawn over the frame. 9 values, a row-major 3×3 homography
-  /// since CHAIN-7f (Perspective); a client may still receive the 6 values
-  /// of a 2×3 affine from an older server.
+  /// Maps a position in the unedited picture (0..1 on each axis) to frame
+  /// pixels, for drawing mask handles over the frame: 9 values, a 3x3
+  /// matrix row by row. An older server may send the 6 values of a 2x3
+  /// matrix.
   var baseToCanvas: [Double] = []
 
-  /// CHAIN-5 (docs §5.6): lanes whose detected mask is still computing;
-  /// they rendered as no-ops. A MediaReadyEvent "mask" follows.
+  /// Branches whose detected mask is still being computed. They were
+  /// rendered as if absent; a MediaReadyEvent "mask" follows.
   var pendingLaneIds: [String] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2062,26 +2184,31 @@ struct Vurio_Dedup_PreviewFrame: Sendable {
   init() {}
 }
 
-/// CHAIN-5: one detected mask source's backend and model state.
+/// The state of one detected mask source.
 struct Vurio_Dedup_MaskSourceStatus: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// subject | people | faces | prompt
+  /// The source: "subject", "sky", "people", "faces" or "prompt".
   var id: String = String()
 
-  /// vision | onnx | database
+  /// What computes it: "vision", "onnx" or "database".
   var backend: String = String()
 
+  /// Where its model file is expected; "" when it needs none.
   var modelPath: String = String()
 
+  /// It can be used on this machine.
   var available: Bool = false
 
+  /// Its model file is there.
   var modelPresent: Bool = false
 
+  /// Its model is loaded in memory.
   var loaded: Bool = false
 
+  /// Why it is unavailable, or another remark; "" otherwise.
   var note: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2089,21 +2216,25 @@ struct Vurio_Dedup_MaskSourceStatus: Sendable {
   init() {}
 }
 
+/// The state of the detected-mask sources and their cache.
 struct Vurio_Dedup_MaskStatusResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// One entry for each detected source.
   var sources: [Vurio_Dedup_MaskSourceStatus] = []
 
-  /// detected-mask PNGs on disk
+  /// Size of the cached masks on disk, in bytes.
   var cacheBytes: Int64 = 0
 
+  /// How many cached masks there are.
   var cacheFiles: Int32 = 0
 
-  /// detections queued or running
+  /// Detections queued or running.
   var pending: Int32 = 0
 
+  /// Detected masks are switched on in the server's configuration.
   var enabled: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2111,17 +2242,22 @@ struct Vurio_Dedup_MaskStatusResponse: Sendable {
   init() {}
 }
 
+/// Where to move in the undo history.
 struct Vurio_Dedup_StepHistoryRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph.
   var filePath: String = String()
 
+  /// Steps from the current position: -1 undoes, +1 redoes.
   var delta: Int32 = 0
 
+  /// The position to go to; read only when `use_index`.
   var index: Int32 = 0
 
+  /// True: go to `index` and ignore `delta`.
   var useIndex: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2129,14 +2265,16 @@ struct Vurio_Dedup_StepHistoryRequest: Sendable {
   init() {}
 }
 
+/// One step of the undo history.
 struct Vurio_Dedup_HistoryStep: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// What the edit did: "Rotate -2.5°".
   var label: String = String()
 
-  /// ISO-8601 UTC
+  /// When, as ISO-8601 in UTC.
   var at: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2144,19 +2282,22 @@ struct Vurio_Dedup_HistoryStep: Sendable {
   init() {}
 }
 
-/// CHAIN-7e: a named copy of the chain beside the undo stack.
+/// A named copy of the chain, kept beside the undo history.
 struct Vurio_Dedup_HistorySnapshot: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Its identifier.
   var id: String = String()
 
+  /// Its name.
   var name: String = String()
 
-  /// ISO-8601 UTC
+  /// When it was saved, as ISO-8601 in UTC.
   var at: String = String()
 
+  /// How many top-level steps its chain has.
   var nodeCount: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2164,20 +2305,22 @@ struct Vurio_Dedup_HistorySnapshot: Sendable {
   init() {}
 }
 
+/// An action on a snapshot.
 struct Vurio_Dedup_SnapshotRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph.
   var filePath: String = String()
 
-  /// "save" | "restore" | "rename" | "delete"
+  /// "save", "restore", "rename" or "delete".
   var action: String = String()
 
-  /// save, rename ("" on save = "Snapshot N")
+  /// The name, for save and rename; "" on save = "Snapshot N".
   var name: String = String()
 
-  /// restore, rename, delete
+  /// The snapshot, for restore, rename and delete.
   var snapshotID: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2185,52 +2328,61 @@ struct Vurio_Dedup_SnapshotRequest: Sendable {
   init() {}
 }
 
+/// One parameter of a tool or a mask source: its type, limits and default.
 struct Vurio_Dedup_ParamSpec: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Its name in a chain's `params`.
   var id: String = String()
 
+  /// Its name for people.
   var label: String = String()
 
-  /// "number" | "integer" | "enum" | "bool" | "text" | "curve" | "strokes" (CHAIN-7)
+  /// "number", "integer", "enum", "bool", "text", "curve" or "strokes".
   var kind: String = String()
 
+  /// The lowest value (number, integer).
   var min: Double = 0
 
+  /// The highest value (number, integer).
   var max: Double = 0
 
-  /// 0 = continuous
+  /// The step between values a control should offer; 0 = continuous.
   var step: Double = 0
 
-  /// number/integer
+  /// The default (number, integer).
   var defaultValue: Double = 0
 
-  /// enum
+  /// The default (enum).
   var defaultOption: String = String()
 
+  /// The values an enum takes.
   var options: [String] = []
 
-  /// CHAIN-7: array-valued kinds carry their default as JSON — "curve" is
-  /// [[x, y], …] (2..16 points, x strictly increasing in [0,1]), "strokes" is
-  /// [{r, e, p: [[x, y], …]}, …] in base space (≤ 200 strokes).
+  /// The default of an array-valued kind, as JSON. A "curve" is
+  /// [[x, y], ...]: 2 to 16 points with x strictly increasing in 0..1.
+  /// "strokes" is [{r, e, p: [[x, y], ...]}, ...]: at most 200 brush
+  /// strokes, positioned in the unedited picture.
+  /// @json none
   var defaultJson: String = String()
 
-  /// CHAIN-7: params sharing a group are shown one group at a time behind a
-  /// chip row (HSL's bands, Curves' channels); empty = ungrouped.
+  /// Parameters sharing a group are shown one group at a time (the colour
+  /// bands of HSL, the channels of Curves); "" = not grouped.
   var group: String = String()
 
-  /// An enum whose options are shortcuts for values of OTHER params
-  /// (Monochrome's filters → its red/green/blue weights). Picking an option
-  /// that has a preset sets those params; editing any param a preset names
-  /// selects `custom_option` (when set).
+  /// For an enum whose options are shortcuts for values of OTHER
+  /// parameters: picking an option that has a preset sets those
+  /// parameters.
   var presets: [Vurio_Dedup_ParamPreset] = []
 
+  /// The option to select when a parameter named by a preset is changed by
+  /// hand; "" = none.
   var customOption: String = String()
 
-  /// A number whose slider track is a gradient through these "#RRGGBB"
-  /// stops, left to right (Color Mixer's bands); empty = the plain track.
+  /// "#RRGGBB" colours for the slider's track, left to right; empty = a
+  /// plain track.
   var trackColors: [String] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2238,14 +2390,16 @@ struct Vurio_Dedup_ParamSpec: Sendable {
   init() {}
 }
 
+/// The parameter values an enum option stands for.
 struct Vurio_Dedup_ParamPreset: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The option.
   var option: String = String()
 
-  /// param id → value
+  /// Parameter name to value.
   var values: Dictionary<String,Double> = [:]
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2253,46 +2407,57 @@ struct Vurio_Dedup_ParamPreset: Sendable {
   init() {}
 }
 
+/// One tool, or one mask source: what it is called, what it takes and
+/// where it may be placed.
 struct Vurio_Dedup_ToolDescriptor: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// "rotate", "crop" — also the node's "tool" value
+  /// Its name in a chain: a step's "tool", or a mask component's "source".
   var id: String = String()
 
+  /// Its name for people.
   var label: String = String()
 
-  /// the params version this build writes
+  /// The version of its parameters this server writes. A chain carrying an
+  /// older version is upgraded when it is read.
   var version: Int32 = 0
 
+  /// Its parameters.
   var params: [Vurio_Dedup_ParamSpec] = []
 
-  /// CHAIN-1 (docs/todo_tool_chain.md §3.2, §5.6): how the engine composes
-  /// the tool and where it may be placed.
+  /// How the engine uses it: "geometry" (changes the picture's shape),
+  /// "raster" (works on neighbouring pixels), "layer" (works pixel by
+  /// pixel and can be blended), "mask" (a mask source) or "split" (starts
+  /// branches).
   var category: String = String()
 
-  /// SF Symbol name for the catalogue and chain rows
+  /// An SF Symbols icon name.
   var icon: String = String()
 
-  /// false for geometry (a lane must keep its canvas)
+  /// It may be used inside a branch. False for geometry: a branch must
+  /// keep the picture's shape.
   var laneAllowed: Bool = false
 
+  /// Its result depends on the size of the picture it is given, so a small
+  /// preview only approximates it.
   var resolutionDependent: Bool = false
 
-  /// chain-row text template, "{param:fmt}" placeholders
+  /// A one-line summary of a step's settings, with "{param:format}"
+  /// placeholders.
   var summary: String = String()
 
-  /// the tool changes pixels even with every param at its default (Monochrome)
+  /// It changes the picture even with every parameter at its default.
   var activeAtDefaults: Bool = false
 
-  /// Non-empty: the tool has an eyedropper (PreviewService.PickParams); the
-  /// text says what to click on.
+  /// Not empty: the tool has an eyedropper (PreviewService.PickParams),
+  /// and this says what to click on.
   var pickHint: String = String()
 
-  /// False: PickParams returns the values to set (one click). True: it
-  /// returns a weight per param for the colour pressed on, and the client
-  /// moves those params together in that ratio while the button is held.
+  /// False: PickParams returns the values to set, for one click. True: it
+  /// returns a weight for each parameter, and the client moves those
+  /// parameters together in that ratio while the button is held.
   var pickDrag: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2300,33 +2465,34 @@ struct Vurio_Dedup_ToolDescriptor: Sendable {
   init() {}
 }
 
+/// Everything a client needs to build its editing controls.
 struct Vurio_Dedup_ToolDescriptors: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// catalogue order (by category, then label)
+  /// The tools, by category and then by label.
   var tools: [Vurio_Dedup_ToolDescriptor] = []
 
-  /// the document format version this build writes
+  /// The document version this server writes.
   var documentVersion: Int32 = 0
 
-  /// CHAIN-1: the blend names a layer node may carry
+  /// The blend modes a step or a branch may use.
   var blendModes: [String] = []
 
-  /// CHAIN-4: the lane mask sources (category "mask")
+  /// The mask sources a branch may use.
   var maskSources: [Vurio_Dedup_ToolDescriptor] = []
 
-  /// CHAIN-6: media.adjustments.export.defaultFormat
+  /// The export format used when a request names none.
   var exportDefaultFormat: String = String()
 
-  /// CHAIN-6: media.adjustments.export.defaultQuality
+  /// The JPEG quality used when a request names none.
   var exportDefaultQuality: Int32 = 0
 
-  /// CHAIN-7h: the denoise model is installed
+  /// AI denoise on export can be used.
   var exportDenoiseAvailable: Bool = false
 
-  /// CHAIN-7h: the upscale model is installed
+  /// AI upscale on export can be used.
   var exportUpscaleAvailable: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2334,11 +2500,13 @@ struct Vurio_Dedup_ToolDescriptors: Sendable {
   init() {}
 }
 
+/// One photograph, by path.
 struct Vurio_Dedup_AdjustmentsFileRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph.
   var filePath: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2346,36 +2514,42 @@ struct Vurio_Dedup_AdjustmentsFileRequest: Sendable {
   init() {}
 }
 
+/// A photograph's saved edit.
 struct Vurio_Dedup_AdjustmentDocumentResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// False: the photograph has no edit.
   var hasAdjustments_p: Bool = false
 
-  /// full sidecar body; empty when none
+  /// The document; "" when there is none.
+  /// @json urn:vurio:pipeline:v1#/$defs/document
   var documentJson: String = String()
 
-  /// 0 = none
+  /// Counts the photograph's saved edits; a cached render belongs to one
+  /// revision. 0 = no edit.
   var renderRevision: Int32 = 0
 
-  /// post-edit geometry (0 = unknown)
+  /// Width of the edited picture at full resolution; 0 = unknown.
   var displayWidth: Int32 = 0
 
+  /// Height of the edited picture at full resolution; 0 = unknown.
   var displayHeight: Int32 = 0
 
-  /// the sidecar waits for its folder to be reachable
+  /// The sidecar file is queued until its folder can be reached.
   var sidecarSpooled: Bool = false
 
-  /// where it is (destination or spool)
+  /// Where the sidecar file is: its place, or the queue.
   var sidecarPath: String = String()
 
-  /// CHAIN-1: the photo's persisted undo/redo history (docs §4).
+  /// The current position in the undo history, counted from 0.
   var historyIndex: Int32 = 0
 
+  /// The undo history, oldest first.
   var historySteps: [Vurio_Dedup_HistoryStep] = []
 
-  /// CHAIN-7e
+  /// The named snapshots.
   var snapshots: [Vurio_Dedup_HistorySnapshot] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2383,17 +2557,21 @@ struct Vurio_Dedup_AdjustmentDocumentResponse: Sendable {
   init() {}
 }
 
+/// An edit to save.
 struct Vurio_Dedup_SetAdjustmentsRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph.
   var filePath: String = String()
 
-  /// a complete document; an empty chain with no history deletes the edit
+  /// The complete document. An empty chain with no history deletes the
+  /// edit.
+  /// @json urn:vurio:pipeline:v1#/$defs/document
   var documentJson: String = String()
 
-  /// CHAIN-1: what this edit did, for the History list ("Rotate −2.5°")
+  /// What this edit did, for the history list: "Rotate -2.5°".
   var stepLabel: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2401,31 +2579,40 @@ struct Vurio_Dedup_SetAdjustmentsRequest: Sendable {
   init() {}
 }
 
+/// The photograph's state after a save.
 struct Vurio_Dedup_SetAdjustmentsResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// False: nothing was saved; `error_message` says why.
   var success: Bool = false
 
+  /// Why the edit was refused; "" otherwise.
   var errorMessage: String = String()
 
+  /// The new revision (see AdjustmentDocumentResponse.render_revision).
   var renderRevision: Int32 = 0
 
+  /// Width of the edited picture at full resolution; 0 = unknown.
   var displayWidth: Int32 = 0
 
+  /// Height of the edited picture at full resolution; 0 = unknown.
   var displayHeight: Int32 = 0
 
+  /// The sidecar file is queued until its folder can be reached.
   var sidecarSpooled: Bool = false
 
+  /// Where the sidecar file is: its place, or the queue.
   var sidecarPath: String = String()
 
-  /// CHAIN-1: history after this commit.
+  /// The current position in the undo history, counted from 0.
   var historyIndex: Int32 = 0
 
+  /// The undo history, oldest first.
   var historySteps: [Vurio_Dedup_HistoryStep] = []
 
-  /// CHAIN-7e
+  /// The named snapshots.
   var snapshots: [Vurio_Dedup_HistorySnapshot] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2433,11 +2620,13 @@ struct Vurio_Dedup_SetAdjustmentsResponse: Sendable {
   init() {}
 }
 
+/// One media location, by path.
 struct Vurio_Dedup_EditsRootRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The location's folder.
   var locationPath: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2445,21 +2634,22 @@ struct Vurio_Dedup_EditsRootRequest: Sendable {
   init() {}
 }
 
+/// Where a location's sidecar files are kept.
 struct Vurio_Dedup_EditsRootResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// effective folder
+  /// The folder in use.
   var editsRoot: String = String()
 
-  /// true when it is the location itself
+  /// True: it is the location itself.
   var isDefault: Bool = false
 
-  /// delivered sidecars for this location
+  /// How many sidecar files are in place for this location.
   var sidecarCount: Int32 = 0
 
-  /// sidecars waiting in the spool
+  /// How many are queued, waiting for the folder to be reachable.
   var spooledCount: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2467,14 +2657,16 @@ struct Vurio_Dedup_EditsRootResponse: Sendable {
   init() {}
 }
 
+/// A new sidecar folder for a location.
 struct Vurio_Dedup_SetEditsRootRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The location's folder.
   var locationPath: String = String()
 
-  /// "" = default
+  /// The new folder; "" = the location itself.
   var editsRoot: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -2482,20 +2674,26 @@ struct Vurio_Dedup_SetEditsRootRequest: Sendable {
   init() {}
 }
 
+/// What changing the sidecar folder did.
 struct Vurio_Dedup_SetEditsRootResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// False: nothing was changed; `error_message` says why.
   var success: Bool = false
 
+  /// Why the change was refused; "" otherwise.
   var errorMessage: String = String()
 
+  /// How many sidecar files were moved.
   var moved: Int32 = 0
 
+  /// How many could not be moved.
   var failed: Int32 = 0
 
-  /// set when refused as shared/nested
+  /// The location that already uses the folder or overlaps it, when that
+  /// is why the change was refused.
   var conflictingLocation: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()

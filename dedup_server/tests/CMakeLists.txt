@@ -108,6 +108,7 @@ set(UNIT_TEST_SOURCES
     unit/test_auto_enhance.cpp
     unit/test_condition.cpp
     unit/test_pipeline.cpp
+    unit/test_api_spec.cpp
     unit/test_lanes.cpp
     unit/test_catalogue.cpp
     unit/test_drivers.cpp
@@ -282,6 +283,12 @@ foreach(test_source ${UNIT_TEST_SOURCES})
         )
     elseif(${test_name} STREQUAL "test_recipes")
         add_test(NAME ${test_name} COMMAND all_unit_tests --gtest_filter="RecipeStoreTest.*")
+        set_tests_properties(${test_name} PROPERTIES
+            OUTPUT_FILE "${TEST_OUTPUT_DIRECTORY}/${test_name}.log"
+            TIMEOUT 300
+        )
+    elseif(${test_name} STREQUAL "test_api_spec")
+        add_test(NAME ${test_name} COMMAND all_unit_tests --gtest_filter="ApiSpecTest.*")
         set_tests_properties(${test_name} PROPERTIES
             OUTPUT_FILE "${TEST_OUTPUT_DIRECTORY}/${test_name}.log"
             TIMEOUT 300
@@ -1028,7 +1035,9 @@ target_sources(all_unit_tests PRIVATE
     ${CMAKE_BINARY_DIR}/generated/broker.pb.cc
     ${CMAKE_BINARY_DIR}/generated/broker.grpc.pb.cc
 )
-target_compile_definitions(all_unit_tests PRIVATE VURIO_SPEC_DIR="${CMAKE_SOURCE_DIR}/spec")
+target_compile_definitions(all_unit_tests PRIVATE VURIO_SPEC_DIR="${CMAKE_SOURCE_DIR}/spec"
+                                                   VURIO_API_PROTO_DIR="${CMAKE_SOURCE_DIR}/src/api"
+                                                   VURIO_RECIPE_ASSETS_DIR="${CMAKE_SOURCE_DIR}/assets/recipes")
 target_include_directories(all_unit_tests PRIVATE
     ${LIBRAW_INCLUDE_DIRS}
     ${LIBTIFF_INCLUDE_DIRS}
@@ -1195,6 +1204,7 @@ foreach(test_source ${UNIT_TEST_SOURCES})
       NOT ${test_name} STREQUAL "test_auto_enhance" AND
       NOT ${test_name} STREQUAL "test_condition" AND
       NOT ${test_name} STREQUAL "test_pipeline" AND
+      NOT ${test_name} STREQUAL "test_api_spec" AND
       NOT ${test_name} STREQUAL "test_catalogue")
         add_dependencies(${test_name} ${TEST_DATA_DEPENDENCY})
     endif()

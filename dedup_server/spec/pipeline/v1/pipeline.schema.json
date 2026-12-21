@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:vurio:pipeline:v1",
   "title": "Vurio pipeline file",
-  "description": "Generated from the tool registry by the Vurio server; do not edit. docs/todo_pipeline_spec.md describes the format and the wiring rules a schema cannot express.",
+  "description": "Generated from the tool registry by the Vurio server; do not edit. docs/todo_pipeline_spec.md describes the format and the wiring rules a schema cannot express. $defs/chain and $defs/document are the shapes the API (spec/api/v1) carries as JSON text.",
   "type": "object",
   "required": [
     "format",
@@ -816,7 +816,6 @@
       "description": "geometry tool; not allowed in a branch",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -877,7 +876,6 @@
       "description": "geometry tool; not allowed in a branch",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -982,7 +980,6 @@
       "description": "geometry tool; not allowed in a branch",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1048,7 +1045,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1108,7 +1104,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1178,7 +1173,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1248,7 +1242,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1308,7 +1301,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1368,7 +1360,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1486,7 +1477,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1566,7 +1556,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1626,7 +1615,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1716,7 +1704,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1816,7 +1803,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -1902,7 +1888,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -2192,7 +2177,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -2282,7 +2266,6 @@
       "description": "raster tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -2359,7 +2342,6 @@
       "description": "raster tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -2426,7 +2408,6 @@
       "description": "raster tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -2493,7 +2474,6 @@
       "description": "raster tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -2550,7 +2530,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -2615,7 +2594,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -2714,7 +2692,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -2854,7 +2831,6 @@
       "description": "layer tool",
       "type": "object",
       "required": [
-        "id",
         "tool"
       ],
       "properties": {
@@ -2999,6 +2975,264 @@
         }
       }
     },
+    "lane": {
+      "title": "Branch",
+      "description": "One branch of a split: its steps run on the picture entering the split and are blended back through the mask. The same as a merge node and its branch in a pipeline file.",
+      "type": "object",
+      "required": [
+        "steps"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "mask": {
+          "$ref": "#/$defs/mask"
+        },
+        "merge": {
+          "type": "object",
+          "properties": {
+            "blend": {
+              "$ref": "#/$defs/blend"
+            },
+            "strength": {
+              "$ref": "#/$defs/strength"
+            }
+          },
+          "additionalProperties": false
+        },
+        "drivers": {
+          "type": "object",
+          "properties": {
+            "strength": {
+              "$ref": "#/$defs/driver"
+            }
+          },
+          "additionalProperties": false
+        },
+        "steps": {
+          "$ref": "#/$defs/chain"
+        }
+      }
+    },
+    "split_node": {
+      "title": "Split",
+      "description": "Forks the picture into branches, which are merged back in order.",
+      "type": "object",
+      "required": [
+        "tool",
+        "lanes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "tool": {
+          "const": "split"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "params": {
+          "type": "object"
+        },
+        "lanes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lane"
+          }
+        }
+      }
+    },
+    "chain": {
+      "title": "Chain",
+      "description": "The steps applied to a photograph, in order. In the API: `chain_json`.",
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/tool_rotate"
+          },
+          {
+            "$ref": "#/$defs/tool_crop"
+          },
+          {
+            "$ref": "#/$defs/tool_perspective"
+          },
+          {
+            "$ref": "#/$defs/tool_exposure"
+          },
+          {
+            "$ref": "#/$defs/tool_bright_contrast"
+          },
+          {
+            "$ref": "#/$defs/tool_white_balance"
+          },
+          {
+            "$ref": "#/$defs/tool_saturation"
+          },
+          {
+            "$ref": "#/$defs/tool_hue"
+          },
+          {
+            "$ref": "#/$defs/tool_monochrome"
+          },
+          {
+            "$ref": "#/$defs/tool_color_filter"
+          },
+          {
+            "$ref": "#/$defs/tool_gamma"
+          },
+          {
+            "$ref": "#/$defs/tool_vignette"
+          },
+          {
+            "$ref": "#/$defs/tool_levels"
+          },
+          {
+            "$ref": "#/$defs/tool_curves"
+          },
+          {
+            "$ref": "#/$defs/tool_hsl"
+          },
+          {
+            "$ref": "#/$defs/tool_grain"
+          },
+          {
+            "$ref": "#/$defs/tool_sharpen"
+          },
+          {
+            "$ref": "#/$defs/tool_denoise"
+          },
+          {
+            "$ref": "#/$defs/tool_clarity"
+          },
+          {
+            "$ref": "#/$defs/tool_dehaze"
+          },
+          {
+            "$ref": "#/$defs/tool_blur"
+          },
+          {
+            "$ref": "#/$defs/tool_luma_key"
+          },
+          {
+            "$ref": "#/$defs/tool_channel_mixer"
+          },
+          {
+            "$ref": "#/$defs/tool_color_grade"
+          },
+          {
+            "$ref": "#/$defs/split_node"
+          }
+        ]
+      }
+    },
+    "document": {
+      "title": "Edit document",
+      "description": "A photograph's saved edit, as its sidecar file holds it. In the API: `document_json`.",
+      "type": "object",
+      "required": [
+        "format",
+        "version",
+        "chain"
+      ],
+      "properties": {
+        "format": {
+          "const": "vurio-adjustments"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2
+        },
+        "asset": {
+          "type": "object",
+          "description": "The file the edit belongs to; written by the server."
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "chain": {
+          "$ref": "#/$defs/chain"
+        },
+        "history": {
+          "type": "object",
+          "description": "The undo history: `index` is the current step.",
+          "properties": {
+            "index": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "chain"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "ISO-8601, UTC."
+                  },
+                  "chain": {
+                    "$ref": "#/$defs/chain"
+                  }
+                }
+              }
+            },
+            "snapshots": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "chain"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "ISO-8601, UTC."
+                  },
+                  "chain": {
+                    "$ref": "#/$defs/chain"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "edge": {
       "type": "object",
       "required": [
@@ -3046,81 +3280,90 @@
         "nodes": {
           "type": "array",
           "items": {
-            "oneOf": [
+            "allOf": [
               {
-                "$ref": "#/$defs/tool_rotate"
+                "required": [
+                  "id"
+                ]
               },
               {
-                "$ref": "#/$defs/tool_crop"
-              },
-              {
-                "$ref": "#/$defs/tool_perspective"
-              },
-              {
-                "$ref": "#/$defs/tool_exposure"
-              },
-              {
-                "$ref": "#/$defs/tool_bright_contrast"
-              },
-              {
-                "$ref": "#/$defs/tool_white_balance"
-              },
-              {
-                "$ref": "#/$defs/tool_saturation"
-              },
-              {
-                "$ref": "#/$defs/tool_hue"
-              },
-              {
-                "$ref": "#/$defs/tool_monochrome"
-              },
-              {
-                "$ref": "#/$defs/tool_color_filter"
-              },
-              {
-                "$ref": "#/$defs/tool_gamma"
-              },
-              {
-                "$ref": "#/$defs/tool_vignette"
-              },
-              {
-                "$ref": "#/$defs/tool_levels"
-              },
-              {
-                "$ref": "#/$defs/tool_curves"
-              },
-              {
-                "$ref": "#/$defs/tool_hsl"
-              },
-              {
-                "$ref": "#/$defs/tool_grain"
-              },
-              {
-                "$ref": "#/$defs/tool_sharpen"
-              },
-              {
-                "$ref": "#/$defs/tool_denoise"
-              },
-              {
-                "$ref": "#/$defs/tool_clarity"
-              },
-              {
-                "$ref": "#/$defs/tool_dehaze"
-              },
-              {
-                "$ref": "#/$defs/tool_blur"
-              },
-              {
-                "$ref": "#/$defs/tool_luma_key"
-              },
-              {
-                "$ref": "#/$defs/tool_channel_mixer"
-              },
-              {
-                "$ref": "#/$defs/tool_color_grade"
-              },
-              {
-                "$ref": "#/$defs/merge_node"
+                "oneOf": [
+                  {
+                    "$ref": "#/$defs/tool_rotate"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_crop"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_perspective"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_exposure"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_bright_contrast"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_white_balance"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_saturation"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_hue"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_monochrome"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_color_filter"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_gamma"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_vignette"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_levels"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_curves"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_hsl"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_grain"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_sharpen"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_denoise"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_clarity"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_dehaze"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_blur"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_luma_key"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_channel_mixer"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_color_grade"
+                  },
+                  {
+                    "$ref": "#/$defs/merge_node"
+                  }
+                ]
               }
             ]
           }

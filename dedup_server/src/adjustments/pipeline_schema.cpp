@@ -1,3 +1,4 @@
+#include "adjustments/adjustment_document.hpp"
 #include "adjustments/pipeline_schema.hpp"
 
 #include "adjustments/blend.hpp"
@@ -106,7 +107,9 @@ namespace MediaDedup::Adjustments::PipelineSchema
             s["description"] = std::string(categoryName(d.category)) + " tool" +
                                (d.lane_allowed ? "" : "; not allowed in a branch");
             s["type"] = "object";
-            s["required"] = json::array({"id", "tool"});
+            // `id` is required of a pipeline file's nodes (edges name them),
+            // not of a chain's: the server gives a step an id when it has none.
+            s["required"] = json::array({"tool"});
             s["properties"] = properties;
             return s;
         }
@@ -183,14 +186,83 @@ namespace MediaDedup::Adjustments::PipelineSchema
                                    {"additionalProperties", false}}}}}};
 
         json node_kinds = json::array();
+        std::string split_id = "split";
         for (const AdjustmentTool *tool : ToolRegistry::instance().tools())
         {
             const ToolDescriptor &d = tool->descriptor();
+            if (d.category == ToolCategory::Split)
+                split_id = d.id;
             if (d.category == ToolCategory::Split || d.category == ToolCategory::Mask)
                 continue; // a split is written as edges; a mask belongs to a merge
             defs["tool_" + d.id] = toolNode(d);
             node_kinds.push_back(refTo("tool_" + d.id));
         }
+
+        // SPEC-2 (spec/api/v1): the chain and the document, the two shapes
+        // the API carries as JSON text. A chain holds the same tool nodes
+        // as a pipeline file; where the file has edges and merge nodes, a
+        // chain has a split node holding its branches ("lanes").
+        json chain_kinds = node_kinds;
+        chain_kinds.push_back(refTo("split_node"));
+        defs["lane"] = json{
+            {"title", "Branch"},
+            {"description", "One branch of a split: its steps run on the picture entering the split and are "
+                            "blended back through the mask. The same as a merge node and its branch in a pipeline file."},
+            {"type", "object"},
+            {"required", json::array({"steps"})},
+            {"properties",
+             json{{"id", json{{"type", "string"}}},
+                  {"name", json{{"type", "string"}}},
+                  {"enabled", json{{"type", "boolean"}, {"default", true}}},
+                  {"when", refTo("condition")},
+                  {"mask", refTo("mask")},
+                  {"merge", json{{"type", "object"},
+                                 {"properties", json{{"blend", refTo("blend")}, {"strength", refTo("strength")}}},
+                                 {"additionalProperties", false}}},
+                  {"drivers", json{{"type", "object"},
+                                   {"properties", json{{Drivers::kStrength, refTo("driver")}}},
+                                   {"additionalProperties", false}}},
+                  {"steps", refTo("chain")}}}};
+        defs["split_node"] = json{
+            {"title", "Split"},
+            {"description", "Forks the picture into branches, which are merged back in order."},
+            {"type", "object"},
+            {"required", json::array({"tool", "lanes"})},
+            {"properties", json{{"id", json{{"type", "string"}}},
+                                {"tool", json{{"const", split_id}}},
+                                {"enabled", json{{"type", "boolean"}, {"default", true}}},
+                                {"params", json{{"type", "object"}}},
+                                {"lanes", json{{"type", "array"}, {"items", refTo("lane")}}}}}};
+        defs["chain"] = json{
+            {"title", "Chain"},
+            {"description", "The steps applied to a photograph, in order. In the API: `chain_json`."},
+            {"type", "array"},
+            {"items", json{{"oneOf", chain_kinds}}}};
+        const json history_entry = json{{"type", "object"},
+                                        {"required", json::array({"chain"})},
+                                        {"properties", json{{"id", json{{"type", "string"}}},
+                                                            {"name", json{{"type", "string"}}},
+                                                            {"label", json{{"type", "string"}}},
+                                                            {"at", json{{"type", "string"}, {"description", "ISO-8601, UTC."}}},
+                                                            {"chain", refTo("chain")}}}};
+        defs["document"] = json{
+            {"title", "Edit document"},
+            {"description", "A photograph's saved edit, as its sidecar file holds it. In the API: `document_json`."},
+            {"type", "object"},
+            {"required", json::array({"format", "version", "chain"})},
+            {"properties",
+             json{{"format", json{{"const", AdjustmentDocument::kFormat}}},
+                  {"version", json{{"type", "integer"}, {"minimum", 1}, {"maximum", AdjustmentDocument::kVersion}}},
+                  {"asset", json{{"type", "object"},
+                                 {"description", "The file the edit belongs to; written by the server."}}},
+                  {"updated_at", json{{"type", "string"}}},
+                  {"chain", refTo("chain")},
+                  {"history", json{{"type", "object"},
+                                   {"description", "The undo history: `index` is the current step."},
+                                   {"properties", json{{"index", json{{"type", "integer"}, {"minimum", 0}}},
+                                                       {"steps", json{{"type", "array"}, {"items", history_entry}}},
+                                                       {"snapshots", json{{"type", "array"}, {"items", history_entry}}}}}}}}}};
+
         node_kinds.push_back(refTo("merge_node"));
 
         defs["edge"] = json{
@@ -209,7 +281,9 @@ namespace MediaDedup::Adjustments::PipelineSchema
                                 {"description", json{{"type", "string"}}},
                                 {"includes_geometry", json{{"type", "boolean"}}},
                                 {"created_at", json::object()},
-                                {"nodes", json{{"type", "array"}, {"items", json{{"oneOf", node_kinds}}}}},
+                                {"nodes", json{{"type", "array"},
+                                               {"items", json{{"allOf", json::array({json{{"required", json::array({"id"})}},
+                                                                                     json{{"oneOf", node_kinds}}})}}}}},
                                 {"edges", json{{"type", "array"}, {"minItems", 1}, {"items", refTo("edge")}}}}}};
 
         json schema = json::object();
@@ -218,7 +292,8 @@ namespace MediaDedup::Adjustments::PipelineSchema
         schema["title"] = "Vurio pipeline file";
         schema["description"] = "Generated from the tool registry by the Vurio server; do not edit. "
                                 "docs/todo_pipeline_spec.md describes the format and the wiring rules a "
-                                "schema cannot express.";
+                                "schema cannot express. $defs/chain and $defs/document are the shapes the "
+                                "API (spec/api/v1) carries as JSON text.";
         schema["type"] = "object";
         schema["required"] = json::array({"format", "version", "pipelines"});
         schema["properties"] = json{{"format", json{{"const", RecipeStore::kPipelineFormat}}},

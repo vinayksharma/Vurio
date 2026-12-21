@@ -3671,14 +3671,15 @@ internal enum Vurio_Dedup_MediaServiceClientMetadata {
   }
 }
 
-/// ---------------------------------------------------------
-/// Adjustments Service (ADJ-1, docs/todo_image_adjustments.md §5.8)
+/// Non-destructive edits to one photograph.
 ///
-/// Non-destructive per-image edits. The document crosses the wire as JSON
-/// (the sidecar body), so adding a tool never changes this file. Limits and
-/// defaults come from DescribeTools: the client builds its controls from
-/// them and never hard-codes a range.
-/// ---------------------------------------------------------
+/// An edit is a document: a chain of tools with their settings, and the
+/// photograph's undo history. It crosses the API as JSON text, the same
+/// text its sidecar file holds, so adding a tool never changes this file.
+/// The limits and defaults of every tool come from DescribeTools: a client
+/// builds its controls from them and hard-codes no range.
+///
+/// A photograph is named by `file_path`, its absolute path in the library.
 ///
 /// Usage: instantiate `Vurio_Dedup_AdjustmentsServiceClient`, then call methods of this protocol to make API calls.
 internal protocol Vurio_Dedup_AdjustmentsServiceClientProtocol: GRPCClient {
@@ -3741,7 +3742,7 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
     return "vurio.dedup.AdjustmentsService"
   }
 
-  /// Unary call to DescribeTools
+  /// The tools, mask sources and blend modes this server offers.
   ///
   /// - Parameters:
   ///   - request: Request to send to DescribeTools.
@@ -3759,7 +3760,7 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
     )
   }
 
-  /// Unary call to GetAdjustments
+  /// The photograph's saved edit and its history.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetAdjustments.
@@ -3777,9 +3778,11 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
     )
   }
 
-  /// Validates, stores, writes the sidecar (or spools it), invalidates the
-  /// file's cached renders and pushes a MediaReadyEvent "adjustments".
-  /// INVALID_ARGUMENT carries the tool's error text; NOT_FOUND = unregistered.
+  /// Checks and saves an edit, writes its sidecar file (or queues it while
+  /// the folder is unreachable), discards the photograph's cached renders
+  /// and sends a MediaReadyEvent "adjustments".
+  /// INVALID_ARGUMENT carries the refusing tool's message; NOT_FOUND: the
+  /// file is not in the library.
   ///
   /// - Parameters:
   ///   - request: Request to send to SetAdjustments.
@@ -3797,7 +3800,8 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
     )
   }
 
-  /// Per-location edits folder (default: the location itself).
+  /// The folder a media location's sidecar files are kept in. By default
+  /// it is the location itself.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetEditsRoot.
@@ -3815,8 +3819,9 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
     )
   }
 
-  /// "" = back to the default. Existing sidecars are moved into the new
-  /// layout. Refused when another location uses or nests with the folder.
+  /// Changes that folder and moves the existing sidecars into it. Refused
+  /// when another location uses the folder, or when one lies inside the
+  /// other.
   ///
   /// - Parameters:
   ///   - request: Request to send to SetEditsRoot.
@@ -3834,11 +3839,9 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
     )
   }
 
-  /// CHAIN-1 (docs/todo_tool_chain.md §9.2): move through the photo's
-  /// persisted undo/redo history. `delta` steps relative to the current
-  /// index (-1 undo, +1 redo); `use_index` jumps to `index`. The step's
-  /// chain is committed like any edit (without appending a new step) and the
-  /// resulting document is returned. OUT_OF_RANGE when there is no such step.
+  /// Moves through the photograph's undo history. The chain of the step
+  /// moved to is saved like any edit, without adding a step, and the
+  /// resulting document is returned. OUT_OF_RANGE: there is no such step.
   ///
   /// - Parameters:
   ///   - request: Request to send to StepHistory.
@@ -3856,7 +3859,8 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
     )
   }
 
-  /// CHAIN-7e: save / restore / rename / delete a named snapshot of the chain.
+  /// Saves, restores, renames or deletes a named snapshot of the chain,
+  /// kept beside the undo history.
   ///
   /// - Parameters:
   ///   - request: Request to send to SnapshotHistory.
@@ -3874,7 +3878,7 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
     )
   }
 
-  /// CHAIN-5 (docs §9.3): detected-mask backends, models and cache.
+  /// The state of the detected-mask sources: backends, models and cache.
   ///
   /// - Parameters:
   ///   - request: Request to send to MaskStatus.
@@ -3892,7 +3896,7 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
     )
   }
 
-  /// Unary call to ClearMaskCache
+  /// Deletes the cached detected masks and returns the state afterwards.
   ///
   /// - Parameters:
   ///   - request: Request to send to ClearMaskCache.
@@ -3910,13 +3914,14 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
     )
   }
 
-  /// CHAIN-6 (docs §8): render the chain at full resolution and write a NEW
-  /// file into `folder`. The source is never touched; an existing name is
-  /// never reused (" (2)", " (3)"…); no sidecar, no embedded chain. Not
-  /// registered: a folder inside a location is seen by the ordinary scan.
-  /// INVALID_ARGUMENT: format/quality/folder; NOT_FOUND: unregistered or
-  /// missing file; PERMISSION_DENIED: folder not writable; INTERNAL: decode
-  /// or encode failed. A MediaReadyEvent "export" follows every attempt.
+  /// Renders the saved chain at full resolution and writes a NEW file into
+  /// `folder`. The source is never touched and an existing name is never
+  /// reused (" (2)", " (3)" are appended). The new file gets no sidecar and
+  /// is not added to the library by this call.
+  /// INVALID_ARGUMENT: format, quality or folder; NOT_FOUND: the file is
+  /// not in the library or is missing; PERMISSION_DENIED: the folder is not
+  /// writable; INTERNAL: decoding or encoding failed. A MediaReadyEvent
+  /// "export" follows every attempt.
   ///
   /// - Parameters:
   ///   - request: Request to send to ExportRendered.
@@ -3992,14 +3997,15 @@ internal struct Vurio_Dedup_AdjustmentsServiceNIOClient: Vurio_Dedup_Adjustments
   }
 }
 
-/// ---------------------------------------------------------
-/// Adjustments Service (ADJ-1, docs/todo_image_adjustments.md §5.8)
+/// Non-destructive edits to one photograph.
 ///
-/// Non-destructive per-image edits. The document crosses the wire as JSON
-/// (the sidecar body), so adding a tool never changes this file. Limits and
-/// defaults come from DescribeTools: the client builds its controls from
-/// them and never hard-codes a range.
-/// ---------------------------------------------------------
+/// An edit is a document: a chain of tools with their settings, and the
+/// photograph's undo history. It crosses the API as JSON text, the same
+/// text its sidecar file holds, so adding a tool never changes this file.
+/// The limits and defaults of every tool come from DescribeTools: a client
+/// builds its controls from them and hard-codes no range.
+///
+/// A photograph is named by `file_path`, its absolute path in the library.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
 internal protocol Vurio_Dedup_AdjustmentsServiceAsyncClientProtocol: GRPCClient {
   static var serviceDescriptor: GRPCServiceDescriptor { get }
@@ -4441,14 +4447,12 @@ internal enum Vurio_Dedup_AdjustmentsServiceClientMetadata {
   }
 }
 
-/// ---------------------------------------------------------
-/// Recipes Service (CHAIN-3, docs/todo_tool_chain.md §7)
+/// Recipes: named chains that can be applied to any photograph.
 ///
-/// Named chains saved from a photo, validated at save, import and apply,
-/// applied to other photos, exported to and imported from
-/// `.vurio-recipes.json`. The client reads and writes the files; the server
-/// stays out of the user's folders.
-/// ---------------------------------------------------------
+/// A recipe is checked when it is saved, imported and applied. Recipes are
+/// exchanged as pipeline files (spec/pipeline/v1). The client reads and
+/// writes those files: the server takes and returns their text and stays
+/// out of the user's folders.
 ///
 /// Usage: instantiate `Vurio_Dedup_RecipesServiceClient`, then call methods of this protocol to make API calls.
 internal protocol Vurio_Dedup_RecipesServiceClientProtocol: GRPCClient {
@@ -4526,7 +4530,7 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     return "vurio.dedup.RecipesService"
   }
 
-  /// Unary call to ListRecipes
+  /// Every stored recipe, by name, archived ones included.
   ///
   /// - Parameters:
   ///   - request: Request to send to ListRecipes.
@@ -4544,8 +4548,10 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// INVALID_ARGUMENT: the chain was refused (message names the node);
-  /// ALREADY_EXISTS: the name is taken; NOT_FOUND: from_file_path has no edits.
+  /// Saves a chain as a new recipe.
+  /// INVALID_ARGUMENT: the chain was refused (the message names the step);
+  /// ALREADY_EXISTS: the name is taken; NOT_FOUND: `from_file_path` has no
+  /// edit.
   ///
   /// - Parameters:
   ///   - request: Request to send to SaveRecipe.
@@ -4563,7 +4569,7 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// Unary call to UpdateRecipe
+  /// Renames a recipe, changes its description or replaces its chain.
   ///
   /// - Parameters:
   ///   - request: Request to send to UpdateRecipe.
@@ -4581,7 +4587,7 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// Any recipe, starters included; a deleted starter is not offered again.
+  /// Deletes a recipe. A deleted starter recipe is not offered again.
   ///
   /// - Parameters:
   ///   - request: Request to send to DeleteRecipe.
@@ -4599,8 +4605,8 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// Archive or restore: an archived recipe stays stored (and keeps its
-  /// name) but is left out of the viewer's catalogue.
+  /// Archives or restores a recipe. An archived recipe stays stored and
+  /// keeps its name, but clients leave it out of the list they offer.
   ///
   /// - Parameters:
   ///   - request: Request to send to SetRecipeArchived.
@@ -4618,7 +4624,8 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// Compile + validate a chain, against a photo's base when file_path is set.
+  /// Checks a chain without saving anything; against a photograph when
+  /// `file_path` is set.
   ///
   /// - Parameters:
   ///   - request: Request to send to ValidateChain.
@@ -4636,7 +4643,9 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// Commits the recipe onto the photo as one history step.
+  /// Applies a recipe to a photograph and saves the result as one history
+  /// step. Conditions are answered and driven values written for that
+  /// photograph first.
   ///
   /// - Parameters:
   ///   - request: Request to send to ApplyRecipe.
@@ -4654,8 +4663,8 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// AUTO-1: measure the photo as it looks now and write the chain of tools
-  /// that corrects it, as one group named "Auto" (replacing the last one).
+  /// Measures the photograph as it looks now and saves the tools that
+  /// correct it, as one group named "Auto" that replaces the previous one.
   ///
   /// - Parameters:
   ///   - request: Request to send to AutoEnhance.
@@ -4673,11 +4682,10 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// SPEC-1e (docs/todo_pipeline_spec.md): a step's condition, as the app
-  /// edits it. Checks the expression against the pipeline environment and,
-  /// when a file is given, answers it for that photograph. Also lists what
-  /// a condition can read, with the photograph's values. An empty
-  /// expression is not checked: the reply carries the fields alone.
+  /// Checks a condition and, when a file is given, answers it for that
+  /// photograph. Also lists what a condition can read, with the
+  /// photograph's values. An empty expression is not checked: the reply
+  /// carries the list alone.
   ///
   /// - Parameters:
   ///   - request: Request to send to CheckCondition.
@@ -4695,7 +4703,7 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// Unary call to ExportRecipes
+  /// The text of a pipeline file holding the named recipes.
   ///
   /// - Parameters:
   ///   - request: Request to send to ExportRecipes.
@@ -4713,7 +4721,8 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// Unary call to ImportRecipes
+  /// Stores the recipes in a pipeline file's text and reports what became
+  /// of each.
   ///
   /// - Parameters:
   ///   - request: Request to send to ImportRecipes.
@@ -4731,8 +4740,8 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// LOOK-4: the scene signals a driver may follow, with this photo's
-  /// values (an empty file_path returns the catalogue alone).
+  /// The scene signals a value may follow, with the photograph's readings.
+  /// An empty `file_path` returns the list without readings.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetSceneSignals.
@@ -4750,9 +4759,10 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// LOOK-5: the chain with every driven value written in for the photo.
-  /// SPEC-1: and every step and branch with a condition switched on or off
-  /// by its answer for the photo. Nothing is committed.
+  /// Makes a chain that comes from another photograph this photograph's:
+  /// every value that follows a signal is written for it, and every step
+  /// and branch with a condition is switched on or off by the condition's
+  /// answer. Nothing is saved.
   ///
   /// - Parameters:
   ///   - request: Request to send to ResolveDrivers.
@@ -4828,14 +4838,12 @@ internal struct Vurio_Dedup_RecipesServiceNIOClient: Vurio_Dedup_RecipesServiceC
   }
 }
 
-/// ---------------------------------------------------------
-/// Recipes Service (CHAIN-3, docs/todo_tool_chain.md §7)
+/// Recipes: named chains that can be applied to any photograph.
 ///
-/// Named chains saved from a photo, validated at save, import and apply,
-/// applied to other photos, exported to and imported from
-/// `.vurio-recipes.json`. The client reads and writes the files; the server
-/// stays out of the user's folders.
-/// ---------------------------------------------------------
+/// A recipe is checked when it is saved, imported and applied. Recipes are
+/// exchanged as pipeline files (spec/pipeline/v1). The client reads and
+/// writes those files: the server takes and returns their text and stays
+/// out of the user's folders.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
 internal protocol Vurio_Dedup_RecipesServiceAsyncClientProtocol: GRPCClient {
   static var serviceDescriptor: GRPCServiceDescriptor { get }
@@ -5394,14 +5402,12 @@ internal enum Vurio_Dedup_RecipesServiceClientMetadata {
   }
 }
 
-/// ---------------------------------------------------------
-/// Preview Service (CHAIN-1, docs/todo_tool_chain.md §5.4)
+/// The live preview of an edit in progress.
 ///
-/// The viewer's live preview. Every frame is rendered by the server's engine
-/// from the file's decoded working-size base, through the chain the client
-/// is editing (committed or not). One request in flight per client; the
-/// client sends the newest document when the previous frame returns.
-/// ---------------------------------------------------------
+/// Every frame is rendered by the server from the photograph's decoded
+/// working-size picture, through the document the client is editing,
+/// saved or not. A client keeps one request in flight and sends its newest
+/// document when the previous frame returns.
 ///
 /// Usage: instantiate `Vurio_Dedup_PreviewServiceClient`, then call methods of this protocol to make API calls.
 internal protocol Vurio_Dedup_PreviewServiceClientProtocol: GRPCClient {
@@ -5429,7 +5435,9 @@ extension Vurio_Dedup_PreviewServiceClientProtocol {
     return "vurio.dedup.PreviewService"
   }
 
-  /// Unary call to RenderPreview
+  /// Renders one frame.
+  /// INVALID_ARGUMENT: the document was refused; NOT_FOUND: the file is not
+  /// in the library.
   ///
   /// - Parameters:
   ///   - request: Request to send to RenderPreview.
@@ -5447,8 +5455,8 @@ extension Vurio_Dedup_PreviewServiceClientProtocol {
     )
   }
 
-  /// Drop the file's render session (decoded base + node cache) early;
-  /// sessions also expire on their own.
+  /// Drops the photograph's render session (the decoded picture and the
+  /// cached steps) now. Sessions also expire on their own.
   ///
   /// - Parameters:
   ///   - request: Request to send to ReleasePreview.
@@ -5466,11 +5474,12 @@ extension Vurio_Dedup_PreviewServiceClientProtocol {
     )
   }
 
-  /// The eyedropper (ToolDescriptor.pick_hint): the params node `node_id`
-  /// should take for a point picked on the image. The server reads the
-  /// colour ENTERING that node there and the node's tool solves for it.
-  /// INVALID_ARGUMENT carries the reason (no such node, no eyedropper, the
-  /// spot is too dark / clipped / outside the canvas); NOT_FOUND as above.
+  /// The eyedropper: the values a step should take for a point picked on
+  /// the picture. The server reads the colour ENTERING that step at the
+  /// point, and the step's tool works out the values.
+  /// INVALID_ARGUMENT carries the reason (no such step, the tool has no
+  /// eyedropper, the spot is too dark, clipped or outside the picture);
+  /// NOT_FOUND: the file is not in the library.
   ///
   /// - Parameters:
   ///   - request: Request to send to PickParams.
@@ -5546,14 +5555,12 @@ internal struct Vurio_Dedup_PreviewServiceNIOClient: Vurio_Dedup_PreviewServiceC
   }
 }
 
-/// ---------------------------------------------------------
-/// Preview Service (CHAIN-1, docs/todo_tool_chain.md §5.4)
+/// The live preview of an edit in progress.
 ///
-/// The viewer's live preview. Every frame is rendered by the server's engine
-/// from the file's decoded working-size base, through the chain the client
-/// is editing (committed or not). One request in flight per client; the
-/// client sends the newest document when the previous frame returns.
-/// ---------------------------------------------------------
+/// Every frame is rendered by the server from the photograph's decoded
+/// working-size picture, through the document the client is editing,
+/// saved or not. A client keeps one request in flight and sends its newest
+/// document when the previous frame returns.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
 internal protocol Vurio_Dedup_PreviewServiceAsyncClientProtocol: GRPCClient {
   static var serviceDescriptor: GRPCServiceDescriptor { get }
@@ -8665,57 +8672,65 @@ internal enum Vurio_Dedup_MediaServiceServerMetadata {
     )
   }
 }
-/// ---------------------------------------------------------
-/// Adjustments Service (ADJ-1, docs/todo_image_adjustments.md §5.8)
+/// Non-destructive edits to one photograph.
 ///
-/// Non-destructive per-image edits. The document crosses the wire as JSON
-/// (the sidecar body), so adding a tool never changes this file. Limits and
-/// defaults come from DescribeTools: the client builds its controls from
-/// them and never hard-codes a range.
-/// ---------------------------------------------------------
+/// An edit is a document: a chain of tools with their settings, and the
+/// photograph's undo history. It crosses the API as JSON text, the same
+/// text its sidecar file holds, so adding a tool never changes this file.
+/// The limits and defaults of every tool come from DescribeTools: a client
+/// builds its controls from them and hard-codes no range.
+///
+/// A photograph is named by `file_path`, its absolute path in the library.
 ///
 /// To build a server, implement a class that conforms to this protocol.
 internal protocol Vurio_Dedup_AdjustmentsServiceProvider: CallHandlerProvider {
   var interceptors: Vurio_Dedup_AdjustmentsServiceServerInterceptorFactoryProtocol? { get }
 
+  /// The tools, mask sources and blend modes this server offers.
   func describeTools(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ToolDescriptors>
 
+  /// The photograph's saved edit and its history.
   func getAdjustments(request: Vurio_Dedup_AdjustmentsFileRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdjustmentDocumentResponse>
 
-  /// Validates, stores, writes the sidecar (or spools it), invalidates the
-  /// file's cached renders and pushes a MediaReadyEvent "adjustments".
-  /// INVALID_ARGUMENT carries the tool's error text; NOT_FOUND = unregistered.
+  /// Checks and saves an edit, writes its sidecar file (or queues it while
+  /// the folder is unreachable), discards the photograph's cached renders
+  /// and sends a MediaReadyEvent "adjustments".
+  /// INVALID_ARGUMENT carries the refusing tool's message; NOT_FOUND: the
+  /// file is not in the library.
   func setAdjustments(request: Vurio_Dedup_SetAdjustmentsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetAdjustmentsResponse>
 
-  /// Per-location edits folder (default: the location itself).
+  /// The folder a media location's sidecar files are kept in. By default
+  /// it is the location itself.
   func getEditsRoot(request: Vurio_Dedup_EditsRootRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_EditsRootResponse>
 
-  /// "" = back to the default. Existing sidecars are moved into the new
-  /// layout. Refused when another location uses or nests with the folder.
+  /// Changes that folder and moves the existing sidecars into it. Refused
+  /// when another location uses the folder, or when one lies inside the
+  /// other.
   func setEditsRoot(request: Vurio_Dedup_SetEditsRootRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetEditsRootResponse>
 
-  /// CHAIN-1 (docs/todo_tool_chain.md §9.2): move through the photo's
-  /// persisted undo/redo history. `delta` steps relative to the current
-  /// index (-1 undo, +1 redo); `use_index` jumps to `index`. The step's
-  /// chain is committed like any edit (without appending a new step) and the
-  /// resulting document is returned. OUT_OF_RANGE when there is no such step.
+  /// Moves through the photograph's undo history. The chain of the step
+  /// moved to is saved like any edit, without adding a step, and the
+  /// resulting document is returned. OUT_OF_RANGE: there is no such step.
   func stepHistory(request: Vurio_Dedup_StepHistoryRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdjustmentDocumentResponse>
 
-  /// CHAIN-7e: save / restore / rename / delete a named snapshot of the chain.
+  /// Saves, restores, renames or deletes a named snapshot of the chain,
+  /// kept beside the undo history.
   func snapshotHistory(request: Vurio_Dedup_SnapshotRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdjustmentDocumentResponse>
 
-  /// CHAIN-5 (docs §9.3): detected-mask backends, models and cache.
+  /// The state of the detected-mask sources: backends, models and cache.
   func maskStatus(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_MaskStatusResponse>
 
+  /// Deletes the cached detected masks and returns the state afterwards.
   func clearMaskCache(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_MaskStatusResponse>
 
-  /// CHAIN-6 (docs §8): render the chain at full resolution and write a NEW
-  /// file into `folder`. The source is never touched; an existing name is
-  /// never reused (" (2)", " (3)"…); no sidecar, no embedded chain. Not
-  /// registered: a folder inside a location is seen by the ordinary scan.
-  /// INVALID_ARGUMENT: format/quality/folder; NOT_FOUND: unregistered or
-  /// missing file; PERMISSION_DENIED: folder not writable; INTERNAL: decode
-  /// or encode failed. A MediaReadyEvent "export" follows every attempt.
+  /// Renders the saved chain at full resolution and writes a NEW file into
+  /// `folder`. The source is never touched and an existing name is never
+  /// reused (" (2)", " (3)" are appended). The new file gets no sidecar and
+  /// is not added to the library by this call.
+  /// INVALID_ARGUMENT: format, quality or folder; NOT_FOUND: the file is
+  /// not in the library or is missing; PERMISSION_DENIED: the folder is not
+  /// writable; INTERNAL: decoding or encoding failed. A MediaReadyEvent
+  /// "export" follows every attempt.
   func exportRendered(request: Vurio_Dedup_ExportRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ExportResponse>
 }
 
@@ -8827,14 +8842,15 @@ extension Vurio_Dedup_AdjustmentsServiceProvider {
   }
 }
 
-/// ---------------------------------------------------------
-/// Adjustments Service (ADJ-1, docs/todo_image_adjustments.md §5.8)
+/// Non-destructive edits to one photograph.
 ///
-/// Non-destructive per-image edits. The document crosses the wire as JSON
-/// (the sidecar body), so adding a tool never changes this file. Limits and
-/// defaults come from DescribeTools: the client builds its controls from
-/// them and never hard-codes a range.
-/// ---------------------------------------------------------
+/// An edit is a document: a chain of tools with their settings, and the
+/// photograph's undo history. It crosses the API as JSON text, the same
+/// text its sidecar file holds, so adding a tool never changes this file.
+/// The limits and defaults of every tool come from DescribeTools: a client
+/// builds its controls from them and hard-codes no range.
+///
+/// A photograph is named by `file_path`, its absolute path in the library.
 ///
 /// To implement a server, implement an object which conforms to this protocol.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -8842,71 +8858,78 @@ internal protocol Vurio_Dedup_AdjustmentsServiceAsyncProvider: CallHandlerProvid
   static var serviceDescriptor: GRPCServiceDescriptor { get }
   var interceptors: Vurio_Dedup_AdjustmentsServiceServerInterceptorFactoryProtocol? { get }
 
+  /// The tools, mask sources and blend modes this server offers.
   func describeTools(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_ToolDescriptors
 
+  /// The photograph's saved edit and its history.
   func getAdjustments(
     request: Vurio_Dedup_AdjustmentsFileRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdjustmentDocumentResponse
 
-  /// Validates, stores, writes the sidecar (or spools it), invalidates the
-  /// file's cached renders and pushes a MediaReadyEvent "adjustments".
-  /// INVALID_ARGUMENT carries the tool's error text; NOT_FOUND = unregistered.
+  /// Checks and saves an edit, writes its sidecar file (or queues it while
+  /// the folder is unreachable), discards the photograph's cached renders
+  /// and sends a MediaReadyEvent "adjustments".
+  /// INVALID_ARGUMENT carries the refusing tool's message; NOT_FOUND: the
+  /// file is not in the library.
   func setAdjustments(
     request: Vurio_Dedup_SetAdjustmentsRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_SetAdjustmentsResponse
 
-  /// Per-location edits folder (default: the location itself).
+  /// The folder a media location's sidecar files are kept in. By default
+  /// it is the location itself.
   func getEditsRoot(
     request: Vurio_Dedup_EditsRootRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_EditsRootResponse
 
-  /// "" = back to the default. Existing sidecars are moved into the new
-  /// layout. Refused when another location uses or nests with the folder.
+  /// Changes that folder and moves the existing sidecars into it. Refused
+  /// when another location uses the folder, or when one lies inside the
+  /// other.
   func setEditsRoot(
     request: Vurio_Dedup_SetEditsRootRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_SetEditsRootResponse
 
-  /// CHAIN-1 (docs/todo_tool_chain.md §9.2): move through the photo's
-  /// persisted undo/redo history. `delta` steps relative to the current
-  /// index (-1 undo, +1 redo); `use_index` jumps to `index`. The step's
-  /// chain is committed like any edit (without appending a new step) and the
-  /// resulting document is returned. OUT_OF_RANGE when there is no such step.
+  /// Moves through the photograph's undo history. The chain of the step
+  /// moved to is saved like any edit, without adding a step, and the
+  /// resulting document is returned. OUT_OF_RANGE: there is no such step.
   func stepHistory(
     request: Vurio_Dedup_StepHistoryRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdjustmentDocumentResponse
 
-  /// CHAIN-7e: save / restore / rename / delete a named snapshot of the chain.
+  /// Saves, restores, renames or deletes a named snapshot of the chain,
+  /// kept beside the undo history.
   func snapshotHistory(
     request: Vurio_Dedup_SnapshotRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdjustmentDocumentResponse
 
-  /// CHAIN-5 (docs §9.3): detected-mask backends, models and cache.
+  /// The state of the detected-mask sources: backends, models and cache.
   func maskStatus(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_MaskStatusResponse
 
+  /// Deletes the cached detected masks and returns the state afterwards.
   func clearMaskCache(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_MaskStatusResponse
 
-  /// CHAIN-6 (docs §8): render the chain at full resolution and write a NEW
-  /// file into `folder`. The source is never touched; an existing name is
-  /// never reused (" (2)", " (3)"…); no sidecar, no embedded chain. Not
-  /// registered: a folder inside a location is seen by the ordinary scan.
-  /// INVALID_ARGUMENT: format/quality/folder; NOT_FOUND: unregistered or
-  /// missing file; PERMISSION_DENIED: folder not writable; INTERNAL: decode
-  /// or encode failed. A MediaReadyEvent "export" follows every attempt.
+  /// Renders the saved chain at full resolution and writes a NEW file into
+  /// `folder`. The source is never touched and an existing name is never
+  /// reused (" (2)", " (3)" are appended). The new file gets no sidecar and
+  /// is not added to the library by this call.
+  /// INVALID_ARGUMENT: format, quality or folder; NOT_FOUND: the file is
+  /// not in the library or is missing; PERMISSION_DENIED: the folder is not
+  /// writable; INTERNAL: decoding or encoding failed. A MediaReadyEvent
+  /// "export" follows every attempt.
   func exportRendered(
     request: Vurio_Dedup_ExportRequest,
     context: GRPCAsyncServerCallContext
@@ -9151,62 +9174,70 @@ internal enum Vurio_Dedup_AdjustmentsServiceServerMetadata {
     )
   }
 }
-/// ---------------------------------------------------------
-/// Recipes Service (CHAIN-3, docs/todo_tool_chain.md §7)
+/// Recipes: named chains that can be applied to any photograph.
 ///
-/// Named chains saved from a photo, validated at save, import and apply,
-/// applied to other photos, exported to and imported from
-/// `.vurio-recipes.json`. The client reads and writes the files; the server
-/// stays out of the user's folders.
-/// ---------------------------------------------------------
+/// A recipe is checked when it is saved, imported and applied. Recipes are
+/// exchanged as pipeline files (spec/pipeline/v1). The client reads and
+/// writes those files: the server takes and returns their text and stays
+/// out of the user's folders.
 ///
 /// To build a server, implement a class that conforms to this protocol.
 internal protocol Vurio_Dedup_RecipesServiceProvider: CallHandlerProvider {
   var interceptors: Vurio_Dedup_RecipesServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Every stored recipe, by name, archived ones included.
   func listRecipes(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_RecipeList>
 
-  /// INVALID_ARGUMENT: the chain was refused (message names the node);
-  /// ALREADY_EXISTS: the name is taken; NOT_FOUND: from_file_path has no edits.
+  /// Saves a chain as a new recipe.
+  /// INVALID_ARGUMENT: the chain was refused (the message names the step);
+  /// ALREADY_EXISTS: the name is taken; NOT_FOUND: `from_file_path` has no
+  /// edit.
   func saveRecipe(request: Vurio_Dedup_SaveRecipeRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_RecipeResponse>
 
+  /// Renames a recipe, changes its description or replaces its chain.
   func updateRecipe(request: Vurio_Dedup_UpdateRecipeRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_RecipeResponse>
 
-  /// Any recipe, starters included; a deleted starter is not offered again.
+  /// Deletes a recipe. A deleted starter recipe is not offered again.
   func deleteRecipe(request: Vurio_Dedup_RecipeIdRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_Empty>
 
-  /// Archive or restore: an archived recipe stays stored (and keeps its
-  /// name) but is left out of the viewer's catalogue.
+  /// Archives or restores a recipe. An archived recipe stays stored and
+  /// keeps its name, but clients leave it out of the list they offer.
   func setRecipeArchived(request: Vurio_Dedup_SetRecipeArchivedRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_RecipeResponse>
 
-  /// Compile + validate a chain, against a photo's base when file_path is set.
+  /// Checks a chain without saving anything; against a photograph when
+  /// `file_path` is set.
   func validateChain(request: Vurio_Dedup_ValidateChainRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ValidateChainResponse>
 
-  /// Commits the recipe onto the photo as one history step.
+  /// Applies a recipe to a photograph and saves the result as one history
+  /// step. Conditions are answered and driven values written for that
+  /// photograph first.
   func applyRecipe(request: Vurio_Dedup_ApplyRecipeRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetAdjustmentsResponse>
 
-  /// AUTO-1: measure the photo as it looks now and write the chain of tools
-  /// that corrects it, as one group named "Auto" (replacing the last one).
+  /// Measures the photograph as it looks now and saves the tools that
+  /// correct it, as one group named "Auto" that replaces the previous one.
   func autoEnhance(request: Vurio_Dedup_AdjustmentsFileRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetAdjustmentsResponse>
 
-  /// SPEC-1e (docs/todo_pipeline_spec.md): a step's condition, as the app
-  /// edits it. Checks the expression against the pipeline environment and,
-  /// when a file is given, answers it for that photograph. Also lists what
-  /// a condition can read, with the photograph's values. An empty
-  /// expression is not checked: the reply carries the fields alone.
+  /// Checks a condition and, when a file is given, answers it for that
+  /// photograph. Also lists what a condition can read, with the
+  /// photograph's values. An empty expression is not checked: the reply
+  /// carries the list alone.
   func checkCondition(request: Vurio_Dedup_CheckConditionRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CheckConditionResponse>
 
+  /// The text of a pipeline file holding the named recipes.
   func exportRecipes(request: Vurio_Dedup_RecipeIdsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_RecipesFile>
 
+  /// Stores the recipes in a pipeline file's text and reports what became
+  /// of each.
   func importRecipes(request: Vurio_Dedup_ImportRecipesRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ImportRecipesResult>
 
-  /// LOOK-4: the scene signals a driver may follow, with this photo's
-  /// values (an empty file_path returns the catalogue alone).
+  /// The scene signals a value may follow, with the photograph's readings.
+  /// An empty `file_path` returns the list without readings.
   func getSceneSignals(request: Vurio_Dedup_SceneSignalsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SceneSignalsResponse>
 
-  /// LOOK-5: the chain with every driven value written in for the photo.
-  /// SPEC-1: and every step and branch with a condition switched on or off
-  /// by its answer for the photo. Nothing is committed.
+  /// Makes a chain that comes from another photograph this photograph's:
+  /// every value that follows a signal is written for it, and every step
+  /// and branch with a condition is switched on or off by the condition's
+  /// answer. Nothing is saved.
   func resolveDrivers(request: Vurio_Dedup_ResolveDriversRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ResolveDriversResponse>
 }
 
@@ -9345,14 +9376,12 @@ extension Vurio_Dedup_RecipesServiceProvider {
   }
 }
 
-/// ---------------------------------------------------------
-/// Recipes Service (CHAIN-3, docs/todo_tool_chain.md §7)
+/// Recipes: named chains that can be applied to any photograph.
 ///
-/// Named chains saved from a photo, validated at save, import and apply,
-/// applied to other photos, exported to and imported from
-/// `.vurio-recipes.json`. The client reads and writes the files; the server
-/// stays out of the user's folders.
-/// ---------------------------------------------------------
+/// A recipe is checked when it is saved, imported and applied. Recipes are
+/// exchanged as pipeline files (spec/pipeline/v1). The client reads and
+/// writes those files: the server takes and returns their text and stays
+/// out of the user's folders.
 ///
 /// To implement a server, implement an object which conforms to this protocol.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -9360,85 +9389,95 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncProvider: CallHandlerProvider, 
   static var serviceDescriptor: GRPCServiceDescriptor { get }
   var interceptors: Vurio_Dedup_RecipesServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Every stored recipe, by name, archived ones included.
   func listRecipes(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_RecipeList
 
-  /// INVALID_ARGUMENT: the chain was refused (message names the node);
-  /// ALREADY_EXISTS: the name is taken; NOT_FOUND: from_file_path has no edits.
+  /// Saves a chain as a new recipe.
+  /// INVALID_ARGUMENT: the chain was refused (the message names the step);
+  /// ALREADY_EXISTS: the name is taken; NOT_FOUND: `from_file_path` has no
+  /// edit.
   func saveRecipe(
     request: Vurio_Dedup_SaveRecipeRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_RecipeResponse
 
+  /// Renames a recipe, changes its description or replaces its chain.
   func updateRecipe(
     request: Vurio_Dedup_UpdateRecipeRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_RecipeResponse
 
-  /// Any recipe, starters included; a deleted starter is not offered again.
+  /// Deletes a recipe. A deleted starter recipe is not offered again.
   func deleteRecipe(
     request: Vurio_Dedup_RecipeIdRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_Empty
 
-  /// Archive or restore: an archived recipe stays stored (and keeps its
-  /// name) but is left out of the viewer's catalogue.
+  /// Archives or restores a recipe. An archived recipe stays stored and
+  /// keeps its name, but clients leave it out of the list they offer.
   func setRecipeArchived(
     request: Vurio_Dedup_SetRecipeArchivedRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_RecipeResponse
 
-  /// Compile + validate a chain, against a photo's base when file_path is set.
+  /// Checks a chain without saving anything; against a photograph when
+  /// `file_path` is set.
   func validateChain(
     request: Vurio_Dedup_ValidateChainRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_ValidateChainResponse
 
-  /// Commits the recipe onto the photo as one history step.
+  /// Applies a recipe to a photograph and saves the result as one history
+  /// step. Conditions are answered and driven values written for that
+  /// photograph first.
   func applyRecipe(
     request: Vurio_Dedup_ApplyRecipeRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_SetAdjustmentsResponse
 
-  /// AUTO-1: measure the photo as it looks now and write the chain of tools
-  /// that corrects it, as one group named "Auto" (replacing the last one).
+  /// Measures the photograph as it looks now and saves the tools that
+  /// correct it, as one group named "Auto" that replaces the previous one.
   func autoEnhance(
     request: Vurio_Dedup_AdjustmentsFileRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_SetAdjustmentsResponse
 
-  /// SPEC-1e (docs/todo_pipeline_spec.md): a step's condition, as the app
-  /// edits it. Checks the expression against the pipeline environment and,
-  /// when a file is given, answers it for that photograph. Also lists what
-  /// a condition can read, with the photograph's values. An empty
-  /// expression is not checked: the reply carries the fields alone.
+  /// Checks a condition and, when a file is given, answers it for that
+  /// photograph. Also lists what a condition can read, with the
+  /// photograph's values. An empty expression is not checked: the reply
+  /// carries the list alone.
   func checkCondition(
     request: Vurio_Dedup_CheckConditionRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_CheckConditionResponse
 
+  /// The text of a pipeline file holding the named recipes.
   func exportRecipes(
     request: Vurio_Dedup_RecipeIdsRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_RecipesFile
 
+  /// Stores the recipes in a pipeline file's text and reports what became
+  /// of each.
   func importRecipes(
     request: Vurio_Dedup_ImportRecipesRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_ImportRecipesResult
 
-  /// LOOK-4: the scene signals a driver may follow, with this photo's
-  /// values (an empty file_path returns the catalogue alone).
+  /// The scene signals a value may follow, with the photograph's readings.
+  /// An empty `file_path` returns the list without readings.
   func getSceneSignals(
     request: Vurio_Dedup_SceneSignalsRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_SceneSignalsResponse
 
-  /// LOOK-5: the chain with every driven value written in for the photo.
-  /// SPEC-1: and every step and branch with a condition switched on or off
-  /// by its answer for the photo. Nothing is committed.
+  /// Makes a chain that comes from another photograph this photograph's:
+  /// every value that follows a signal is written for it, and every step
+  /// and branch with a condition is switched on or off by the condition's
+  /// answer. Nothing is saved.
   func resolveDrivers(
     request: Vurio_Dedup_ResolveDriversRequest,
     context: GRPCAsyncServerCallContext
@@ -9743,30 +9782,32 @@ internal enum Vurio_Dedup_RecipesServiceServerMetadata {
     )
   }
 }
-/// ---------------------------------------------------------
-/// Preview Service (CHAIN-1, docs/todo_tool_chain.md §5.4)
+/// The live preview of an edit in progress.
 ///
-/// The viewer's live preview. Every frame is rendered by the server's engine
-/// from the file's decoded working-size base, through the chain the client
-/// is editing (committed or not). One request in flight per client; the
-/// client sends the newest document when the previous frame returns.
-/// ---------------------------------------------------------
+/// Every frame is rendered by the server from the photograph's decoded
+/// working-size picture, through the document the client is editing,
+/// saved or not. A client keeps one request in flight and sends its newest
+/// document when the previous frame returns.
 ///
 /// To build a server, implement a class that conforms to this protocol.
 internal protocol Vurio_Dedup_PreviewServiceProvider: CallHandlerProvider {
   var interceptors: Vurio_Dedup_PreviewServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Renders one frame.
+  /// INVALID_ARGUMENT: the document was refused; NOT_FOUND: the file is not
+  /// in the library.
   func renderPreview(request: Vurio_Dedup_RenderPreviewRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_PreviewFrame>
 
-  /// Drop the file's render session (decoded base + node cache) early;
-  /// sessions also expire on their own.
+  /// Drops the photograph's render session (the decoded picture and the
+  /// cached steps) now. Sessions also expire on their own.
   func releasePreview(request: Vurio_Dedup_AdjustmentsFileRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_Empty>
 
-  /// The eyedropper (ToolDescriptor.pick_hint): the params node `node_id`
-  /// should take for a point picked on the image. The server reads the
-  /// colour ENTERING that node there and the node's tool solves for it.
-  /// INVALID_ARGUMENT carries the reason (no such node, no eyedropper, the
-  /// spot is too dark / clipped / outside the canvas); NOT_FOUND as above.
+  /// The eyedropper: the values a step should take for a point picked on
+  /// the picture. The server reads the colour ENTERING that step at the
+  /// point, and the step's tool works out the values.
+  /// INVALID_ARGUMENT carries the reason (no such step, the tool has no
+  /// eyedropper, the spot is too dark, clipped or outside the picture);
+  /// NOT_FOUND: the file is not in the library.
   func pickParams(request: Vurio_Dedup_PickParamsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_PickParamsResponse>
 }
 
@@ -9815,14 +9856,12 @@ extension Vurio_Dedup_PreviewServiceProvider {
   }
 }
 
-/// ---------------------------------------------------------
-/// Preview Service (CHAIN-1, docs/todo_tool_chain.md §5.4)
+/// The live preview of an edit in progress.
 ///
-/// The viewer's live preview. Every frame is rendered by the server's engine
-/// from the file's decoded working-size base, through the chain the client
-/// is editing (committed or not). One request in flight per client; the
-/// client sends the newest document when the previous frame returns.
-/// ---------------------------------------------------------
+/// Every frame is rendered by the server from the photograph's decoded
+/// working-size picture, through the document the client is editing,
+/// saved or not. A client keeps one request in flight and sends its newest
+/// document when the previous frame returns.
 ///
 /// To implement a server, implement an object which conforms to this protocol.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -9830,23 +9869,27 @@ internal protocol Vurio_Dedup_PreviewServiceAsyncProvider: CallHandlerProvider, 
   static var serviceDescriptor: GRPCServiceDescriptor { get }
   var interceptors: Vurio_Dedup_PreviewServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Renders one frame.
+  /// INVALID_ARGUMENT: the document was refused; NOT_FOUND: the file is not
+  /// in the library.
   func renderPreview(
     request: Vurio_Dedup_RenderPreviewRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_PreviewFrame
 
-  /// Drop the file's render session (decoded base + node cache) early;
-  /// sessions also expire on their own.
+  /// Drops the photograph's render session (the decoded picture and the
+  /// cached steps) now. Sessions also expire on their own.
   func releasePreview(
     request: Vurio_Dedup_AdjustmentsFileRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_Empty
 
-  /// The eyedropper (ToolDescriptor.pick_hint): the params node `node_id`
-  /// should take for a point picked on the image. The server reads the
-  /// colour ENTERING that node there and the node's tool solves for it.
-  /// INVALID_ARGUMENT carries the reason (no such node, no eyedropper, the
-  /// spot is too dark / clipped / outside the canvas); NOT_FOUND as above.
+  /// The eyedropper: the values a step should take for a point picked on
+  /// the picture. The server reads the colour ENTERING that step at the
+  /// point, and the step's tool works out the values.
+  /// INVALID_ARGUMENT carries the reason (no such step, the tool has no
+  /// eyedropper, the spot is too dark, clipped or outside the picture);
+  /// NOT_FOUND: the file is not in the library.
   func pickParams(
     request: Vurio_Dedup_PickParamsRequest,
     context: GRPCAsyncServerCallContext
