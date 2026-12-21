@@ -1,0 +1,232 @@
+#include "adjustments/pipeline_schema.hpp"
+
+#include "adjustments/blend.hpp"
+#include "adjustments/condition.hpp"
+#include "adjustments/drivers.hpp"
+#include "adjustments/masks.hpp"
+#include "adjustments/pipeline_graph.hpp"
+#include "adjustments/recipe_store.hpp"
+#include "adjustments/scene_signals.hpp"
+#include "adjustments/tool_registry.hpp"
+
+namespace MediaDedup::Adjustments::PipelineSchema
+{
+    namespace
+    {
+        using json = nlohmann::ordered_json;
+
+        json refTo(const std::string &name) { return json{{"$ref", "#/$defs/" + name}}; }
+
+        json paramSchema(const ParamSpec &p)
+        {
+            json s = json::object();
+            if (!p.label.empty())
+                s["title"] = p.label;
+            switch (p.kind)
+            {
+            case ParamSpec::Kind::Number:
+                s["type"] = "number";
+                s["minimum"] = p.min;
+                s["maximum"] = p.max;
+                s["default"] = p.def;
+                break;
+            case ParamSpec::Kind::Integer:
+                s["type"] = "integer";
+                s["minimum"] = static_cast<long long>(p.min);
+                s["maximum"] = static_cast<long long>(p.max);
+                s["default"] = static_cast<long long>(p.def);
+                break;
+            case ParamSpec::Kind::Enum:
+                s["enum"] = p.options;
+                s["default"] = p.default_option;
+                break;
+            case ParamSpec::Kind::Bool:
+                s["type"] = "boolean";
+                s["default"] = p.def != 0;
+                break;
+            case ParamSpec::Kind::Text:
+                s["type"] = "string";
+                s["default"] = p.default_option;
+                break;
+            case ParamSpec::Kind::Curve:
+                s["type"] = "array";
+                s["minItems"] = 2;
+                s["maxItems"] = ParamSpec::kCurveMaxPoints;
+                s["items"] = refTo("point");
+                break;
+            case ParamSpec::Kind::Strokes:
+                s["type"] = "array";
+                s["maxItems"] = ParamSpec::kStrokesMax;
+                s["items"] = json{{"type", "object"}};
+                break;
+            }
+            return s;
+        }
+
+        // `params` of a tool or a mask source: its parameters and a version.
+        json paramsSchema(const ToolDescriptor &d)
+        {
+            json properties = json::object();
+            properties["version"] = json{{"type", "integer"}, {"minimum", 1}, {"maximum", d.version}};
+            for (const ParamSpec &p : d.params)
+                properties[p.id] = paramSchema(p);
+            return json{{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
+        }
+
+        // `drivers` of a tool node: its numeric parameters, and the node's strength.
+        json driversSchema(const ToolDescriptor &d, bool strength)
+        {
+            json properties = json::object();
+            for (const ParamSpec &p : d.params)
+                if (p.kind == ParamSpec::Kind::Number || p.kind == ParamSpec::Kind::Integer)
+                    properties[p.id] = refTo("driver");
+            if (strength)
+                properties[Drivers::kStrength] = refTo("driver");
+            return json{{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
+        }
+
+        json toolNode(const ToolDescriptor &d)
+        {
+            const bool geometry = d.category == ToolCategory::Geometry;
+            json properties = json::object();
+            properties["id"] = refTo("id");
+            properties["tool"] = json{{"const", d.id}};
+            properties["enabled"] = json{{"type", "boolean"}, {"default", true}};
+            properties["when"] = refTo("condition");
+            properties["params"] = paramsSchema(d);
+            if (!geometry)
+            {
+                properties["strength"] = refTo("strength");
+                if (d.category == ToolCategory::Layer)
+                    properties["blend"] = refTo("blend");
+            }
+            properties["drivers"] = driversSchema(d, !geometry);
+            json s = json::object();
+            s["title"] = d.label;
+            s["description"] = std::string(categoryName(d.category)) + " tool" +
+                               (d.lane_allowed ? "" : "; not allowed in a branch");
+            s["type"] = "object";
+            s["required"] = json::array({"id", "tool"});
+            s["properties"] = properties;
+            return s;
+        }
+    }
+
+    nlohmann::ordered_json generate()
+    {
+        json defs = json::object();
+        defs["id"] = json{{"type", "string"},
+                          {"minLength", 1},
+                          {"not", json{{"enum", json::array({"in", "out"})}}},
+                          {"description", "Unique within the pipeline. Only says what connects to what."}};
+        defs["condition"] = json{
+            {"type", "string"},
+            {"description", std::string("A CEL expression that returns a bool, in the environment ") +
+                                ConditionEngine::kEnvironmentName +
+                                " (environment.yaml). When it is false for a photo the step is switched off."}};
+        defs["strength"] = json{{"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"default", 1}};
+        defs["blend"] = json{{"enum", Blend::modes()}, {"default", "normal"}};
+        defs["point"] = json{{"type", "array"},
+                             {"minItems", 2},
+                             {"maxItems", 2},
+                             {"items", json{{"type", "number"}}}};
+
+        json signal_ids = json::array();
+        for (const SignalSpec &spec : SceneSignals::catalogue())
+            signal_ids.push_back(spec.id);
+        defs["driver"] = json{
+            {"type", "object"},
+            {"description", "The value follows a scene signal: linear between the points, held outside them."},
+            {"required", json::array({"signal", "points"})},
+            {"properties",
+             json{{"signal", json{{"enum", signal_ids}}},
+                  {"points", json{{"type", "array"},
+                                  {"minItems", 1},
+                                  {"maxItems", Drivers::kMaxPoints},
+                                  {"items", refTo("point")}}}}},
+            {"additionalProperties", false}};
+
+        json components = json::array();
+        for (const MaskSource *source : MaskRegistry::instance().sources())
+        {
+            const ToolDescriptor &d = source->descriptor();
+            components.push_back(json{{"title", d.label},
+                                      {"type", "object"},
+                                      {"required", json::array({"source"})},
+                                      {"properties", json{{"source", json{{"const", d.id}}},
+                                                          {"version", json{{"type", "integer"}}},
+                                                          {"op", json{{"enum", json::array({"add", "subtract", "intersect"})}}},
+                                                          {"params", paramsSchema(d)}}}});
+        }
+        defs["mask"] = json{{"type", "object"},
+                            {"description", "Where a branch applies. No components: everywhere."},
+                            {"properties", json{{"components", json{{"type", "array"}, {"items", json{{"oneOf", components}}}}},
+                                                {"invert", json{{"type", "boolean"}, {"default", false}}},
+                                                {"feather", json{{"type", "number"}, {"minimum", 0}}}}}};
+
+        defs["merge_node"] = json{
+            {"title", "Merge"},
+            {"description", "Blends a branch (the \"layer\" input) onto the picture (the default input), through the mask."},
+            {"type", "object"},
+            {"required", json::array({"id", "merge"})},
+            {"properties",
+             json{{"id", refTo("id")},
+                  {"name", json{{"type", "string"}}},
+                  {"enabled", json{{"type", "boolean"}, {"default", true}}},
+                  {"when", refTo("condition")},
+                  {"mask", refTo("mask")},
+                  {"merge", json{{"type", "object"},
+                                 {"properties", json{{"blend", refTo("blend")}, {"strength", refTo("strength")}}},
+                                 {"additionalProperties", false}}},
+                  {"drivers", json{{"type", "object"},
+                                   {"properties", json{{Drivers::kStrength, refTo("driver")}}},
+                                   {"additionalProperties", false}}}}}};
+
+        json node_kinds = json::array();
+        for (const AdjustmentTool *tool : ToolRegistry::instance().tools())
+        {
+            const ToolDescriptor &d = tool->descriptor();
+            if (d.category == ToolCategory::Split || d.category == ToolCategory::Mask)
+                continue; // a split is written as edges; a mask belongs to a merge
+            defs["tool_" + d.id] = toolNode(d);
+            node_kinds.push_back(refTo("tool_" + d.id));
+        }
+        node_kinds.push_back(refTo("merge_node"));
+
+        defs["edge"] = json{
+            {"type", "object"},
+            {"required", json::array({"from", "to"})},
+            {"properties", json{{"from", json{{"type", "string"}, {"description", "A node id, or \"in\" for the picture coming in."}}},
+                                {"to", json{{"type", "string"}, {"description", "A node id, or \"out\"."}}},
+                                {"port", json{{"enum", json::array({PipelineGraph::kLayerPort, "base"})},
+                                              {"description", "\"layer\": the branch input of a merge. Left out: a node's one input, or a merge's base."}}}}},
+            {"additionalProperties", false}};
+
+        defs["pipeline"] = json{
+            {"type", "object"},
+            {"required", json::array({"name", "nodes", "edges"})},
+            {"properties", json{{"name", json{{"type", "string"}, {"minLength", 1}}},
+                                {"description", json{{"type", "string"}}},
+                                {"includes_geometry", json{{"type", "boolean"}}},
+                                {"created_at", json::object()},
+                                {"nodes", json{{"type", "array"}, {"items", json{{"oneOf", node_kinds}}}}},
+                                {"edges", json{{"type", "array"}, {"minItems", 1}, {"items", refTo("edge")}}}}}};
+
+        json schema = json::object();
+        schema["$schema"] = "https://json-schema.org/draft/2020-12/schema";
+        schema["$id"] = "urn:vurio:pipeline:v1";
+        schema["title"] = "Vurio pipeline file";
+        schema["description"] = "Generated from the tool registry by the Vurio server; do not edit. "
+                                "docs/todo_pipeline_spec.md describes the format and the wiring rules a "
+                                "schema cannot express.";
+        schema["type"] = "object";
+        schema["required"] = json::array({"format", "version", "pipelines"});
+        schema["properties"] = json{{"format", json{{"const", RecipeStore::kPipelineFormat}}},
+                                    {"version", json{{"const", RecipeStore::kPipelineVersion}}},
+                                    {"environment", json{{"const", ConditionEngine::kEnvironmentName}}},
+                                    {"exported_at", json{{"type", "string"}}},
+                                    {"pipelines", json{{"type", "array"}, {"items", refTo("pipeline")}}}};
+        schema["$defs"] = defs;
+        return schema;
+    }
+}

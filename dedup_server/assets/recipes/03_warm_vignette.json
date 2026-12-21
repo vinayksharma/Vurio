@@ -1,16 +1,19 @@
 {
-  "format": "vurio-recipes",
+  "format": "vurio-pipeline",
   "version": 1,
-  "recipes": [
+  "environment": "vurio.pipeline.v1",
+  "pipelines": [
     {
       "name": "Warm vignette",
       "description": "Warmer tones, soft dark edges.",
-      "chain": [
-        {"tool": "white_balance", "params": {"version": 2, "temperature": 0.07, "tint": 0.0}},
-        {
-          "tool": "vignette",
-          "params": {"version": 1, "amount": 0.4, "midpoint": 0.5, "roundness": 0.0, "feather": 0.5}
-        }
+      "nodes": [
+        {"id": "white_balance", "tool": "white_balance", "params": {"version": 2, "temperature": 0.07, "tint": 0.0}},
+        {"id": "vignette", "tool": "vignette", "params": {"version": 1, "amount": 0.4, "midpoint": 0.5, "roundness": 0.0, "feather": 0.5}}
+      ],
+      "edges": [
+        {"from": "in", "to": "white_balance"},
+        {"from": "white_balance", "to": "vignette"},
+        {"from": "vignette", "to": "out"}
       ]
     }
   ]

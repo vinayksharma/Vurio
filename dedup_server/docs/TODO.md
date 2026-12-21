@@ -13,13 +13,106 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
 
 ## Open
 
+- **SPEC-1 — a published specification for the processing pipeline.**
+  *Discussed 2026-12-18 (claude.ai chat "Vurio image pipeline layers").
+  Goal: the pipeline is expressed as a specification that people and AIs
+  can both read and check, and that can be shared across instances or
+  across completely different software stacks. Most users are expected to
+  have an AI write it. Decisions taken:*
+  - *Storage and interchange stay JSON, shaped as a node graph (`nodes[]`
+    plus `edges[]`): branch, split into layers, merge is a graph, not a
+    tree.*
+  - *Validation by JSON Schema generated from the node definitions, so an
+    editor can autocomplete and a typo fails at load, not at run time.*
+  - *Conditions are CEL (Common Expression Language) strings inside the
+    JSON, e.g. `"when": "layers.sky.clipped_pct > 2.0 && source.iso >= 3200"`.
+    Chosen because it needs no build step (parsed and type-checked at load),
+    reads plainly, cannot loop or have side effects, and has implementations
+    in several languages. No DSL of our own.*
+  - *A Vurio CEL environment spec is published beside the schema:
+    declarations (the variables `source`, `layers`, `group` and the custom
+    functions such as `mask_iou()`, `layer_stat()`), conformance vectors
+    (JSON cases, input → expected result) that any stack can run to prove
+    it agrees, and CEL standard library only plus the declared functions.*
+  - *Optional authoring layer (CUE or Pkl compiled down to JSON) only if
+    templates and reuse are needed; raised, not decided.*
+  *Spec: `docs/todo_pipeline_spec.md`. Decided 2026-12-20: the spec replaces
+  the recipe format only (a photo's saved edit and the engine are
+  unchanged; conditions are answered on apply, like drivers); CEL runs on
+  cel-cpp; drivers stay; the file is a flat `nodes` + `edges` graph.
+  Implemented 2026-12-20, not committed, not tried by the user: 1a CEL
+  engine, environment v1 and 26 conformance cases in `spec/pipeline/v1`;
+  1b the `vurio-pipeline` file format (export, import, starters) with its
+  wiring rules; 1c the generated JSON Schema; 1d `when` checked on save and
+  import and answered on apply. 1e the app: "Only if" on a step or
+  branch in the inspector (checked by the server, answered for the open
+  photo) and an IF mark in the chain list. Conditions are answered again when a
+  chain or tool is pasted onto another photo.*
+- **SPEC-2 — maintained specs for the API endpoints.**
+  *Asked for 2026-12-18 with SPEC-1. The API description should reference
+  the same JSON Schema as the pipeline graph, so pipeline schema, CEL
+  environment and API share one definition of the types. The chat suggested
+  OpenAPI; the API today is gRPC (`src/api/dedup.proto`), so the form is
+  open.*
+- **LAYER-1 — branch the image into layers, so conditions and tools can
+  apply to parts of the picture.**
+  *Discussed 2026-12-18. Today conditions see only the source and its
+  properties (ISO, camera model). Extend the branching tool to create
+  layers: sky, deep background, near background, subject, occlusions; the
+  user adds or removes layers to get as many branches as they want. Needs a
+  feasibility-and-limits check first. First look from the chat:*
+  - *Feasible: depth bands from a monocular depth model (sky needs its own
+    segmentation), subject from saliency or person/object segmentation,
+    occlusions from depth combined with the subject mask, user-defined
+    layers from a text-prompted segmenter.*
+  - *Limits: soft alpha mattes at hair and foliage or halos appear; layer
+    weights must sum to 1 at every pixel; blur, denoise and sharpen must
+    process with padding and mask only at merge; run models small and
+    upsample masks edge-aware against the full-resolution image; a
+    practical cap of about 5–8 layers.*
+  - *Once layers exist a branch can test its own layer's statistics ("if
+    the sky layer is clipped, recover highlights").*
+  *Open: a benchmark of depth, segmentation and matting on a 24 MP image on
+  both hardware targets (see LAYER-2).*
+- **LAYER-2 — use duplicate groups to check that layers were extracted
+  correctly.**
+  *Discussed 2026-12-18. Shots of the same scene should give about the same
+  layers, so a photo whose masks disagree with its group was probably
+  extracted wrong; the user can let the tool review groups. Checks: align
+  the group's photos, warp masks to a common frame and score overlap (IoU);
+  depth sanity (sky farthest, occlusions nearer than the subject); compare
+  embeddings of each layer's crop to catch swapped layers; low-confidence
+  pixels as hints for where to look. The perceptual hashes already computed
+  for dedup can key a mask cache so near-duplicates reuse a mask.*
+  *Hardware targets decided: Apple M3 and up, RTX 4070 and up; no CPU-only
+  tier. Suggested stack: export each model once to ONNX, run on Core ML on
+  the Mac and TensorRT (or ONNX Runtime CUDA) on the PC, FP16; a small
+  depth model (e.g. Depth Anything V2 Small), a light promptable segmenter
+  (SAM 2 tiny or MobileSAM) plus sky and subject models, a small matting
+  model, DINOv2 or SigLIP small for embeddings. The 4070's 12 GB is the
+  budget to plan against.*
+- **AUTO-1 — one-click enhance: an Auto button in the viewer's Chain header
+  measures the photo as it looks now and adds one "Auto" row of ordinary
+  tools (denoise, white balance, levels, contrast, saturation, sharpen),
+  each only when the photo needs it; pressing it again replaces the row.**
+  *Implemented 2026-12-20 on `feature/image_adjustments` (uncommitted when
+  written). Left open: tried only on a synthetic photo, so the thresholds in
+  `src/adjustments/auto_enhance.cpp` need tuning on real photographs, RAW
+  files and chains that already have edits; the multi-photo path was not
+  exercised. Not built: straighten/level (the server has no horizon
+  detection; the crop tool's auto-straighten runs in the client).*
+  No spec document; the design is the header of
+  `include/adjustments/auto_enhance.hpp`.
 - **CAT-1..5 — catalogues: a library is one folder (database, caches,
   imported photos), the app knows several, and dropping photos on the app
   imports (copies into `vurio/<day>/`) or links them.**
-  *Designed and implemented 2026-12-19 (CAT-1..5). Left open until the owner
-  has tried it: drag and drop, the delete confirmation and the "catalogue
-  could not be opened" alert were not exercised in the running app; a large
-  import shows no progress.*
+  *Designed and implemented 2026-12-19 (CAT-1..5), merged to main 2026-12-20
+  with the Catalogues card in Settings (one group per catalogue holding its
+  media locations) and a default catalogue (the one a launch opens). Left
+  open until the owner has tried it: drag and drop, the delete confirmation
+  and the "catalogue could not be opened" alert were not exercised in the
+  running app; a large import shows no progress; "already imported" is
+  judged within the day folder only.*
   Spec: [todo_catalogue.md](todo_catalogue.md).
 - **LOOK-1..6 — film looks built from generic tools and driven by the scene
   (800T as the reference): light tools, colour tools, the recipe, then
@@ -47,6 +140,64 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
   ragged right-hand gap or clips the strip instead of reflowing. They should
   track the container's width and re-lay out the tiles to fill it whenever the
   window size changes.
+
+- **OFFLINE-1 — disconnected media, the remaining parts: a volume watcher
+  that pushes availability changes, and a relink prompt when a drive comes
+  back at a new path.**
+  *Started 2026-06-11. Built: per-location availability from the mount table
+  (`MediaAvailability`), `is_available` on the group and day APIs, the
+  etched "Locate" mask on unavailable tiles, `LocateMissingFile`, eject and
+  restore skipping disconnected files (`skipped_unavailable`), remap
+  carrying `ejected_files_history`. Not built: (1) the mount-table
+  poll-and-diff watcher (every 3–5 s, debounced) pushing changes to the app,
+  so today a tile's state changes only on the next fetch; (2) on a new
+  volume, probe it against disconnected locations and offer to relink when
+  at least 80 % of a sample matches; (3) the same badges and Locate flow in
+  `web_ui`, if the web client is still a target (untouched since
+  2026-07).*
+  Decisions taken then: availability is per location and never a per-file
+  `stat` (a hung network mount must not block); a located file is accepted
+  on file-size match, with the remap's 80 % sibling sample as the real
+  guard. No spec document.
+- **VIDEO-1 — video support: scanning, frame extraction, thumbnails and the
+  day view for videos; faces in video come last.**
+  *Not designed. Videos were switched off on 2026-07-23 (photos only:
+  `media.video.*` false, the day view excludes them) and the server has no
+  frame-extraction machinery. Face recognition in video was deferred on
+  2026-08-24 as the tail of this program, not as face work.*
+- **RAW-LOOK — read the camera's own adjustments from a RAW file (film
+  simulation, in-camera tone settings) and offer them as a starting
+  chain.**
+  *Raised 2026-11-28 as a possible later task when FULLRES-1 decided that a
+  RAW is always developed from sensor data and never shown from its embedded
+  JPEG (Fuji bakes its adjustments into that JPEG). Not designed.*
+- **PORT-1 — Windows and Ubuntu builds.**
+  *Stated as the direction on 2026-09-06 (BROKER-1): the broker listens on
+  TCP loopback for that reason and each server's own endpoint is meant to
+  become `ipv4:host:port` where unix sockets are not available. Nothing
+  else is designed; the Apple-only parts today are the SwiftUI app, Vision
+  (face detection, subject mask) and CoreML execution.*
+
+### Deferred by decision
+
+Discussed and deliberately left out. Listed so that they are not proposed
+again without the reason.
+
+- **ADJ-3 — analysis on edited pixels.** CLIP, duplicate detection and faces
+  read the source pixels; an edit does not change what a photo matches.
+  Deferred 2026-10-03.
+  Spec: [todo_image_adjustments.md](todo_image_adjustments.md).
+- **AI denoise and upscale as chain nodes.** CHAIN-7h shipped them as
+  export-time finishing; an in-chain node was left for review if wanted
+  (2026-10-12).
+- **Face must-link and splitting a cluster.** FACE-3b built "not this
+  person" (cannot-link) only; with no split operation there is nothing for a
+  must-link to enforce (2026-08-24).
+- **Pet identity.** No local pet embedder; a pet's name falls through to
+  CLIP text search (2026-08-24).
+- **A vector index for faces (`vec_face_index`).** Clustering is by
+  in-memory centroids; the index waits for something that would read it
+  (2026-08-23).
 
 ## Done
 

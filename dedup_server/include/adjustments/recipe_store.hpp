@@ -27,8 +27,26 @@ namespace MediaDedup::Adjustments
     class RecipeStore
     {
     public:
+        // SPEC-1: what is exported and what the starters ship as — the
+        // published pipeline format, each recipe a flat node graph
+        // (pipeline_graph.hpp).
+        static constexpr const char *kPipelineFormat = "vurio-pipeline";
+        static constexpr int kPipelineVersion = 1;
+        // The format before it (each recipe a nested chain); still imported.
         static constexpr const char *kFileFormat = "vurio-recipes";
         static constexpr int kFileVersion = 1;
+
+        // One recipe as a file holds it, in either format, with its chain.
+        struct FileEntry
+        {
+            std::string name;
+            std::string description;
+            nlohmann::json chain; // null when `error` is set
+            std::string error;
+        };
+        // The recipes of a parsed file. False with `error` when the file is
+        // neither format, is from a newer build, or holds no recipe list.
+        static bool fileEntries(const nlohmann::json &file, std::vector<FileEntry> &entries, std::string &error);
 
         static RecipeStore &instance();
 
@@ -80,7 +98,7 @@ namespace MediaDedup::Adjustments
         AdjustmentStore::CommitResult apply(const std::string &file_path, const std::string &recipe_id, ApplyMode mode,
                                             int index);
 
-        // `.vurio-recipes.json` text for the ids (all when empty).
+        // Pipeline file text (kPipelineFormat) for the ids (all when empty).
         std::string exportJson(const std::vector<std::string> &ids) const;
 
         enum class ConflictPolicy { KeepBoth, Replace, Skip };

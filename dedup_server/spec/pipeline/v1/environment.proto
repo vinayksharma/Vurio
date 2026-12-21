@@ -1,0 +1,32 @@
+// Vurio pipeline specification, version 1: what a condition can read.
+//
+// A condition is a CEL expression (https://cel.dev) that returns a bool.
+// This file declares the types of the variables it may use; environment.yaml
+// names the variables. Both are part of the published specification:
+// another implementation loads them unchanged.
+//
+// A field marked `optional` may be absent for a photograph (a scan has no
+// ISO). Reading an absent field gives its zero value; test for it first
+// with has(), e.g.  has(source.iso) && source.iso >= 3200.
+syntax = "proto3";
+
+package vurio.pipeline.v1;
+
+// The photograph's file and what the camera recorded.
+message Source {
+  optional double iso = 1;             // 100, 3200
+  optional double shutter_seconds = 2; // 0.004 for 1/250
+  optional double aperture = 3;        // the f-number: 2.8
+  optional double focal_length_mm = 4;
+  optional string camera_make = 5;
+  optional string camera_model = 6;
+  optional string lens_model = 7;
+}
+
+// What the picture itself measures as, before any edit. Each is 0..1.
+message Scene {
+  double brightness = 1;   // 0 dark scene, 1 bright scene
+  double light_colour = 2; // 0 blue light, 0.5 neutral, 1 amber light
+  double noise = 3;        // 0 clean, 1 very noisy
+  double highlights = 4;   // 0 none clipped, 1 five percent or more clipped
+}

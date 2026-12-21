@@ -12,6 +12,7 @@
 
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/adjustment_store.hpp"
+#include "adjustments/conditions.hpp"
 #include "adjustments/drivers.hpp"
 #include "adjustments/recipe_store.hpp"
 #include "adjustments/scene_signals.hpp"
@@ -189,16 +190,21 @@ TEST_F(RecipeStoreTest, ExportImportRoundTripConflictsAndDedup)
     ASSERT_EQ(store.save("With crop", "", kRotateCropExposure, "", true).outcome, RecipeStore::Outcome::Ok);
     std::string text = store.exportJson({});
     json file = json::parse(text);
-    EXPECT_EQ(file["format"], "vurio-recipes");
+    // SPEC-1: the published pipeline format, each recipe a flat graph.
+    EXPECT_EQ(file["format"], "vurio-pipeline");
     EXPECT_EQ(file["version"], 1);
-    ASSERT_EQ(file["recipes"].size(), 2u);
-    EXPECT_EQ(file["recipes"][0]["name"], "Mono");
-    EXPECT_EQ(file["recipes"][0]["description"], "bw");
-    EXPECT_TRUE(file["recipes"][1]["includes_geometry"].get<bool>());
+    EXPECT_EQ(file["environment"], "vurio.pipeline.v1");
+    ASSERT_EQ(file["pipelines"].size(), 2u);
+    EXPECT_EQ(file["pipelines"][0]["name"], "Mono");
+    EXPECT_EQ(file["pipelines"][0]["description"], "bw");
+    EXPECT_EQ(file["pipelines"][0]["nodes"].size(), 1u);
+    EXPECT_EQ(file["pipelines"][0]["edges"].size(), 2u);
+    EXPECT_FALSE(file["pipelines"][0].contains("chain"));
+    EXPECT_TRUE(file["pipelines"][1]["includes_geometry"].get<bool>());
 
     // Export a subset.
     std::string mono_id = store.list()[0].id;
-    EXPECT_EQ(json::parse(store.exportJson({mono_id}))["recipes"].size(), 1u);
+    EXPECT_EQ(json::parse(store.exportJson({mono_id}))["pipelines"].size(), 1u);
 
     // Import into the same store: both already present by hash → skipped.
     auto skipped = store.importJson(text, RecipeStore::ConflictPolicy::Skip);
@@ -216,7 +222,8 @@ TEST_F(RecipeStoreTest, ExportImportRoundTripConflictsAndDedup)
     EXPECT_EQ(store.get(store.list()[1].id)->source, "imported");
 
     // Replace: a different chain under an existing name overwrites it.
-    json changed = file;
+    // Written in the format before SPEC-1, which still imports.
+    json changed = {{"format", "vurio-recipes"}, {"version", 1}};
     changed["recipes"] = json::array({{{"name", "Mono"}, {"description", "new"}, {"chain", json::parse(R"([{"tool":"gamma","params":{"version":1,"gamma":1.5}}])")}}});
     auto replaced = store.importJson(changed.dump(), RecipeStore::ConflictPolicy::Replace);
     EXPECT_EQ(replaced.replaced, 1);
@@ -226,7 +233,7 @@ TEST_F(RecipeStoreTest, ExportImportRoundTripConflictsAndDedup)
     EXPECT_EQ(json::parse(mono_now->chain)[0]["tool"], "gamma");
 
     // Invalid entries are reported, not stored; newer files are refused.
-    json bad = file;
+    json bad = {{"format", "vurio-recipes"}, {"version", 1}};
     bad["recipes"] = json::array({{{"name", "Broken"}, {"chain", json::parse(R"([{"tool":"exposure","params":{"version":1,"ev":50}}])")}},
                                   {{"chain", json::array()}}});
     auto broken = store.importJson(bad.dump(), RecipeStore::ConflictPolicy::KeepBoth);
@@ -299,6 +306,97 @@ TEST_F(RecipeStoreTest, ADrivenRecipeIsResolvedForThePhotoItIsAppliedTo)
     // EV 1.6 -> brightness 0.225 -> amount 0.5 - (0.025/0.6)·0.4
     EXPECT_NEAR(chain[0]["params"]["amount"].get<double>(), 0.4833, 2e-3);
     EXPECT_TRUE(chain[0].contains("drivers")) << "the photo's node still knows what it follows";
+}
+
+// SPEC-1: a step whose condition says no for the photo goes in switched off.
+TEST_F(RecipeStoreTest, AConditionIsAnsweredForThePhotoTheRecipeIsAppliedTo)
+{
+    auto &store = RecipeStore::instance();
+    const std::string conditional = R"([
+        {"tool":"denoise","params":{"version":1,"luminance":0.2,"color":0.2},"when":"source.iso >= 1600"},
+        {"tool":"grain","params":{"version":1,"amount":0.2},"when":"source.iso < 1600"},
+        {"tool":"split","lanes":[{"name":"Glow","when":"source.camera_model == 'X-T5'",
+            "mask":{"components":[{"source":"luminance","params":{"lo":0.0,"hi":0.35,"knee":0.3}}]},
+            "steps":[{"tool":"blur","params":{"version":1,"radius":0.01,"linear":true}}],
+            "merge":{"blend":"linear_add","strength":0.5}}]}])";
+    auto saved = store.save("Conditional", "", conditional, "", false);
+    ASSERT_EQ(saved.outcome, RecipeStore::Outcome::Ok) << saved.error;
+    EXPECT_NE(saved.recipe->chain.find("\"when\""), std::string::npos) << "the recipe keeps its conditions";
+    // The same steps acting at another time are another recipe.
+    json other = json::parse(conditional);
+    other[0]["when"] = "source.iso >= 6400";
+    EXPECT_NE(RecipeStore::contentHash(json::parse(conditional)), RecipeStore::contentHash(other));
+    // A condition that does not check is refused when the recipe is saved, naming the step.
+    auto refused = store.save("Typo", "", R"([{"tool":"grain","params":{"version":1,"amount":0.2},"when":"source.isoo > 100"}])", "", false);
+    EXPECT_EQ(refused.outcome, RecipeStore::Outcome::Invalid);
+    EXPECT_NE(refused.error.find("grain"), std::string::npos) << refused.error;
+    EXPECT_NE(refused.error.find("isoo"), std::string::npos) << refused.error;
+
+    Adjustments::SignalService::instance().configure(
+        [](const std::string &, int, Adjustments::Size &) { return cv::Mat(); },
+        [](const std::string &) {
+            Adjustments::SceneSignals::Exposure e;
+            e.iso = 3200;
+            e.shutter_seconds = 1.0 / 30;
+            e.aperture = 1.8;
+            return e;
+        });
+    Adjustments::Conditions::configure([](const std::string &) { return json{{"camera_model", "ILCE-7M4"}}; });
+    auto applied = store.apply(asset_, saved.recipe->id, RecipeStore::ApplyMode::Replace, 0);
+    Adjustments::Conditions::configure(nullptr);
+    Adjustments::SignalService::instance().reset();
+    ASSERT_EQ(applied.outcome, AdjustmentStore::Outcome::Ok) << applied.error;
+    json chain;
+    std::string error;
+    ASSERT_TRUE(RecipeStore::parseChain(AdjustmentStore::instance().documentJsonFor(asset_), chain, error)) << error;
+    ASSERT_EQ(chain.size(), 3u);
+    EXPECT_TRUE(chain[0].value("enabled", true)) << "ISO 3200: denoise runs";
+    EXPECT_FALSE(chain[1].value("enabled", true)) << "ISO 3200: grain is switched off";
+    EXPECT_EQ(chain[1]["when"], "source.iso < 1600") << "and still says why";
+    EXPECT_FALSE(chain[2]["lanes"][0].value("enabled", true)) << "another camera: the branch is switched off";
+
+    // The conditions travel in the file and come back.
+    json file = json::parse(store.exportJson({saved.recipe->id}));
+    ASSERT_EQ(file["pipelines"][0]["nodes"].size(), 4u);
+    EXPECT_EQ(file["pipelines"][0]["nodes"][3]["when"], "source.camera_model == 'X-T5'");
+    ASSERT_TRUE(store.remove(saved.recipe->id));
+    auto imported = store.importJson(file.dump(), RecipeStore::ConflictPolicy::Skip);
+    ASSERT_TRUE(imported.ok) << imported.error;
+    ASSERT_EQ(imported.imported, 1) << imported.outcomes[0].message;
+    EXPECT_EQ(store.list()[0].content_hash, saved.recipe->content_hash);
+}
+
+// SPEC-1: a parameter the tool does not have is refused on import, as the
+// schema refuses it; the engine would have ignored it without a word.
+TEST_F(RecipeStoreTest, ImportRefusesAParameterTheToolDoesNotHave)
+{
+    auto &store = RecipeStore::instance();
+    const auto file = [](const std::string &params, const std::string &mask_params = R"({"version":1})") {
+        return R"({"format":"vurio-pipeline","version":1,"pipelines":[{"name":"Typo","nodes":[
+            {"id":"g","tool":"grain","params":)" + params + R"(},
+            {"id":"k","tool":"bright_contrast","params":{"version":1,"contrast":0.1}},
+            {"id":"m","name":"Glow","merge":{"blend":"normal","strength":1},
+             "mask":{"components":[{"source":"full","params":)" + mask_params + R"(}]}}],
+            "edges":[{"from":"in","to":"g"},{"from":"g","to":"k"},{"from":"k","to":"m","port":"layer"},
+                     {"from":"g","to":"m"},{"from":"m","to":"out"}]}]})";
+    };
+    auto good = store.importJson(file(R"({"version":1,"amount":0.2})"), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_TRUE(good.ok) << good.error;
+    ASSERT_EQ(good.outcomes.size(), 1u);
+    EXPECT_EQ(good.outcomes[0].outcome, "imported") << good.outcomes[0].message;
+
+    auto typo = store.importJson(file(R"({"version":1,"amout":0.2})"), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_EQ(typo.outcomes.size(), 1u);
+    EXPECT_EQ(typo.outcomes[0].outcome, "error");
+    EXPECT_NE(typo.outcomes[0].message.find("'amout'"), std::string::npos) << typo.outcomes[0].message;
+    EXPECT_NE(typo.outcomes[0].message.find("Grain"), std::string::npos) << typo.outcomes[0].message;
+
+    auto mask = store.importJson(file(R"({"version":1,"amount":0.2})", R"({"version":1,"fether":0.1})"),
+                                 RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_EQ(mask.outcomes.size(), 1u);
+    EXPECT_EQ(mask.outcomes[0].outcome, "error");
+    EXPECT_NE(mask.outcomes[0].message.find("'fether'"), std::string::npos) << mask.outcomes[0].message;
+    EXPECT_NE(mask.outcomes[0].message.find("Glow"), std::string::npos) << mask.outcomes[0].message;
 }
 
 TEST_F(RecipeStoreTest, AnAppliedRecipeIsOneGroupOnThePhoto)

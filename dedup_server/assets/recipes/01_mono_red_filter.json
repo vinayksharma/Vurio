@@ -1,11 +1,18 @@
 {
-  "format": "vurio-recipes",
+  "format": "vurio-pipeline",
   "version": 1,
-  "recipes": [
+  "environment": "vurio.pipeline.v1",
+  "pipelines": [
     {
       "name": "Mono, red filter",
       "description": "Black and white through a red filter: darker skies, lighter skin.",
-      "chain": [{"tool": "monochrome", "params": {"version": 1, "preset": "red_filter"}}]
+      "nodes": [
+        {"id": "monochrome", "tool": "monochrome", "params": {"version": 1, "preset": "red_filter"}}
+      ],
+      "edges": [
+        {"from": "in", "to": "monochrome"},
+        {"from": "monochrome", "to": "out"}
+      ]
     }
   ]
 }

@@ -160,7 +160,7 @@ final class RecipesModel: ObservableObject {
         }
     }
 
-    /// The `.vurio-recipes.json` text for the ids (all when empty).
+    /// The pipeline file text (SPEC-1, `vurio-pipeline`) for the ids (all when empty).
     func exportText(ids: [String]) async -> String? {
         guard let client = VurioGrpcClient.shared.recipes else { return nil }
         do {
@@ -215,20 +215,50 @@ final class RecipesModel: ObservableObject {
         return response?.signals.map(SceneSignal.init) ?? []
     }
 
+    /// SPEC-1e: check a condition and answer it for a photo. An empty
+    /// expression only lists what a condition can read.
+    func checkCondition(_ expression: String, filePath: String?) async -> ConditionCheck {
+        guard let client = VurioGrpcClient.shared.recipes else { return ConditionCheck(error: "Not connected") }
+        do {
+            let r = try await client.checkCondition(Vurio_Dedup_CheckConditionRequest.with {
+                $0.expression = expression
+                if let filePath { $0.filePath = filePath }
+            })
+            return ConditionCheck(ok: r.ok, error: r.errorMessage, answer: r.answered ? r.answer : nil,
+                                  fields: r.fields.map {
+                                      ConditionField(path: $0.path, kind: $0.kind, optional: $0.optional,
+                                                     hasValue: $0.hasValue_p, valueText: $0.valueText)
+                                  })
+        } catch {
+            return ConditionCheck(error: Self.message(error))
+        }
+    }
+
     /// LOOK-5: the chain with every driven value written for this photo's
     /// scene. Nothing is committed. Nil with the reason when it is refused.
     func resolveDrivers(chainJSON: String, filePath: String) async -> (chain: ChainDocument?, error: String) {
-        guard let client = VurioGrpcClient.shared.recipes else { return (nil, "Not connected") }
+        let r = await resolveForPhoto(chainJSON: chainJSON, filePath: filePath)
+        return (r.chain, r.error)
+    }
+
+    /// LOOK-5 and SPEC-1: a chain from another photo made this photo's:
+    /// driven values written, and steps and branches switched by their
+    /// conditions. `unanswered` lists conditions with no answer here.
+    func resolveForPhoto(chainJSON: String, filePath: String) async
+        -> (chain: ChainDocument?, error: String, unanswered: [String]) {
+        guard let client = VurioGrpcClient.shared.recipes else { return (nil, "Not connected", []) }
         do {
             let r = try await client.resolveDrivers(Vurio_Dedup_ResolveDriversRequest.with {
                 $0.filePath = filePath
                 $0.chainJson = chainJSON
             })
-            guard r.ok else { return (nil, r.errorMessage) }
-            guard let chain = ChainDocument.parseChainText(r.chainJson) else { return (nil, "The server returned no chain") }
-            return (chain, "")
+            guard r.ok else { return (nil, r.errorMessage, []) }
+            guard let chain = ChainDocument.parseChainText(r.chainJson) else {
+                return (nil, "The server returned no chain", [])
+            }
+            return (chain, "", r.conditionErrors)
         } catch {
-            return (nil, Self.message(error))
+            return (nil, Self.message(error), [])
         }
     }
 
@@ -251,6 +281,19 @@ final class RecipesModel: ObservableObject {
         }
     }
 
+    /// AUTO-1: the server measures the photo and commits its Auto group.
+    func autoEnhance(_ filePath: String) async -> Vurio_Dedup_SetAdjustmentsResponse? {
+        guard let client = VurioGrpcClient.shared.recipes else { return nil }
+        do {
+            let r = try await client.autoEnhance(Vurio_Dedup_AdjustmentsFileRequest.with { $0.filePath = filePath })
+            lastError = nil
+            return r
+        } catch {
+            lastError = Self.message(error)
+            return nil
+        }
+    }
+
     // MARK: - Files (the client owns the user's folders)
 
     /// Ask for a destination and write the export there.
@@ -259,8 +302,8 @@ final class RecipesModel: ObservableObject {
         let panel = NSSavePanel()
         panel.title = ids.isEmpty ? "Export all recipes" : "Export \(ids.count) recipe\(ids.count == 1 ? "" : "s")"
         panel.nameFieldStringValue = ids.count == 1 && all.contains(where: { $0.id == ids[0] })
-            ? "\(all.first { $0.id == ids[0] }!.name).vurio-recipes.json"
-            : "recipes.vurio-recipes.json"
+            ? "\(all.first { $0.id == ids[0] }!.name).vurio-pipeline.json"
+            : "recipes.vurio-pipeline.json"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {

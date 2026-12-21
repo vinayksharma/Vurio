@@ -1,128 +1,53 @@
 {
-  "format": "vurio-recipes",
+  "format": "vurio-pipeline",
   "version": 1,
-  "recipes": [
+  "environment": "vurio.pipeline.v1",
+  "pipelines": [
     {
       "name": "Cine Tungsten 800",
       "description": "Tungsten cinema film at night: cool balance, teal shadows, grain, red halos around lights.",
-      "chain": [
-        {
-          "tool": "denoise",
-          "params": {"version": 1, "luminance": 0.0, "color": 0.0},
-          "drivers": {
-            "luminance": {"signal": "noise", "points": [[0.5, 0.0], [0.95, 0.2]]},
-            "color": {"signal": "noise", "points": [[0.5, 0.0], [0.95, 0.5]]}
-          }
-        },
-        {
-          "tool": "split",
-          "lanes": [
-            {
-              "name": "Halation",
-              "mask": {"components": [{"source": "luminance", "params": {"lo": 0.0, "hi": 0.35, "knee": 0.3}}]},
-              "steps": [
-                {
-                  "tool": "luma_key",
-                  "params": {
-                    "version": 1,
-                    "keep": "highlights",
-                    "key": "red",
-                    "threshold": 0.95,
-                    "softness": 0.04,
-                    "size_limit": 0.05
-                  }
-                },
-                {"tool": "blur", "params": {"version": 1, "radius": 0.008, "linear": true}},
-                {
-                  "tool": "exposure",
-                  "params": {"version": 1, "ev": 0.0},
-                  "drivers": {"ev": {"signal": "scene_brightness", "points": [[0.3, 1.0], [0.7, -1.5]]}}
-                },
-                {
-                  "tool": "color_filter",
-                  "params": {"version": 1, "hue": 22, "saturation": 1.0, "density": 1.0}
-                }
-              ],
-              "merge": {"blend": "linear_add", "strength": 0.8}
-            },
-            {
-              "name": "Halation, wide",
-              "mask": {"components": [{"source": "luminance", "params": {"lo": 0.0, "hi": 0.35, "knee": 0.3}}]},
-              "steps": [
-                {
-                  "tool": "luma_key",
-                  "params": {
-                    "version": 1,
-                    "keep": "highlights",
-                    "key": "red",
-                    "threshold": 0.95,
-                    "softness": 0.04,
-                    "size_limit": 0.05
-                  }
-                },
-                {"tool": "blur", "params": {"version": 1, "radius": 0.03, "linear": true}},
-                {
-                  "tool": "exposure",
-                  "params": {"version": 1, "ev": 0.0},
-                  "drivers": {"ev": {"signal": "scene_brightness", "points": [[0.3, 0.5], [0.7, -2.0]]}}
-                },
-                {
-                  "tool": "color_filter",
-                  "params": {"version": 1, "hue": 4, "saturation": 1.0, "density": 1.0}
-                }
-              ],
-              "merge": {"blend": "linear_add", "strength": 0.35}
-            }
-          ]
-        },
-        {
-          "tool": "white_balance",
-          "params": {"version": 2, "temperature": -0.1, "tint": 0.0},
-          "drivers": {"temperature": {"signal": "scene_brightness", "points": [[0.3, -0.04], [0.7, -0.12]]}}
-        },
-        {
-          "tool": "channel_mixer",
-          "params": {
-            "version": 1,
-            "red_r": 0.94,
-            "red_g": 0.06,
-            "red_b": 0.0,
-            "green_r": 0.04,
-            "green_g": 0.92,
-            "green_b": 0.04,
-            "blue_r": 0.0,
-            "blue_g": 0.06,
-            "blue_b": 0.94
-          }
-        },
-        {
-          "tool": "curves",
-          "params": {
-            "version": 1,
-            "rgb": [[0, 0.03], [0.25, 0.22], [0.5, 0.5], [0.75, 0.77], [1, 0.97]],
-            "blue": [[0, 0.03], [0.5, 0.5], [1, 0.98]]
-          }
-        },
-        {
-          "tool": "color_grade",
-          "params": {
-            "version": 1,
-            "shadows_hue": 195,
-            "shadows_amount": 0.1,
-            "highlights_hue": 40,
-            "highlights_amount": 0.08
-          }
-        },
-        {"tool": "hsl", "params": {"version": 1, "green_hue": 12, "green_sat": -0.15, "orange_sat": 0.05}},
-        {
-          "tool": "grain",
-          "params": {"version": 1, "amount": 0.25, "size": 0.0007, "color": 0.3},
-          "drivers": {"amount": {"signal": "scene_brightness", "points": [[0.25, 0.4], [0.75, 0.18]]}}
-        },
-        {
-          "tool": "vignette",
-          "params": {"version": 1, "amount": 0.15, "midpoint": 0.5, "roundness": 0.0, "feather": 0.5}
-        }
+      "nodes": [
+        {"id": "denoise", "tool": "denoise", "params": {"version": 1, "luminance": 0.0, "color": 0.0}, "drivers": {"luminance": {"signal": "noise", "points": [[0.5, 0.0], [0.95, 0.2]]}, "color": {"signal": "noise", "points": [[0.5, 0.0], [0.95, 0.5]]}}},
+        {"id": "luma_key", "tool": "luma_key", "params": {"version": 1, "keep": "highlights", "key": "red", "threshold": 0.95, "softness": 0.04, "size_limit": 0.05}},
+        {"id": "blur", "tool": "blur", "params": {"version": 1, "radius": 0.008, "linear": true}},
+        {"id": "exposure", "tool": "exposure", "params": {"version": 1, "ev": 0.0}, "drivers": {"ev": {"signal": "scene_brightness", "points": [[0.3, 1.0], [0.7, -1.5]]}}},
+        {"id": "color_filter", "tool": "color_filter", "params": {"version": 1, "hue": 22, "saturation": 1.0, "density": 1.0}},
+        {"id": "halation", "name": "Halation", "mask": {"components": [{"source": "luminance", "params": {"lo": 0.0, "hi": 0.35, "knee": 0.3}}]}, "merge": {"blend": "linear_add", "strength": 0.8}},
+        {"id": "luma_key_2", "tool": "luma_key", "params": {"version": 1, "keep": "highlights", "key": "red", "threshold": 0.95, "softness": 0.04, "size_limit": 0.05}},
+        {"id": "blur_2", "tool": "blur", "params": {"version": 1, "radius": 0.03, "linear": true}},
+        {"id": "exposure_2", "tool": "exposure", "params": {"version": 1, "ev": 0.0}, "drivers": {"ev": {"signal": "scene_brightness", "points": [[0.3, 0.5], [0.7, -2.0]]}}},
+        {"id": "color_filter_2", "tool": "color_filter", "params": {"version": 1, "hue": 4, "saturation": 1.0, "density": 1.0}},
+        {"id": "halation_wide", "name": "Halation, wide", "mask": {"components": [{"source": "luminance", "params": {"lo": 0.0, "hi": 0.35, "knee": 0.3}}]}, "merge": {"blend": "linear_add", "strength": 0.35}},
+        {"id": "white_balance", "tool": "white_balance", "params": {"version": 2, "temperature": -0.1, "tint": 0.0}, "drivers": {"temperature": {"signal": "scene_brightness", "points": [[0.3, -0.04], [0.7, -0.12]]}}},
+        {"id": "channel_mixer", "tool": "channel_mixer", "params": {"version": 1, "red_r": 0.94, "red_g": 0.06, "red_b": 0.0, "green_r": 0.04, "green_g": 0.92, "green_b": 0.04, "blue_r": 0.0, "blue_g": 0.06, "blue_b": 0.94}},
+        {"id": "curves", "tool": "curves", "params": {"version": 1, "rgb": [[0, 0.03], [0.25, 0.22], [0.5, 0.5], [0.75, 0.77], [1, 0.97]], "blue": [[0, 0.03], [0.5, 0.5], [1, 0.98]]}},
+        {"id": "color_grade", "tool": "color_grade", "params": {"version": 1, "shadows_hue": 195, "shadows_amount": 0.1, "highlights_hue": 40, "highlights_amount": 0.08}},
+        {"id": "hsl", "tool": "hsl", "params": {"version": 1, "green_hue": 12, "green_sat": -0.15, "orange_sat": 0.05}},
+        {"id": "grain", "tool": "grain", "params": {"version": 1, "amount": 0.25, "size": 0.0007, "color": 0.3}, "drivers": {"amount": {"signal": "scene_brightness", "points": [[0.25, 0.4], [0.75, 0.18]]}}},
+        {"id": "vignette", "tool": "vignette", "params": {"version": 1, "amount": 0.15, "midpoint": 0.5, "roundness": 0.0, "feather": 0.5}}
+      ],
+      "edges": [
+        {"from": "in", "to": "denoise"},
+        {"from": "denoise", "to": "luma_key"},
+        {"from": "luma_key", "to": "blur"},
+        {"from": "blur", "to": "exposure"},
+        {"from": "exposure", "to": "color_filter"},
+        {"from": "color_filter", "to": "halation", "port": "layer"},
+        {"from": "denoise", "to": "halation"},
+        {"from": "denoise", "to": "luma_key_2"},
+        {"from": "luma_key_2", "to": "blur_2"},
+        {"from": "blur_2", "to": "exposure_2"},
+        {"from": "exposure_2", "to": "color_filter_2"},
+        {"from": "color_filter_2", "to": "halation_wide", "port": "layer"},
+        {"from": "halation", "to": "halation_wide"},
+        {"from": "halation_wide", "to": "white_balance"},
+        {"from": "white_balance", "to": "channel_mixer"},
+        {"from": "channel_mixer", "to": "curves"},
+        {"from": "curves", "to": "color_grade"},
+        {"from": "color_grade", "to": "hsl"},
+        {"from": "hsl", "to": "grain"},
+        {"from": "grain", "to": "vignette"},
+        {"from": "vignette", "to": "out"}
       ]
     }
   ]

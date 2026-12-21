@@ -151,10 +151,13 @@ struct LaneWhenControls: View {
     let lane: Lane
     let hasImage: Bool
     @State private var customChosen = false
+    /// "If a condition holds" was picked and no condition is typed yet.
+    @State private var conditionChosen = false
 
     private var driver: Driver? { lane.strengthDriver }
     private var when: LaneWhen {
-        customChosen && driver != nil ? .custom : LaneWhen(driver: driver)
+        if driver == nil, lane.condition != nil || conditionChosen { return .condition }
+        return customChosen && driver != nil ? .custom : LaneWhen(driver: driver)
     }
     private var signal: SceneSignal? { driver.flatMap { model.signal($0.signal) } }
     private var span: Double { signal?.span ?? 1 }
@@ -171,7 +174,7 @@ struct LaneWhenControls: View {
                 .pickerStyle(.menu)
                 .frame(maxWidth: 150)
                 .disabled(!hasImage)
-                .help("Run the lane only in some scenes: its strength follows the photo")
+                .help("Run the lane only for some photos: its strength follows the scene, or a condition switches it")
             }
             if let driver {
                 if let ramp = driver.ramp {
@@ -196,8 +199,17 @@ struct LaneWhenControls: View {
                 }
                 DriverStrip(driver: driver, signal: signal, valueRange: 0...1)
             }
+            // SPEC-1e: also under a strength mode when the lane came with
+            // both (a file may carry both), so a condition is never hidden.
+            if when == .condition || lane.condition != nil {
+                ConditionEditor(model: model, itemID: lane.id, condition: lane.condition, enabled: lane.enabled,
+                                what: "branch", hasImage: hasImage, embedded: true)
+            }
         }
-        .onChange(of: lane.id) { _, _ in customChosen = false }
+        .onChange(of: lane.id) { _, _ in
+            customChosen = false
+            conditionChosen = false
+        }
     }
 
     @ViewBuilder
@@ -255,18 +267,30 @@ struct LaneWhenControls: View {
         // A preset keeps the softness of the brightness ramp it replaces.
         let softness = driver?.signal == LaneWhen.brightness ? (driver?.ramp?.width ?? LaneWhen.defaultSoftness)
                                                              : LaneWhen.defaultSoftness
+        // Leaving the condition mode takes the condition away with the same
+        // history step that sets the new mode.
+        let leavingCondition = when == .condition && lane.condition != nil
+        func apply(_ d: Driver?, _ label: String) {
+            if leavingCondition { model.removeCondition(lane.id, laneDriver: .some(d), label: label) }
+            else { set(d, label, interactive: false) }
+        }
+        conditionChosen = false
         switch next {
         case .always:
             customChosen = false
-            set(nil, "\(lane.name) always", interactive: false)
+            apply(nil, "\(lane.name) always")
         case .dark, .bright:
             customChosen = false
-            set(next.preset(softness: softness, onValue: on), "\(lane.name) \(next.label.lowercased())", interactive: false)
+            apply(next.preset(softness: softness, onValue: on), "\(lane.name) \(next.label.lowercased())")
         case .custom:
             customChosen = true
             if driver == nil {
-                set(LaneWhen.dark.preset(softness: softness, onValue: on), "\(lane.name) custom", interactive: false)
+                apply(LaneWhen.dark.preset(softness: softness, onValue: on), "\(lane.name) custom")
             }
+        case .condition:
+            customChosen = false
+            conditionChosen = true
+            if driver != nil { set(nil, "\(lane.name) by condition", interactive: false) }
         }
     }
 

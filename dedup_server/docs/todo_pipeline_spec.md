@@ -1,0 +1,267 @@
+# SPEC-1 — A published specification for the processing pipeline
+
+Discussed 2026-12-18, built 2026-12-20 except the app's part. Status per part is in §6.
+
+## 1. What this is for
+
+A Vurio pipeline (today: a recipe) becomes a document with a published
+specification, so that:
+
+- a person or an AI can write one and know before running it that it is
+  well formed;
+- a person can read what an AI wrote, and the other way round;
+- another instance, or a different program altogether, reads the same file
+  and gives the same answers.
+
+Most pipelines are expected to be written by an AI and checked by a person.
+
+## 2. Decisions
+
+| # | Decision | Taken |
+|---|---|---|
+| 1 | The pipeline stays JSON, shaped as a node graph (`nodes[]` + `edges[]`) | 2026-12-18 |
+| 2 | Validation by JSON Schema generated from the tool definitions | 2026-12-18 |
+| 3 | Conditions are CEL expressions; no language of our own | 2026-12-18 |
+| 4 | A CEL environment specification is published with conformance cases | 2026-12-18 |
+| 5 | The spec replaces the **recipe** format. A photo's saved edit, the render engine, caches and undo are unchanged: conditions are evaluated when a pipeline is applied to a photo, as drivers are | 2026-12-20 |
+| 6 | CEL is evaluated by cel-cpp, Google's reference implementation | 2026-12-20 |
+| 7 | Drivers stay as they are and become part of the spec; CEL is for yes/no conditions (`when`) | 2026-12-20 |
+
+Raised and not decided: an authoring layer (CUE or Pkl compiled to JSON) for
+templates and reuse.
+
+## 3. The published files
+
+`dedup_server/spec/pipeline/v1/`:
+
+| File | What it is |
+|---|---|
+| `environment.yaml` | The CEL environment: the variables a condition may use. A standard CEL environment file; cel-go, cel-java and cel-cpp load it as it is |
+| `environment.proto` | The types of those variables |
+| `conformance.json` | Cases: a condition, the values it is given, the answer every implementation must give |
+| `pipeline.schema.json` | JSON Schema of a pipeline file, generated from the tool definitions (§5b) |
+| `examples/adaptive_develop.vurio-pipeline.json` | A worked example: 21 nodes, two forks of two branches each, 10 conditions, 10 driven values. `PipelineTest.TheAdaptiveDevelopExampleImportsAndAdaptsToThePhoto` imports it and checks what it decides for a night street, a daylight portrait and a scan |
+
+A version folder is never edited in a way that changes an answer; a change
+of that kind is `v2`.
+
+## 4. Conditions (SPEC-1a, implemented)
+
+A condition is a CEL expression that returns a bool.
+
+### 4.1 Environment `vurio.pipeline.v1`
+
+| Variable | Fields |
+|---|---|
+| `source` | `iso`, `shutter_seconds`, `aperture`, `focal_length_mm` (numbers); `camera_make`, `camera_model`, `lens_model` (text). All may be absent |
+| `scene` | `brightness`, `light_colour`, `noise`, `highlights`: each 0..1, measured from the picture before any edit (LOOK-4) |
+
+`layers` and `group` (LAYER-1, LAYER-2) are not in v1: nothing computes
+them yet.
+
+Rules every implementation follows:
+
+1. CEL standard library only. No extensions, no custom functions in v1.
+2. A condition that does not parse, uses an undeclared variable or field,
+   mixes types, or does not return a bool is **rejected when the pipeline
+   is loaded**, with the position in the expression.
+3. An absent field reads as its zero value (0, empty text). `has(source.iso)`
+   tests for it.
+4. A number may be ordered (`<`, `<=`, `>`, `>=`) against a literal of the
+   other numeric kind: `source.iso >= 3200` is valid. Equality is not
+   relaxed: `source.iso == 3200.0`. (cel-cpp: `enable_cross_numeric_comparisons`;
+   cel-go: `cel.CrossTypeNumericComparisons(true)`.)
+5. A condition that fails while running (division by zero) has no answer;
+   the pipeline reports the error and treats the condition as false.
+
+### 4.2 Conformance cases
+
+`conformance.json` holds 26 cases as `{name, when, bindings, expect}`,
+where `expect` is `true`, `false`, or `"rejected"`. The server's unit test
+`ConditionTest.EveryConformanceCaseGivesThePublishedAnswer` runs them. An
+implementation in another stack runs the same file.
+
+### 4.3 In the server
+
+- `ConditionEngine` (`include/adjustments/condition.hpp`): `check(expression)`
+  and `evaluate(expression, bindings)`. It loads the same `environment.yaml`
+  that is published (compiled into the binary), in strict mode.
+- cel-cpp has no CMake build. `cmake/cel.cmake` is one: sources fetched at a
+  pinned commit, 183 of its files compiled, the ANTLR-generated parser
+  committed under `third_party/cel/`. New Homebrew dependency:
+  `antlr4-cpp-runtime`. `third_party/cel/README.md` says how to move the pin.
+- Cost: about 30 s more on a clean build (10 cores).
+
+## 5. The pipeline file (SPEC-1b, implemented)
+
+Format `vurio-pipeline` version 1 is what the app exports, what it
+imports, and what the starter recipes in `assets/recipes/` are written in.
+Files in the format before it (`vurio-recipes`, a nested chain per recipe)
+still import.
+
+```json
+{
+  "format": "vurio-pipeline",
+  "version": 1,
+  "environment": "vurio.pipeline.v1",
+  "pipelines": [
+    {
+      "name": "Night halation",
+      "description": "Red glow around lights, only when there are bright lights.",
+      "nodes": [
+        {"id": "denoise", "tool": "denoise", "params": {"version": 1, "luminance": 0.2, "color": 0.4},
+         "when": "scene.noise > 0.5"},
+        {"id": "key",  "tool": "luma_key", "params": {"version": 1, "keep": "highlights", "threshold": 0.95}},
+        {"id": "glow", "tool": "blur", "params": {"version": 1, "radius": 0.008, "linear": true}},
+        {"id": "halation", "name": "Halation", "merge": {"blend": "linear_add", "strength": 0.8},
+         "mask": {"components": [{"source": "luminance", "params": {"lo": 0.0, "hi": 0.35}}]},
+         "when": "scene.highlights > 0.05"},
+        {"id": "grain", "tool": "grain", "params": {"version": 1, "amount": 0.25},
+         "drivers": {"amount": {"signal": "scene_brightness", "points": [[0.25, 0.4], [0.75, 0.18]]}}}
+      ],
+      "edges": [
+        {"from": "in", "to": "denoise"},
+        {"from": "denoise", "to": "key"},
+        {"from": "key", "to": "glow"},
+        {"from": "glow", "to": "halation", "port": "layer"},
+        {"from": "denoise", "to": "halation"},
+        {"from": "halation", "to": "grain"},
+        {"from": "grain", "to": "out"}
+      ]
+    }
+  ]
+}
+```
+
+- **Tool node**: one input, one output. `tool`, `params`, and optionally
+  `blend`, `strength`, `enabled`, `drivers`, `when`.
+- **Merge node**: two inputs, the default one (the base) and `layer`, with
+  `merge` (blend, strength), `mask`, and optionally `name`, `enabled`,
+  `drivers`, `when`. A branch is the line of steps from the node it forks at
+  to a merge's `layer` port.
+- `in` and `out` are the picture coming in and going out.
+- **Ids** only say what connects to what. On import every step gets an id
+  of its own, so a file may use readable ones (`denoise`, `halation`).
+- **`when`** false for a photo: a tool node is switched off; a merge node
+  is switched off, which skips its whole branch.
+
+### 5.1 What the engine can run
+
+The graph form can describe more than the engine renders (§3.3 of
+`todo_tool_chain.md`: lanes fork from one image and merge back in order).
+`PipelineGraph::toChain` accepts a pipeline only if:
+
+1. every node has a unique id and is a tool node or a merge node; every
+   edge joins known nodes; every input has exactly one edge; one edge
+   reaches `out`; every node leads to `out`; there is no cycle;
+2. a step's picture goes on to one step, or forks into branches that are
+   merged back: no node is used in two places;
+3. a merge's branch forks from the step its base comes from (through any
+   merges of the same fork before it): a branch cannot read the picture
+   after another step, or from another branch.
+
+Anything else is refused with the node id and the reason. The chain
+validation that already existed then applies: tool limits, no geometry in
+a branch, nesting at most 3 deep.
+
+Under these rules a pipeline converts to the chain the engine and the
+database use (a fork and its merges ⇄ a split node with lanes) and back
+without loss. One difference: a split has an on/off switch of its own and
+the graph has no split, so a switched-off split is written as each of its
+merges switched off.
+
+### 5.2 Applying a pipeline to a photo
+
+Unchanged from recipes except for `when`: the server answers each
+condition once for the photo, then resolves drivers. A step or branch
+whose answer is no is added **switched off**, with its condition kept. The
+saved edit holds plain values, as today, and its render revision does not
+depend on `when`.
+
+Where the values come from: `scene` and the exposure in `source` from the
+scene signals (LOOK-4); focal length, camera make and model, and lens from
+the library's EXIF columns.
+
+A recipe's identity (its content hash) includes its conditions, as it
+includes its drivers. The four starters hash as they did in the old format,
+so an existing library sees no change.
+
+## 5b. The schema (SPEC-1c, implemented)
+
+`spec/pipeline/v1/pipeline.schema.json` (JSON Schema 2020-12) is generated
+by `PipelineSchema::generate()` from the tool registry, the mask sources,
+the blend modes and the signal list: every tool, every parameter with its
+type, limits and default, which parameters a driver may follow. The unit
+test `PipelineTest.TheCommittedSchemaIsWhatTheRegistryGenerates` fails when
+the committed file and the registry differ; run it once with
+`VURIO_UPDATE_SPEC=1` to rewrite the file after changing a tool.
+
+- The schema refuses a parameter the tool does not have, and so does
+  import (`RecipeStore::fileEntries`), naming the step and the parameter:
+  the engine would ignore it, so a misspelt name would import and do
+  nothing. Import checks `params` written for the tool's current version
+  (and a mask source's likewise); an older version is left to the tool's
+  migration, where the schema is still the stricter of the two. A saved
+  edit is not checked this way: one written by a newer build keeps the
+  keys this build does not know.
+- The wiring rules (§5.1) and the conditions cannot be expressed in JSON
+  Schema. The server checks those on import.
+- Checked once by hand with a validator (Python `jsonschema`): the four
+  starters pass; a misspelt tool, a misspelt or out-of-range parameter, an
+  unknown blend, signal, mask source or port are each refused. The server
+  itself has no schema validator.
+
+## 6. Parts
+
+| Part | What | Status |
+|---|---|---|
+| SPEC-1a | CEL engine in the server, environment v1, conformance cases | Implemented 2026-12-20 |
+| SPEC-1b | Pipeline file format, its wiring rules, conversion to and from the chain; export, import and starters use it | Implemented 2026-12-20 |
+| SPEC-1c | `pipeline.schema.json` generated from the tool registry, committed, with a test that fails when the two drift | Implemented 2026-12-20 |
+| SPEC-1d | `when` end to end in the server: checked on save and import, answered on apply | Implemented 2026-12-20 |
+| SPEC-1e | App: a step's or branch's condition shown, added, edited and removed in the inspector; exports named `.vurio-pipeline.json` | Implemented 2026-12-20 |
+
+### 6.1 The app (SPEC-1e)
+
+- **Inspector.** A step has an "Only if" row; a branch has the same field
+  under its "When" control (below). "Add
+  condition" opens a text field; Return checks the text with the server
+  and saves it only if it checks, otherwise the checker's message is shown
+  under the field and nothing is saved. A list button inserts one of the
+  values a condition can read, each shown with the open photo's value.
+- **Answer.** Under the field: true or false for the open photo. Saving a
+  condition switches the step on or off to match its answer, as applying a
+  recipe would. When the two later disagree (the eye was pressed), the row
+  says so and offers "Switch on" / "Switch off".
+- **Chain list.** A step or branch with a condition carries an "IF" mark;
+  its tooltip is the condition.
+- **A split has no condition**: in the file a split does not exist, only
+  its branches' merges do.
+- **Removing a condition** switches the step or branch back on when the
+  condition is what had it off (it is off and the answer for the open
+  photo is no). One muted by hand, or off with no answer, stays as it is.
+- **A branch has one control, "When".** Its modes are Always, In dark
+  scenes, In bright scenes, Custom (the strength follows a scene signal,
+  LOOK-6) and "If a condition holds" (SPEC-1's `when`). Picking the
+  condition mode drops the strength driver; leaving it drops the condition
+  in the same history step. A branch that arrives from a file with both
+  shows the strength mode and the condition field under it. "When" sits
+  outside the branch's other controls, which are disabled while it is off.
+- **Carried to another photo.** Pasting a chain or a tool, and the test
+  strip, send the chain through `ResolveDrivers`, which now also answers
+  its conditions for the photo it lands on (`Conditions::answer`): each
+  step and branch with a condition is switched on or off by the answer,
+  both ways, since the on/off it arrives with belongs to the photo it was
+  copied from. A step without a condition keeps its mute. A condition with
+  no answer leaves its step as copied and the app says so. Pasting a
+  tool's settings onto a tool of the same kind takes the on/off too when
+  the copied tool has a condition.
+- **Server.** `CheckCondition(expression, file_path)` checks, answers for
+  the photo, and lists `ConditionEngine::fields()` with the photo's values.
+
+## 7. Open
+
+- `source` in v1 has no file facts (width, height, RAW or not, capture
+  time). Add them when a pipeline needs one.
+- An authoring layer (CUE or Pkl) for templates and reuse: raised, not
+  decided.

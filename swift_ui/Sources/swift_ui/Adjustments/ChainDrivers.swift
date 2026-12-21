@@ -125,7 +125,9 @@ struct Driver: Equatable {
 
 /// A lane's "When": the presets are ramps on the scene's brightness.
 enum LaneWhen: String, CaseIterable, Identifiable {
-    case always, dark, bright, custom
+    /// `condition` is SPEC-1's "when" on the lane: a yes/no expression that
+    /// switches the lane, where the others ramp its strength.
+    case always, dark, bright, custom, condition
 
     static let brightness = "scene_brightness"
     static let darkCentre = 0.45
@@ -142,6 +144,7 @@ enum LaneWhen: String, CaseIterable, Identifiable {
         case .dark: return "In dark scenes"
         case .bright: return "In bright scenes"
         case .custom: return "Custom"
+        case .condition: return "If a condition holds"
         }
     }
 
@@ -157,7 +160,7 @@ enum LaneWhen: String, CaseIterable, Identifiable {
     /// The preset's driver (nil for Always; Custom has no shape of its own).
     func preset(softness: Double, onValue: Double) -> Driver? {
         switch self {
-        case .always, .custom: return nil
+        case .always, .custom, .condition: return nil
         case .dark:
             return Driver(signal: Self.brightness,
                           ramp: .init(centre: Self.darkCentre, width: softness, onValue: onValue, activeLow: true))

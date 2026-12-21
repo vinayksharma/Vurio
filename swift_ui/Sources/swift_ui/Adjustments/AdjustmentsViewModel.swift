@@ -651,21 +651,87 @@ final class AdjustmentsViewModel: ObservableObject {
         chainChanged(label: "\(label) follows nothing")
     }
 
+    // MARK: - Conditions (SPEC-1e)
+
+    /// Set, change or remove the condition on a step or a branch. `answer`
+    /// is the condition's answer for this photo when the server gave one:
+    /// the step is switched on or off to match, as it would be had a
+    /// recipe carrying the condition been applied. One history step.
+    func setCondition(_ id: String, _ condition: String?, answer: Bool?) {
+        guard !isFullResPending else { return }
+        document = currentDocument()
+        if document.lane(id) != nil {
+            document.updateLane(id) {
+                $0.setCondition(condition)
+                if let answer { $0.enabled = answer }
+            }
+        } else if document.node(id) != nil {
+            document.update(id) {
+                $0.setCondition(condition)
+                if let answer { $0.enabled = answer }
+            }
+        } else {
+            return
+        }
+        chainChanged(label: condition == nil ? "Remove condition" : "Set condition")
+    }
+
+    /// Take the condition off a step or a branch. If the condition is what
+    /// had it switched off (it is off and the answer for this photo is no),
+    /// it comes back on; one muted by hand stays muted. `laneDriver`, for a
+    /// branch whose "When" changes mode, sets what its strength follows in
+    /// the same history step.
+    func removeCondition(_ id: String, laneDriver: Driver?? = nil, label: String? = nil) {
+        guard !isFullResPending else { return }
+        let isLane = document.lane(id) != nil
+        guard let condition = isLane ? document.lane(id)?.lane.condition : document.node(id)?.condition else { return }
+        let path = filePath
+        Task {
+            let check = await RecipesModel.shared.checkCondition(condition, filePath: path)
+            guard filePath == path, !isFullResPending else { return }
+            let heldOff = check.answer == false
+            document = currentDocument()
+            if isLane {
+                guard let lane = document.lane(id)?.lane, lane.condition == condition else { return }
+                let readings = signalReadings
+                document.updateLane(id) { l in
+                    l.setCondition(nil)
+                    if heldOff { l.enabled = true }
+                    if let driver = laneDriver { Self.follow(&l, driver, was: lane, readings: readings) }
+                }
+            } else {
+                guard document.node(id)?.condition == condition else { return }
+                document.update(id) {
+                    $0.setCondition(nil)
+                    if heldOff { $0.enabled = true }
+                }
+            }
+            chainChanged(label: label ?? "Remove condition")
+        }
+    }
+
+    /// Switch a step or branch to what its condition answers for this photo.
+    func setConditionedEnabled(_ id: String, _ enabled: Bool) {
+        if document.lane(id) != nil { setLaneEnabled(id, enabled) } else { setNodeEnabled(id, enabled) }
+    }
+
     /// A lane's "When": what its merge strength follows. The strength takes
     /// the value the driver gives on this photo; without a driver it goes
     /// back to the strength the lane had when on.
     func setLaneDriver(_ laneID: String, _ driver: Driver?, label: String, interactive: Bool = false) {
         guard let lane = document.lane(laneID)?.lane else { return }
         let readings = signalReadings
-        document.updateLane(laneID) { l in
-            l.strengthDriver = driver
-            if let driver {
-                if let reading = readings?[driver.signal] { l.strength = min(max(driver.evaluate(reading), 0), 1) }
-            } else if let on = lane.strengthDriver?.ramp?.onValue {
-                l.strength = on
-            }
-        }
+        document.updateLane(laneID) { l in Self.follow(&l, driver, was: lane, readings: readings) }
         paramChanged(nodeID: laneID, label: label, interactive: interactive)
+    }
+
+    private static func follow(_ l: inout Lane, _ driver: Driver?, was lane: Lane, readings: [String: Double]?) {
+        l.strengthDriver = driver
+        if let driver {
+            if let reading = readings?[driver.signal] { l.strength = min(max(driver.evaluate(reading), 0), 1) }
+        } else if let on = lane.strengthDriver?.ramp?.onValue {
+            l.strength = on
+        }
     }
 
     /// The chain on photos across the range of `signalID` (default: the
@@ -2029,6 +2095,56 @@ final class AdjustmentsViewModel: ObservableObject {
         ])
     }
 
+    // MARK: - AUTO-1: one-click enhance
+
+    @Published private(set) var isAutoRunning = false
+
+    /// Auto: the server measures the photo as it looks now and adds the
+    /// tools that correct it, as one "Auto" row. Pressing it again replaces
+    /// that row. With a strip selection, every selected photo gets its own.
+    func applyAuto() {
+        guard !isFullResPending, !isAutoRunning else { return }
+        Task {
+            isAutoRunning = true
+            defer { isAutoRunning = false }
+            await flushPendingCommit()
+            if isCropEditing { exitCropEditing() }
+            guard let open = filePath else { return }
+            let targets = isBatch ? batchTargets : [open]
+            var failed: [String] = []
+            for path in targets {
+                guard let response = await RecipesModel.shared.autoEnhance(path) else {
+                    failed.append(URL(fileURLWithPath: path).lastPathComponent)
+                    continue
+                }
+                if path == filePath {
+                    await reloadDocument()
+                    if let row = document.groups.first(where: { $0.id.hasPrefix(ChainGroup.autoPrefix) }) {
+                        selectedNodeID = row.id
+                    }
+                }
+                NotificationCenter.default.post(name: .adjustmentsChanged, object: nil, userInfo: [
+                    "filePath": path,
+                    "renderRevision": Int(response.renderRevision),
+                    "displayWidth": Int(response.displayWidth),
+                    "displayHeight": Int(response.displayHeight),
+                ])
+            }
+            if targets.count == 1 {
+                if failed.isEmpty {
+                    let steps = document.groups.first { $0.id.hasPrefix(ChainGroup.autoPrefix) }?.count ?? 0
+                    MessageCenter.shared.post("Auto added \(steps) step\(steps == 1 ? "" : "s")")
+                } else {
+                    MessageCenter.shared.post(RecipesModel.shared.lastError ?? "Auto could not be applied")
+                }
+            } else if failed.isEmpty {
+                MessageCenter.shared.post("Auto applied to \(targets.count) photos")
+            } else {
+                MessageCenter.shared.post("Auto applied to \(targets.count - failed.count) of \(targets.count) photos; failed: \(failed.prefix(3).joined(separator: ", "))")
+            }
+        }
+    }
+
     /// Fetch the committed document again (after a server-side change such
     /// as a recipe apply) without dropping the panel state.
     private func reloadDocument() async {
@@ -2087,16 +2203,21 @@ final class AdjustmentsViewModel: ObservableObject {
     }
 
     /// LOOK-5: what a pasted chain follows is worked out again for this
-    /// photo; the copied numbers belong to the scene they came from. Nil
+    /// photo; the copied numbers belong to the scene they came from.
+    /// SPEC-1: so do its conditions' answers. Nil
     /// (with the reason posted) when refused or the photo changed meanwhile.
     private func resolvedForThisPhoto(_ incoming: ChainDocument, path: String) async -> ChainDocument? {
-        guard incoming.hasDrivers else { return incoming }
-        let resolved = await RecipesModel.shared.resolveDrivers(chainJSON: incoming.serialize(), filePath: path)
+        guard incoming.hasDrivers || incoming.hasConditions else { return incoming }
+        let resolved = await RecipesModel.shared.resolveForPhoto(chainJSON: incoming.serialize(), filePath: path)
         guard filePath == path else { return nil }
         guard let chain = resolved.chain, chain.nodes.count == incoming.nodes.count else {
             lastError = resolved.error
             MessageCenter.shared.post("Paste refused: \(resolved.error)")
             return nil
+        }
+        if let first = resolved.unanswered.first {
+            let more = resolved.unanswered.count > 1 ? " (and \(resolved.unanswered.count - 1) more)" : ""
+            MessageCenter.shared.post("A condition has no answer for this photo, so its step is as copied: \(first)\(more)")
         }
         return chain
     }
@@ -2146,6 +2267,9 @@ final class AdjustmentsViewModel: ObservableObject {
                 node.strength = source.strength
                 node.lanes = source.lanes
                 node.extras = source.extras
+                // SPEC-1: a condition decides on/off; without one the
+                // tool keeps its own mute.
+                if source.condition != nil { node.enabled = source.enabled }
                 node.setGroup(group)
             }
             label = "Paste \(descriptor(for: target.tool)?.label ?? target.tool) settings"

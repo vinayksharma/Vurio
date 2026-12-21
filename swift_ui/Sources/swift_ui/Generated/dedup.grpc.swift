@@ -4490,6 +4490,16 @@ internal protocol Vurio_Dedup_RecipesServiceClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> UnaryCall<Vurio_Dedup_ApplyRecipeRequest, Vurio_Dedup_SetAdjustmentsResponse>
 
+  func autoEnhance(
+    _ request: Vurio_Dedup_AdjustmentsFileRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_AdjustmentsFileRequest, Vurio_Dedup_SetAdjustmentsResponse>
+
+  func checkCondition(
+    _ request: Vurio_Dedup_CheckConditionRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_CheckConditionRequest, Vurio_Dedup_CheckConditionResponse>
+
   func exportRecipes(
     _ request: Vurio_Dedup_RecipeIdsRequest,
     callOptions: CallOptions?
@@ -4644,6 +4654,47 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
+  /// AUTO-1: measure the photo as it looks now and write the chain of tools
+  /// that corrects it, as one group named "Auto" (replacing the last one).
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to AutoEnhance.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func autoEnhance(
+    _ request: Vurio_Dedup_AdjustmentsFileRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_AdjustmentsFileRequest, Vurio_Dedup_SetAdjustmentsResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.autoEnhance.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeAutoEnhanceInterceptors() ?? []
+    )
+  }
+
+  /// SPEC-1e (docs/todo_pipeline_spec.md): a step's condition, as the app
+  /// edits it. Checks the expression against the pipeline environment and,
+  /// when a file is given, answers it for that photograph. Also lists what
+  /// a condition can read, with the photograph's values. An empty
+  /// expression is not checked: the reply carries the fields alone.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to CheckCondition.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func checkCondition(
+    _ request: Vurio_Dedup_CheckConditionRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_CheckConditionRequest, Vurio_Dedup_CheckConditionResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.checkCondition.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeCheckConditionInterceptors() ?? []
+    )
+  }
+
   /// Unary call to ExportRecipes
   ///
   /// - Parameters:
@@ -4700,7 +4751,8 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
   }
 
   /// LOOK-5: the chain with every driven value written in for the photo.
-  /// Nothing is committed.
+  /// SPEC-1: and every step and branch with a condition switched on or off
+  /// by its answer for the photo. Nothing is committed.
   ///
   /// - Parameters:
   ///   - request: Request to send to ResolveDrivers.
@@ -4824,6 +4876,16 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> GRPCAsyncUnaryCall<Vurio_Dedup_ApplyRecipeRequest, Vurio_Dedup_SetAdjustmentsResponse>
 
+  func makeAutoEnhanceCall(
+    _ request: Vurio_Dedup_AdjustmentsFileRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_AdjustmentsFileRequest, Vurio_Dedup_SetAdjustmentsResponse>
+
+  func makeCheckConditionCall(
+    _ request: Vurio_Dedup_CheckConditionRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_CheckConditionRequest, Vurio_Dedup_CheckConditionResponse>
+
   func makeExportRecipesCall(
     _ request: Vurio_Dedup_RecipeIdsRequest,
     callOptions: CallOptions?
@@ -4936,6 +4998,30 @@ extension Vurio_Dedup_RecipesServiceAsyncClientProtocol {
       request: request,
       callOptions: callOptions ?? self.defaultCallOptions,
       interceptors: self.interceptors?.makeApplyRecipeInterceptors() ?? []
+    )
+  }
+
+  internal func makeAutoEnhanceCall(
+    _ request: Vurio_Dedup_AdjustmentsFileRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_AdjustmentsFileRequest, Vurio_Dedup_SetAdjustmentsResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.autoEnhance.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeAutoEnhanceInterceptors() ?? []
+    )
+  }
+
+  internal func makeCheckConditionCall(
+    _ request: Vurio_Dedup_CheckConditionRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_CheckConditionRequest, Vurio_Dedup_CheckConditionResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.checkCondition.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeCheckConditionInterceptors() ?? []
     )
   }
 
@@ -5074,6 +5160,30 @@ extension Vurio_Dedup_RecipesServiceAsyncClientProtocol {
     )
   }
 
+  internal func autoEnhance(
+    _ request: Vurio_Dedup_AdjustmentsFileRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_SetAdjustmentsResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.autoEnhance.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeAutoEnhanceInterceptors() ?? []
+    )
+  }
+
+  internal func checkCondition(
+    _ request: Vurio_Dedup_CheckConditionRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_CheckConditionResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.checkCondition.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeCheckConditionInterceptors() ?? []
+    )
+  }
+
   internal func exportRecipes(
     _ request: Vurio_Dedup_RecipeIdsRequest,
     callOptions: CallOptions? = nil
@@ -5163,6 +5273,12 @@ internal protocol Vurio_Dedup_RecipesServiceClientInterceptorFactoryProtocol: Se
   /// - Returns: Interceptors to use when invoking 'applyRecipe'.
   func makeApplyRecipeInterceptors() -> [ClientInterceptor<Vurio_Dedup_ApplyRecipeRequest, Vurio_Dedup_SetAdjustmentsResponse>]
 
+  /// - Returns: Interceptors to use when invoking 'autoEnhance'.
+  func makeAutoEnhanceInterceptors() -> [ClientInterceptor<Vurio_Dedup_AdjustmentsFileRequest, Vurio_Dedup_SetAdjustmentsResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'checkCondition'.
+  func makeCheckConditionInterceptors() -> [ClientInterceptor<Vurio_Dedup_CheckConditionRequest, Vurio_Dedup_CheckConditionResponse>]
+
   /// - Returns: Interceptors to use when invoking 'exportRecipes'.
   func makeExportRecipesInterceptors() -> [ClientInterceptor<Vurio_Dedup_RecipeIdsRequest, Vurio_Dedup_RecipesFile>]
 
@@ -5188,6 +5304,8 @@ internal enum Vurio_Dedup_RecipesServiceClientMetadata {
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.setRecipeArchived,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.validateChain,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.applyRecipe,
+      Vurio_Dedup_RecipesServiceClientMetadata.Methods.autoEnhance,
+      Vurio_Dedup_RecipesServiceClientMetadata.Methods.checkCondition,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.exportRecipes,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.importRecipes,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.getSceneSignals,
@@ -5235,6 +5353,18 @@ internal enum Vurio_Dedup_RecipesServiceClientMetadata {
     internal static let applyRecipe = GRPCMethodDescriptor(
       name: "ApplyRecipe",
       path: "/vurio.dedup.RecipesService/ApplyRecipe",
+      type: GRPCCallType.unary
+    )
+
+    internal static let autoEnhance = GRPCMethodDescriptor(
+      name: "AutoEnhance",
+      path: "/vurio.dedup.RecipesService/AutoEnhance",
+      type: GRPCCallType.unary
+    )
+
+    internal static let checkCondition = GRPCMethodDescriptor(
+      name: "CheckCondition",
+      path: "/vurio.dedup.RecipesService/CheckCondition",
       type: GRPCCallType.unary
     )
 
@@ -9055,6 +9185,17 @@ internal protocol Vurio_Dedup_RecipesServiceProvider: CallHandlerProvider {
   /// Commits the recipe onto the photo as one history step.
   func applyRecipe(request: Vurio_Dedup_ApplyRecipeRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetAdjustmentsResponse>
 
+  /// AUTO-1: measure the photo as it looks now and write the chain of tools
+  /// that corrects it, as one group named "Auto" (replacing the last one).
+  func autoEnhance(request: Vurio_Dedup_AdjustmentsFileRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetAdjustmentsResponse>
+
+  /// SPEC-1e (docs/todo_pipeline_spec.md): a step's condition, as the app
+  /// edits it. Checks the expression against the pipeline environment and,
+  /// when a file is given, answers it for that photograph. Also lists what
+  /// a condition can read, with the photograph's values. An empty
+  /// expression is not checked: the reply carries the fields alone.
+  func checkCondition(request: Vurio_Dedup_CheckConditionRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CheckConditionResponse>
+
   func exportRecipes(request: Vurio_Dedup_RecipeIdsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_RecipesFile>
 
   func importRecipes(request: Vurio_Dedup_ImportRecipesRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ImportRecipesResult>
@@ -9064,7 +9205,8 @@ internal protocol Vurio_Dedup_RecipesServiceProvider: CallHandlerProvider {
   func getSceneSignals(request: Vurio_Dedup_SceneSignalsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SceneSignalsResponse>
 
   /// LOOK-5: the chain with every driven value written in for the photo.
-  /// Nothing is committed.
+  /// SPEC-1: and every step and branch with a condition switched on or off
+  /// by its answer for the photo. Nothing is committed.
   func resolveDrivers(request: Vurio_Dedup_ResolveDriversRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ResolveDriversResponse>
 }
 
@@ -9141,6 +9283,24 @@ extension Vurio_Dedup_RecipesServiceProvider {
         responseSerializer: ProtobufSerializer<Vurio_Dedup_SetAdjustmentsResponse>(),
         interceptors: self.interceptors?.makeApplyRecipeInterceptors() ?? [],
         userFunction: self.applyRecipe(request:context:)
+      )
+
+    case "AutoEnhance":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_AdjustmentsFileRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_SetAdjustmentsResponse>(),
+        interceptors: self.interceptors?.makeAutoEnhanceInterceptors() ?? [],
+        userFunction: self.autoEnhance(request:context:)
+      )
+
+    case "CheckCondition":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_CheckConditionRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CheckConditionResponse>(),
+        interceptors: self.interceptors?.makeCheckConditionInterceptors() ?? [],
+        userFunction: self.checkCondition(request:context:)
       )
 
     case "ExportRecipes":
@@ -9242,6 +9402,23 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncProvider: CallHandlerProvider, 
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_SetAdjustmentsResponse
 
+  /// AUTO-1: measure the photo as it looks now and write the chain of tools
+  /// that corrects it, as one group named "Auto" (replacing the last one).
+  func autoEnhance(
+    request: Vurio_Dedup_AdjustmentsFileRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_SetAdjustmentsResponse
+
+  /// SPEC-1e (docs/todo_pipeline_spec.md): a step's condition, as the app
+  /// edits it. Checks the expression against the pipeline environment and,
+  /// when a file is given, answers it for that photograph. Also lists what
+  /// a condition can read, with the photograph's values. An empty
+  /// expression is not checked: the reply carries the fields alone.
+  func checkCondition(
+    request: Vurio_Dedup_CheckConditionRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_CheckConditionResponse
+
   func exportRecipes(
     request: Vurio_Dedup_RecipeIdsRequest,
     context: GRPCAsyncServerCallContext
@@ -9260,7 +9437,8 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncProvider: CallHandlerProvider, 
   ) async throws -> Vurio_Dedup_SceneSignalsResponse
 
   /// LOOK-5: the chain with every driven value written in for the photo.
-  /// Nothing is committed.
+  /// SPEC-1: and every step and branch with a condition switched on or off
+  /// by its answer for the photo. Nothing is committed.
   func resolveDrivers(
     request: Vurio_Dedup_ResolveDriversRequest,
     context: GRPCAsyncServerCallContext
@@ -9349,6 +9527,24 @@ extension Vurio_Dedup_RecipesServiceAsyncProvider {
         wrapping: { try await self.applyRecipe(request: $0, context: $1) }
       )
 
+    case "AutoEnhance":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_AdjustmentsFileRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_SetAdjustmentsResponse>(),
+        interceptors: self.interceptors?.makeAutoEnhanceInterceptors() ?? [],
+        wrapping: { try await self.autoEnhance(request: $0, context: $1) }
+      )
+
+    case "CheckCondition":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_CheckConditionRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_CheckConditionResponse>(),
+        interceptors: self.interceptors?.makeCheckConditionInterceptors() ?? [],
+        wrapping: { try await self.checkCondition(request: $0, context: $1) }
+      )
+
     case "ExportRecipes":
       return GRPCAsyncServerHandler(
         context: context,
@@ -9421,6 +9617,14 @@ internal protocol Vurio_Dedup_RecipesServiceServerInterceptorFactoryProtocol: Se
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeApplyRecipeInterceptors() -> [ServerInterceptor<Vurio_Dedup_ApplyRecipeRequest, Vurio_Dedup_SetAdjustmentsResponse>]
 
+  /// - Returns: Interceptors to use when handling 'autoEnhance'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeAutoEnhanceInterceptors() -> [ServerInterceptor<Vurio_Dedup_AdjustmentsFileRequest, Vurio_Dedup_SetAdjustmentsResponse>]
+
+  /// - Returns: Interceptors to use when handling 'checkCondition'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeCheckConditionInterceptors() -> [ServerInterceptor<Vurio_Dedup_CheckConditionRequest, Vurio_Dedup_CheckConditionResponse>]
+
   /// - Returns: Interceptors to use when handling 'exportRecipes'.
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeExportRecipesInterceptors() -> [ServerInterceptor<Vurio_Dedup_RecipeIdsRequest, Vurio_Dedup_RecipesFile>]
@@ -9450,6 +9654,8 @@ internal enum Vurio_Dedup_RecipesServiceServerMetadata {
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.setRecipeArchived,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.validateChain,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.applyRecipe,
+      Vurio_Dedup_RecipesServiceServerMetadata.Methods.autoEnhance,
+      Vurio_Dedup_RecipesServiceServerMetadata.Methods.checkCondition,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.exportRecipes,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.importRecipes,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.getSceneSignals,
@@ -9497,6 +9703,18 @@ internal enum Vurio_Dedup_RecipesServiceServerMetadata {
     internal static let applyRecipe = GRPCMethodDescriptor(
       name: "ApplyRecipe",
       path: "/vurio.dedup.RecipesService/ApplyRecipe",
+      type: GRPCCallType.unary
+    )
+
+    internal static let autoEnhance = GRPCMethodDescriptor(
+      name: "AutoEnhance",
+      path: "/vurio.dedup.RecipesService/AutoEnhance",
+      type: GRPCCallType.unary
+    )
+
+    internal static let checkCondition = GRPCMethodDescriptor(
+      name: "CheckCondition",
+      path: "/vurio.dedup.RecipesService/CheckCondition",
       type: GRPCCallType.unary
     )
 

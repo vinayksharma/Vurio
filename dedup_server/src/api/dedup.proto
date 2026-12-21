@@ -777,13 +777,23 @@ service RecipesService {
   rpc ValidateChain(ValidateChainRequest) returns (ValidateChainResponse);
   // Commits the recipe onto the photo as one history step.
   rpc ApplyRecipe(ApplyRecipeRequest) returns (SetAdjustmentsResponse);
+  // AUTO-1: measure the photo as it looks now and write the chain of tools
+  // that corrects it, as one group named "Auto" (replacing the last one).
+  rpc AutoEnhance(AdjustmentsFileRequest) returns (SetAdjustmentsResponse);
+  // SPEC-1e (docs/todo_pipeline_spec.md): a step's condition, as the app
+  // edits it. Checks the expression against the pipeline environment and,
+  // when a file is given, answers it for that photograph. Also lists what
+  // a condition can read, with the photograph's values. An empty
+  // expression is not checked: the reply carries the fields alone.
+  rpc CheckCondition(CheckConditionRequest) returns (CheckConditionResponse);
   rpc ExportRecipes(RecipeIdsRequest) returns (RecipesFile);
   rpc ImportRecipes(ImportRecipesRequest) returns (ImportRecipesResult);
   // LOOK-4: the scene signals a driver may follow, with this photo's
   // values (an empty file_path returns the catalogue alone).
   rpc GetSceneSignals(SceneSignalsRequest) returns (SceneSignalsResponse);
   // LOOK-5: the chain with every driven value written in for the photo.
-  // Nothing is committed.
+  // SPEC-1: and every step and branch with a condition switched on or off
+  // by its answer for the photo. Nothing is committed.
   rpc ResolveDrivers(ResolveDriversRequest) returns (ResolveDriversResponse);
 }
 
@@ -817,6 +827,8 @@ message ResolveDriversResponse {
   string error_message = 2;
   string chain_json = 3;
   int32 resolved = 4;          // how many values were written
+  int32 conditions_changed = 5; // steps and branches switched by their condition
+  repeated string condition_errors = 6; // conditions with no answer for the photo; those steps are as they came
 }
 
 message Recipe {
@@ -876,6 +888,27 @@ message ValidateChainResponse {
   bool ok = 1;
   string error_message = 2;
   int32 node_count = 3;
+}
+
+message CheckConditionRequest {
+  string expression = 1;
+  string file_path = 2;
+}
+
+message ConditionField {
+  string path = 1;       // "source.iso"
+  string kind = 2;       // number | text | bool
+  bool optional = 3;     // a photograph may not have it
+  bool has_value = 4;    // this photograph has it (always false without a file)
+  string value_text = 5; // its value, formatted for display
+}
+
+message CheckConditionResponse {
+  bool ok = 1;              // the expression checks (false for an empty one)
+  string error_message = 2; // the checker's message, or why it could not be answered
+  bool answered = 3;        // `answer` is this photograph's answer
+  bool answer = 4;
+  repeated ConditionField fields = 5;
 }
 
 message ApplyRecipeRequest {

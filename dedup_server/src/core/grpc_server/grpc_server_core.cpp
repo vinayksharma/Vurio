@@ -2,6 +2,7 @@
 #include "catalogue/catalogue_manager.hpp"
 #include "database/faces_ops.hpp"
 #include "adjustments/scene_signals.hpp"
+#include "adjustments/conditions.hpp"
 #include "adjustments/mask_service.hpp"
 #include "adjustments/export_models.hpp"
 #include "adjustments/export_renderer.hpp"
@@ -258,6 +259,26 @@ void GrpcServerCore::start(const std::string& instance_dir,
                 });
         }
 
+        // AUTO-1: Auto measures the same base decode.
+        MediaDedup::Adjustments::AutoEnhance::configure(
+            [](const std::string& file_path, int max_side, MediaDedup::Adjustments::Size& base_full) {
+                return MediaDedup::Adjustments::PreviewSessionManager::instance().loadBase(file_path, max_side, base_full);
+            });
+
+        // SPEC-1 (docs/todo_pipeline_spec.md): what a pipeline condition
+        // reads as `source`, beyond the exposure the signals already carry.
+        MediaDedup::Adjustments::Conditions::configure([db_shared](const std::string& file_path) {
+            nlohmann::json facts = nlohmann::json::object();
+            if (!db_shared) return facts;
+            auto row = MediaDedup::ScannedFilesOps::getByPath(*db_shared, file_path);
+            if (!row) return facts;
+            if (row->exif_focal_length) facts["focal_length_mm"] = static_cast<double>(*row->exif_focal_length);
+            if (row->exif_make) facts["camera_make"] = *row->exif_make;
+            if (row->exif_model) facts["camera_model"] = *row->exif_model;
+            if (row->exif_lens_model) facts["lens_model"] = *row->exif_lens_model;
+            return facts;
+        });
+
         // LOOK-4 (docs/todo_film_looks.md): scene signals — the same base
         // decode, the camera's exposure from the library's EXIF columns.
         MediaDedup::Adjustments::SignalService::instance().configure(
@@ -404,6 +425,7 @@ void GrpcServerCore::stop() {
         MediaDedup::Adjustments::MaskService::instance().reset(); // CHAIN-5: stop the detector worker
         MediaDedup::Adjustments::Exporter::instance().reset(); // CHAIN-6
         MediaDedup::Adjustments::SignalService::instance().reset(); // LOOK-4: lets go of the database
+        MediaDedup::Adjustments::Conditions::configure(nullptr);    // SPEC-1: likewise
         Poco::Logger::get("GrpcServerCore").information("gRPC Server stopped.");
     }
     if (!instance_dir_.empty()) {

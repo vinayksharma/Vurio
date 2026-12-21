@@ -74,7 +74,7 @@ The server is built with a modular, layered architecture:
 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
 
 # Install all required dependencies
-brew install cmake poco sqlite3 pkg-config imagemagick libraw libtiff libexif yaml-cpp
+brew install cmake poco sqlite3 pkg-config imagemagick libraw libtiff libexif yaml-cpp antlr4-cpp-runtime
 
 # Install Python dependencies for ONNX models
 pip3 install huggingface_hub

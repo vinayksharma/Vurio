@@ -1,0 +1,14 @@
+# Vurio pipeline specification, version 1: the CEL environment.
+#
+# This is a CEL environment file as cel-go, cel-java and cel-cpp read it.
+# The variable types are declared in environment.proto. A condition uses
+# the CEL standard library and nothing else: no extensions.
+name: "vurio.pipeline.v1"
+description: "Conditions in a Vurio pipeline"
+variables:
+  - name: "source"
+    type_name: "vurio.pipeline.v1.Source"
+    description: "The photograph's file and what the camera recorded"
+  - name: "scene"
+    type_name: "vurio.pipeline.v1.Scene"
+    description: "What the picture measures as, before any edit"

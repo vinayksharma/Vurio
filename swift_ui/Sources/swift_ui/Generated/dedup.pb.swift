@@ -1595,6 +1595,12 @@ struct Vurio_Dedup_ResolveDriversResponse: Sendable {
   /// how many values were written
   var resolved: Int32 = 0
 
+  /// steps and branches switched by their condition
+  var conditionsChanged: Int32 = 0
+
+  /// conditions with no answer for the photo; those steps are as they came
+  var conditionErrors: [String] = []
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -1767,6 +1773,68 @@ struct Vurio_Dedup_ValidateChainResponse: Sendable {
   var errorMessage: String = String()
 
   var nodeCount: Int32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+struct Vurio_Dedup_CheckConditionRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var expression: String = String()
+
+  var filePath: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+struct Vurio_Dedup_ConditionField: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// "source.iso"
+  var path: String = String()
+
+  /// number | text | bool
+  var kind: String = String()
+
+  /// a photograph may not have it
+  var optional: Bool = false
+
+  /// this photograph has it (always false without a file)
+  var hasValue_p: Bool = false
+
+  /// its value, formatted for display
+  var valueText: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+struct Vurio_Dedup_CheckConditionResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// the expression checks (false for an empty one)
+  var ok: Bool = false
+
+  /// the checker's message, or why it could not be answered
+  var errorMessage: String = String()
+
+  /// `answer` is this photograph's answer
+  var answered: Bool = false
+
+  var answer: Bool = false
+
+  var fields: [Vurio_Dedup_ConditionField] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -5821,7 +5889,7 @@ extension Vurio_Dedup_ResolveDriversRequest: SwiftProtobuf.Message, SwiftProtobu
 
 extension Vurio_Dedup_ResolveDriversResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ResolveDriversResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ok\0\u{3}error_message\0\u{3}chain_json\0\u{1}resolved\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ok\0\u{3}error_message\0\u{3}chain_json\0\u{1}resolved\0\u{3}conditions_changed\0\u{3}condition_errors\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5833,6 +5901,8 @@ extension Vurio_Dedup_ResolveDriversResponse: SwiftProtobuf.Message, SwiftProtob
       case 2: try { try decoder.decodeSingularStringField(value: &self.errorMessage) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.chainJson) }()
       case 4: try { try decoder.decodeSingularInt32Field(value: &self.resolved) }()
+      case 5: try { try decoder.decodeSingularInt32Field(value: &self.conditionsChanged) }()
+      case 6: try { try decoder.decodeRepeatedStringField(value: &self.conditionErrors) }()
       default: break
       }
     }
@@ -5851,6 +5921,12 @@ extension Vurio_Dedup_ResolveDriversResponse: SwiftProtobuf.Message, SwiftProtob
     if self.resolved != 0 {
       try visitor.visitSingularInt32Field(value: self.resolved, fieldNumber: 4)
     }
+    if self.conditionsChanged != 0 {
+      try visitor.visitSingularInt32Field(value: self.conditionsChanged, fieldNumber: 5)
+    }
+    if !self.conditionErrors.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.conditionErrors, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5859,6 +5935,8 @@ extension Vurio_Dedup_ResolveDriversResponse: SwiftProtobuf.Message, SwiftProtob
     if lhs.errorMessage != rhs.errorMessage {return false}
     if lhs.chainJson != rhs.chainJson {return false}
     if lhs.resolved != rhs.resolved {return false}
+    if lhs.conditionsChanged != rhs.conditionsChanged {return false}
+    if lhs.conditionErrors != rhs.conditionErrors {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -6248,6 +6326,141 @@ extension Vurio_Dedup_ValidateChainResponse: SwiftProtobuf.Message, SwiftProtobu
     if lhs.ok != rhs.ok {return false}
     if lhs.errorMessage != rhs.errorMessage {return false}
     if lhs.nodeCount != rhs.nodeCount {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_CheckConditionRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".CheckConditionRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}expression\0\u{3}file_path\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.expression) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.filePath) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.expression.isEmpty {
+      try visitor.visitSingularStringField(value: self.expression, fieldNumber: 1)
+    }
+    if !self.filePath.isEmpty {
+      try visitor.visitSingularStringField(value: self.filePath, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_CheckConditionRequest, rhs: Vurio_Dedup_CheckConditionRequest) -> Bool {
+    if lhs.expression != rhs.expression {return false}
+    if lhs.filePath != rhs.filePath {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_ConditionField: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ConditionField"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}path\0\u{1}kind\0\u{1}optional\0\u{3}has_value\0\u{3}value_text\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.path) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.kind) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.optional) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.hasValue_p) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.valueText) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.path.isEmpty {
+      try visitor.visitSingularStringField(value: self.path, fieldNumber: 1)
+    }
+    if !self.kind.isEmpty {
+      try visitor.visitSingularStringField(value: self.kind, fieldNumber: 2)
+    }
+    if self.optional != false {
+      try visitor.visitSingularBoolField(value: self.optional, fieldNumber: 3)
+    }
+    if self.hasValue_p != false {
+      try visitor.visitSingularBoolField(value: self.hasValue_p, fieldNumber: 4)
+    }
+    if !self.valueText.isEmpty {
+      try visitor.visitSingularStringField(value: self.valueText, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_ConditionField, rhs: Vurio_Dedup_ConditionField) -> Bool {
+    if lhs.path != rhs.path {return false}
+    if lhs.kind != rhs.kind {return false}
+    if lhs.optional != rhs.optional {return false}
+    if lhs.hasValue_p != rhs.hasValue_p {return false}
+    if lhs.valueText != rhs.valueText {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_CheckConditionResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".CheckConditionResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ok\0\u{3}error_message\0\u{1}answered\0\u{1}answer\0\u{1}fields\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.ok) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.errorMessage) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.answered) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.answer) }()
+      case 5: try { try decoder.decodeRepeatedMessageField(value: &self.fields) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.ok != false {
+      try visitor.visitSingularBoolField(value: self.ok, fieldNumber: 1)
+    }
+    if !self.errorMessage.isEmpty {
+      try visitor.visitSingularStringField(value: self.errorMessage, fieldNumber: 2)
+    }
+    if self.answered != false {
+      try visitor.visitSingularBoolField(value: self.answered, fieldNumber: 3)
+    }
+    if self.answer != false {
+      try visitor.visitSingularBoolField(value: self.answer, fieldNumber: 4)
+    }
+    if !self.fields.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.fields, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_CheckConditionResponse, rhs: Vurio_Dedup_CheckConditionResponse) -> Bool {
+    if lhs.ok != rhs.ok {return false}
+    if lhs.errorMessage != rhs.errorMessage {return false}
+    if lhs.answered != rhs.answered {return false}
+    if lhs.answer != rhs.answer {return false}
+    if lhs.fields != rhs.fields {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

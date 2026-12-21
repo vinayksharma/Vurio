@@ -193,11 +193,25 @@ struct AdjustmentsPanel: View {
                 .font(.system(size: 11, weight: .semibold))
                 .textCase(.uppercase)
                 .foregroundColor(Theme.textPrimary)
+                .lineLimit(1)
+                .fixedSize()
             if model.isCommitting || model.preview.isRendering {
                 ProgressView().controlSize(.mini)
             }
             if model.isSpooled { spooledGlyph }
             Spacer()
+            // AUTO-1: one-click enhance.
+            Button(action: { model.applyAuto() }) {
+                if model.isAutoRunning {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "wand.and.stars")
+                }
+            }
+            .buttonStyle(.vurioIcon(tint: Theme.textAccent))
+            .disabled(!hasImage || model.isFullResPending || model.isAutoRunning)
+            .help(model.muteHelp("Auto: measure this photo and add the tools that correct its noise, colour cast, tones, colour and sharpness. Press again to redo it."))
+            .accessibilityLabel("Auto")
             Button(action: { model.toggleChainEnabled() }) {
                 MuteGlyph(muted: model.chainIsMuted, waiting: model.isFullResPending && !model.document.nodes.isEmpty)
             }
@@ -485,6 +499,14 @@ struct AdjustmentsPanel: View {
                 GroupInspector(model: model, group: group, hasImage: hasImage)
             } else if let lane = model.selectedLane {
                 LaneInspector(model: model, lane: lane, hasImage: hasImage)
+                // "When" sits outside the lane's own controls, which are
+                // disabled while it is off: a condition is what switches
+                // it off, and must stay editable (SPEC-1e).
+                LaneWhenControls(model: model, lane: lane, hasImage: hasImage)
+                    .padding(8)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.background.opacity(0.5)))
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
             } else if let node = model.selectedNode, node.isSplit {
                 SplitInspector(model: model, node: node, hasImage: hasImage)
             } else if let node = model.selectedNode {
@@ -537,6 +559,10 @@ struct AdjustmentsPanel: View {
                         .padding(.horizontal, 12)
                         .padding(.bottom, 6)
                 }
+                ConditionEditor(model: model, itemID: node.id, condition: node.condition, enabled: node.enabled,
+                                what: "step", hasImage: hasImage)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 6)
                 Group {
                     if let rotate = model.rotateTool(for: node.id) {
                         RotateSection(model: model, tool: rotate, hasImage: hasImage)
@@ -819,6 +845,7 @@ private struct ChainRow: View {
                     .foregroundColor(Theme.textAccent.opacity(0.8))
                     .lineLimit(1)
             }
+            if let condition = node.condition { ConditionBadge(condition: condition) }
             if model.editingCropID == node.id {
                 Image(systemName: "crop")
                     .font(.system(size: 9))
@@ -1030,6 +1057,7 @@ private struct LaneRow: View {
             }
             .buttonStyle(.plain)
             .help("Show the mask as a red tint")
+            if let condition = lane.condition { ConditionBadge(condition: condition) }
             RowMuteButton(enabled: lane.enabled, what: "the lane", locked: model.isFullResPending) { model.setLaneEnabled(lane.id, !lane.enabled) }
             RowDeleteButton(help: "Remove the lane and its steps") { model.removeLane(lane.id) }
         }
@@ -1281,12 +1309,11 @@ private struct LaneInspector: View {
                                 if !editing { model.setLaneStrength(lane.id, lane.strength, interactive: false) }
                             })
                     .disabled(!hasImage)
-                LaneWhenControls(model: model, lane: lane, hasImage: hasImage)
             }
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 6).fill(Theme.background.opacity(0.5)))
             .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+            .padding(.bottom, 6)
         }
         .disabled(!lane.enabled)
         .opacity(lane.enabled ? 1 : 0.6)

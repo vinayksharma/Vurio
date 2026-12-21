@@ -17,6 +17,10 @@ struct ChainGroup: Equatable, Identifiable {
     let enabled: Bool
 
     var count: Int { nodeIDs.count }
+
+    /// AUTO-1: the server gives the group Auto writes an id starting with
+    /// this, which is how it (and we) find that group again.
+    static let autoPrefix = "auto-"
 }
 
 extension ChainNode {

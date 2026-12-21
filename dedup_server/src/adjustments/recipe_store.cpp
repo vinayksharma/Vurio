@@ -1,8 +1,12 @@
 #include "adjustments/recipe_store.hpp"
 #include "adjustments/drivers.hpp"
+#include "adjustments/condition.hpp"
+#include "adjustments/conditions.hpp"
+#include "adjustments/pipeline_graph.hpp"
 #include "database/user_settings_ops.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/tool_registry.hpp"
+#include "adjustments/masks.hpp"
 #include "config/unified_observable_config.hpp"
 #include "database/database_manager.hpp"
 #include "database/scanned_files_ops.hpp"
@@ -75,23 +79,22 @@ namespace MediaDedup::Adjustments
                 for (const EmbeddedFile &f : kBuiltinRecipeFiles)
                 {
                     nlohmann::json file = nlohmann::json::parse(f.text, nullptr, false);
-                    if (!file.is_object() || file.value("format", std::string()) != RecipeStore::kFileFormat ||
-                        !file.contains("recipes") || !file["recipes"].is_array())
+                    std::vector<RecipeStore::FileEntry> entries;
+                    std::string error;
+                    if (!RecipeStore::fileEntries(file, entries, error))
                     {
-                        log().error("Starter recipes file '%s' is not a Vurio recipes file", std::string(f.file_name));
+                        log().error("Starter recipes file '%s': %s", std::string(f.file_name), error);
                         continue;
                     }
-                    for (const auto &entry : file["recipes"])
+                    for (const auto &entry : entries)
                     {
-                        if (!entry.is_object() || !entry.contains("chain") || !entry["chain"].is_array() ||
-                            entry.value("name", std::string()).empty())
+                        if (!entry.error.empty())
                         {
-                            log().error("Starter recipes file '%s' holds a recipe without a name or chain",
-                                        std::string(f.file_name));
+                            log().error("Starter recipes file '%s', recipe '%s': %s", std::string(f.file_name),
+                                        entry.name, entry.error);
                             continue;
                         }
-                        out.push_back({entry.value("name", std::string()), entry.value("description", std::string()),
-                                       entry["chain"].dump()});
+                        out.push_back({entry.name, entry.description, entry.chain.dump()});
                     }
                 }
                 return out;
@@ -221,7 +224,9 @@ namespace MediaDedup::Adjustments
     {
         // LOOK-5: what a recipe follows is part of what it is. A chain
         // without drivers hashes as it always did.
-        return static_cast<int64_t>(AdjustmentDocument::fnv1a32(AdjustmentDocument::canonicalOf(chain) + Drivers::canonical(chain)));
+        // SPEC-1: so is when it acts. A chain without conditions likewise.
+        return static_cast<int64_t>(AdjustmentDocument::fnv1a32(AdjustmentDocument::canonicalOf(chain) +
+                                                                Drivers::canonical(chain) + Conditions::canonical(chain)));
     }
 
     nlohmann::json RecipeStore::prepared(const nlohmann::json &chain, bool include_geometry)
@@ -492,6 +497,16 @@ namespace MediaDedup::Adjustments
             return result;
         }
         nlohmann::json incoming = prepared(recipe_chain, true); // fresh ids on every apply
+        // SPEC-1: a step or branch whose condition says no for this photo
+        // goes in switched off, its condition kept. Before the drivers, so
+        // the order a file is read in is the order it is resolved in.
+        if (Conditions::hasAny(incoming))
+        {
+            std::vector<std::string> failures;
+            Conditions::resolve(incoming, Conditions::bindingsFor(file_path), &failures);
+            for (const auto &failure : failures)
+                log().warning("Recipe '%s' on %s: %s", recipe->name, file_path, failure);
+        }
         // LOOK-5: the recipe's driven values, for this photo's scene.
         if (Drivers::hasAny(incoming))
             Drivers::resolve(incoming, SignalService::instance().forFile(file_path), ToolRegistry::instance());
@@ -543,8 +558,9 @@ namespace MediaDedup::Adjustments
     std::string RecipeStore::exportJson(const std::vector<std::string> &ids) const
     {
         nlohmann::json file;
-        file["format"] = kFileFormat;
-        file["version"] = kFileVersion;
+        file["format"] = kPipelineFormat;
+        file["version"] = kPipelineVersion;
+        file["environment"] = ConditionEngine::kEnvironmentName;
         file["exported_at"] = AdjustmentDocument::nowIso8601();
         nlohmann::json recipes = nlohmann::json::array();
         std::set<std::string> wanted(ids.begin(), ids.end());
@@ -559,11 +575,151 @@ namespace MediaDedup::Adjustments
             r["created_at"] = row.created_at;
             nlohmann::json chain;
             std::string error;
-            r["chain"] = parseChain(row.chain, chain, error) ? chain : nlohmann::json::array();
+            if (!parseChain(row.chain, chain, error))
+                chain = nlohmann::json::array();
+            const nlohmann::json graph = PipelineGraph::fromChain(chain);
+            r["nodes"] = graph["nodes"];
+            r["edges"] = graph["edges"];
             recipes.push_back(r);
         }
-        file["recipes"] = recipes;
+        file["pipelines"] = recipes;
         return file.dump(2);
+    }
+
+    namespace
+    {
+        // A parameter the tool or mask source does not have, in `params`
+        // written for its current version. The engine would ignore it, so
+        // a misspelt name would import and silently do nothing; the schema
+        // (spec/pipeline/v1) refuses it and so does import. Older versions
+        // are left to the tool's own migration, which knows their names.
+        bool knownParams(const nlohmann::json &params, const ToolDescriptor &d, const std::string &where, std::string &error)
+        {
+            if (!params.is_object() || params.value("version", d.version) != d.version)
+                return true;
+            for (const auto &[key, value] : params.items())
+            {
+                if (key == "version")
+                    continue;
+                bool known = false;
+                for (const ParamSpec &p : d.params)
+                    known = known || p.id == key;
+                if (!known)
+                {
+                    error = where + " has no parameter '" + key + "'";
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        bool knownParamsIn(const nlohmann::json &chain, std::string &error)
+        {
+            if (!chain.is_array())
+                return true;
+            for (const auto &node : chain)
+            {
+                if (!node.is_object())
+                    continue;
+                if (node.contains("lanes") && node["lanes"].is_array())
+                {
+                    for (const auto &lane : node["lanes"])
+                    {
+                        if (!lane.is_object())
+                            continue;
+                        const std::string lane_name = "the mask of '" + lane.value("name", std::string("a branch")) + "'";
+                        if (lane.contains("mask") && lane["mask"].is_object() && lane["mask"].contains("components") &&
+                            lane["mask"]["components"].is_array())
+                            for (const auto &component : lane["mask"]["components"])
+                            {
+                                if (!component.is_object() || !component.contains("params"))
+                                    continue;
+                                const MaskSource *source = MaskRegistry::instance().find(component.value("source", std::string()));
+                                if (source && !knownParams(component["params"], source->descriptor(),
+                                                           lane_name + " (" + source->descriptor().label + ")", error))
+                                    return false;
+                            }
+                        if (lane.contains("steps") && !knownParamsIn(lane["steps"], error))
+                            return false;
+                    }
+                    continue;
+                }
+                const AdjustmentTool *tool = ToolRegistry::instance().find(node.value("tool", std::string()));
+                if (tool && node.contains("params") &&
+                    !knownParams(node["params"], tool->descriptor(), tool->descriptor().label, error))
+                    return false;
+            }
+            return true;
+        }
+
+        void stripIds(nlohmann::json &chain)
+        {
+            if (!chain.is_array())
+                return;
+            for (auto &node : chain)
+            {
+                if (!node.is_object())
+                    continue;
+                node.erase("id");
+                if (node.contains("lanes") && node["lanes"].is_array())
+                    for (auto &lane : node["lanes"])
+                        if (lane.is_object())
+                        {
+                            lane.erase("id");
+                            if (lane.contains("steps"))
+                                stripIds(lane["steps"]);
+                        }
+            }
+        }
+    }
+
+    bool RecipeStore::fileEntries(const nlohmann::json &file, std::vector<FileEntry> &entries, std::string &error)
+    {
+        entries.clear();
+        const std::string format = file.is_object() ? file.value("format", std::string()) : std::string();
+        const bool pipeline = format == kPipelineFormat;
+        if (!pipeline && format != kFileFormat)
+        {
+            error = "the file is not a Vurio pipeline or recipes file";
+            return false;
+        }
+        const int version = file.value("version", 0);
+        if (version > (pipeline ? kPipelineVersion : kFileVersion))
+        {
+            error = "the file was written by a newer build (format version " + std::to_string(version) + ")";
+            return false;
+        }
+        const char *list = pipeline ? "pipelines" : "recipes";
+        if (!file.contains(list) || !file[list].is_array())
+        {
+            error = "the file holds no recipes";
+            return false;
+        }
+        for (const auto &item : file[list])
+        {
+            FileEntry entry;
+            entry.name = item.is_object() ? item.value("name", std::string()) : std::string();
+            entry.description = item.is_object() ? item.value("description", std::string()) : std::string();
+            if (entry.name.empty())
+                entry.error = "entry has no name";
+            else if (pipeline)
+            {
+                // A file's ids only say what connects to what; the chain
+                // gets ids of its own.
+                if (PipelineGraph::toChain(item, entry.chain, entry.error))
+                    stripIds(entry.chain);
+            }
+            else if (!item.contains("chain") || !item["chain"].is_array())
+                entry.error = "entry has no chain";
+            else
+                entry.chain = item["chain"];
+            if (entry.error.empty())
+                knownParamsIn(entry.chain, entry.error);
+            if (!entry.error.empty())
+                entry.chain = nullptr;
+            entries.push_back(std::move(entry));
+        }
+        return true;
     }
 
     RecipeStore::ConflictPolicy RecipeStore::policyFromString(const std::string &s)
@@ -594,35 +750,22 @@ namespace MediaDedup::Adjustments
             result.error = std::string("the file is not valid JSON: ") + e.what();
             return result;
         }
-        if (!file.is_object() || file.value("format", std::string()) != kFileFormat)
-        {
-            result.error = "the file is not a Vurio recipes file";
+        std::vector<FileEntry> entries;
+        if (!fileEntries(file, entries, result.error))
             return result;
-        }
-        int version = file.value("version", 0);
-        if (version > kFileVersion)
-        {
-            result.error = "the file was written by a newer build (format version " + std::to_string(version) + ")";
-            return result;
-        }
-        if (!file.contains("recipes") || !file["recipes"].is_array())
-        {
-            result.error = "the file holds no recipes";
-            return result;
-        }
         result.ok = true;
-        for (const auto &entry : file["recipes"])
+        for (const FileEntry &entry : entries)
         {
             ImportOutcome o;
-            o.name = entry.is_object() ? entry.value("name", std::string()) : std::string();
-            if (!entry.is_object() || o.name.empty() || !entry.contains("chain"))
+            o.name = entry.name;
+            if (!entry.error.empty())
             {
                 o.outcome = "error";
-                o.message = "entry has no name or chain";
+                o.message = entry.error;
                 result.outcomes.push_back(o);
                 continue;
             }
-            nlohmann::json ready = prepared(entry["chain"], true);
+            nlohmann::json ready = prepared(entry.chain, true);
             Validation v = validate(ready.dump());
             if (!v.ok)
             {
@@ -632,7 +775,7 @@ namespace MediaDedup::Adjustments
                 continue;
             }
             int64_t hash = contentHash(ready);
-            std::string description = entry.value("description", std::string());
+            std::string description = entry.description;
             bool has_geometry = false;
             for (const auto &n : ready)
                 if (isGeometry(n))

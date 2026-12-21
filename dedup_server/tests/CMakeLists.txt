@@ -105,6 +105,9 @@ set(UNIT_TEST_SOURCES
     unit/test_preview_session.cpp
     unit/test_layer_tools.cpp
     unit/test_recipes.cpp
+    unit/test_auto_enhance.cpp
+    unit/test_condition.cpp
+    unit/test_pipeline.cpp
     unit/test_lanes.cpp
     unit/test_catalogue.cpp
     unit/test_drivers.cpp
@@ -128,6 +131,10 @@ set(ADJUSTMENTS_SOURCES
     ${CMAKE_SOURCE_DIR}/src/adjustments/blend.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/drivers.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/scene_signals.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/auto_enhance.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/conditions.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_graph.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_schema.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/masks.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/mask_detectors.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/export_models.cpp
@@ -275,6 +282,24 @@ foreach(test_source ${UNIT_TEST_SOURCES})
         )
     elseif(${test_name} STREQUAL "test_recipes")
         add_test(NAME ${test_name} COMMAND all_unit_tests --gtest_filter="RecipeStoreTest.*")
+        set_tests_properties(${test_name} PROPERTIES
+            OUTPUT_FILE "${TEST_OUTPUT_DIRECTORY}/${test_name}.log"
+            TIMEOUT 300
+        )
+    elseif(${test_name} STREQUAL "test_pipeline")
+        add_test(NAME ${test_name} COMMAND all_unit_tests --gtest_filter="PipelineTest.*")
+        set_tests_properties(${test_name} PROPERTIES
+            OUTPUT_FILE "${TEST_OUTPUT_DIRECTORY}/${test_name}.log"
+            TIMEOUT 300
+        )
+    elseif(${test_name} STREQUAL "test_condition")
+        add_test(NAME ${test_name} COMMAND all_unit_tests --gtest_filter="ConditionTest.*")
+        set_tests_properties(${test_name} PROPERTIES
+            OUTPUT_FILE "${TEST_OUTPUT_DIRECTORY}/${test_name}.log"
+            TIMEOUT 300
+        )
+    elseif(${test_name} STREQUAL "test_auto_enhance")
+        add_test(NAME ${test_name} COMMAND all_unit_tests --gtest_filter="AutoEnhanceTest.*")
         set_tests_properties(${test_name} PROPERTIES
             OUTPUT_FILE "${TEST_OUTPUT_DIRECTORY}/${test_name}.log"
             TIMEOUT 300
@@ -852,6 +877,7 @@ foreach(test_source ${UNIT_TEST_SOURCES})
     # into exports, so every standalone test compiling it needs the library.
     target_link_libraries(${test_name} 
         ${GTEST_LIBRARIES} 
+        vurio_condition
         pthread
         ${Poco_LIBRARIES}
         ${SQLITE3_LIBRARIES}
@@ -928,6 +954,10 @@ target_sources(all_unit_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src/adjustments/blend.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/drivers.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/scene_signals.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/auto_enhance.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/conditions.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_graph.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_schema.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/masks.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/mask_detectors.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/export_models.cpp
@@ -998,6 +1028,7 @@ target_sources(all_unit_tests PRIVATE
     ${CMAKE_BINARY_DIR}/generated/broker.pb.cc
     ${CMAKE_BINARY_DIR}/generated/broker.grpc.pb.cc
 )
+target_compile_definitions(all_unit_tests PRIVATE VURIO_SPEC_DIR="${CMAKE_SOURCE_DIR}/spec")
 target_include_directories(all_unit_tests PRIVATE
     ${LIBRAW_INCLUDE_DIRS}
     ${LIBTIFF_INCLUDE_DIRS}
@@ -1016,6 +1047,7 @@ target_link_directories(all_unit_tests PRIVATE
 )
 target_link_libraries(all_unit_tests 
     ${GTEST_LIBRARIES}
+    vurio_condition
     llama
     pthread
     ${Poco_LIBRARIES}
@@ -1160,6 +1192,9 @@ foreach(test_source ${UNIT_TEST_SOURCES})
       NOT ${test_name} STREQUAL "test_mask_service" AND
       NOT ${test_name} STREQUAL "test_drivers" AND
       NOT ${test_name} STREQUAL "test_lanes" AND
+      NOT ${test_name} STREQUAL "test_auto_enhance" AND
+      NOT ${test_name} STREQUAL "test_condition" AND
+      NOT ${test_name} STREQUAL "test_pipeline" AND
       NOT ${test_name} STREQUAL "test_catalogue")
         add_dependencies(${test_name} ${TEST_DATA_DEPENDENCY})
     endif()

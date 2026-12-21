@@ -1,0 +1,181 @@
+{
+  "format": "vurio-pipeline",
+  "version": 1,
+  "environment": "vurio.pipeline.v1",
+  "pipelines": [
+    {
+      "name": "Adaptive develop",
+      "description": "One recipe that develops each photo differently: it reads the camera data and the scene, then decides which steps run and how strongly.",
+      "includes_geometry": false,
+      "nodes": [
+        {
+          "id": "denoise", "tool": "denoise",
+          "params": {"version": 1, "luminance": 0.25, "color": 0.4},
+          "when": "has(source.iso) ? source.iso >= 1600 : scene.noise > 0.35",
+          "drivers": {
+            "luminance": {"signal": "iso", "points": [[1600, 0.15], [6400, 0.35], [25600, 0.6]]},
+            "color": {"signal": "noise", "points": [[0.2, 0.25], [0.8, 0.7]]}
+          }
+        },
+        {
+          "id": "balance", "tool": "white_balance",
+          "params": {"version": 2, "temperature": 0.0, "tint": 0.0},
+          "when": "scene.light_colour < 0.4 || scene.light_colour > 0.6",
+          "drivers": {
+            "temperature": {"signal": "light_colour", "points": [[0.0, 0.25], [0.4, 0.05], [0.6, -0.05], [1.0, -0.3]]}
+          }
+        },
+        {
+          "id": "expose", "tool": "exposure",
+          "params": {"version": 1, "ev": 0.0},
+          "drivers": {
+            "ev": {"signal": "scene_brightness", "points": [[0.15, 0.6], [0.45, 0.15], [0.7, 0.0], [0.9, -0.25]]}
+          }
+        },
+
+        {
+          "id": "glow_key", "tool": "luma_key",
+          "params": {"version": 1, "keep": "highlights", "key": "brightest_channel", "threshold": 0.92, "softness": 0.06, "size_limit": 0.05}
+        },
+        {
+          "id": "glow_blur", "tool": "blur",
+          "params": {"version": 1, "radius": 0.012, "linear": true}
+        },
+        {
+          "id": "glow_tint", "tool": "color_filter",
+          "params": {"version": 1, "hue": 18.0, "saturation": 0.7, "density": 0.6}
+        },
+        {
+          "id": "night_glow", "name": "Night glow",
+          "merge": {"blend": "linear_add", "strength": 0.7},
+          "mask": {"components": [{"source": "luminance", "params": {"version": 1, "lo": 0.0, "hi": 0.6, "knee": 0.2}}]},
+          "when": "scene.brightness < 0.45 && scene.highlights > 0.02",
+          "drivers": {
+            "strength": {"signal": "scene_brightness", "points": [[0.1, 0.85], [0.45, 0.3]]}
+          }
+        },
+
+        {
+          "id": "lift", "tool": "exposure",
+          "params": {"version": 1, "ev": 0.8}
+        },
+        {
+          "id": "lift_soften", "tool": "bright_contrast",
+          "params": {"version": 1, "brightness": 0.0, "contrast": -0.15}
+        },
+        {
+          "id": "shadow_lift", "name": "Shadow lift",
+          "merge": {"blend": "normal", "strength": 0.6},
+          "mask": {"components": [{"source": "luminance", "params": {"version": 1, "lo": 0.0, "hi": 0.28, "knee": 0.15}}]},
+          "when": "scene.brightness < 0.5 && !(has(source.shutter_seconds) && source.shutter_seconds >= 1.0)"
+        },
+
+        {
+          "id": "contrast", "tool": "bright_contrast",
+          "params": {"version": 1, "brightness": 0.0, "contrast": 0.1},
+          "drivers": {
+            "contrast": {"signal": "scene_brightness", "points": [[0.2, 0.04], [0.6, 0.14]]}
+          }
+        },
+
+        {
+          "id": "sky_dehaze", "tool": "dehaze",
+          "params": {"version": 1, "amount": 0.3}
+        },
+        {
+          "id": "sky_colour", "tool": "hsl",
+          "params": {"version": 1, "blue_sat": 0.2, "blue_lum": -0.15, "aqua_hue": 8.0}
+        },
+        {
+          "id": "sky", "name": "Daylight sky",
+          "merge": {"blend": "normal", "strength": 0.8},
+          "mask": {"components": [
+            {"source": "color_range", "params": {"version": 1, "hue": 215.0, "range": 40.0, "sat_min": 0.12, "softness": 0.6}},
+            {"source": "linear", "op": "intersect", "params": {"version": 1, "x0": 0.5, "y0": 0.65, "x1": 0.5, "y1": 0.25}}
+          ]},
+          "when": "scene.brightness >= 0.45 && (!has(source.focal_length_mm) || source.focal_length_mm <= 60.0)"
+        },
+
+        {
+          "id": "soften", "tool": "clarity",
+          "params": {"version": 1, "amount": -0.35, "radius": 0.06}
+        },
+        {
+          "id": "soften_warm", "tool": "white_balance",
+          "params": {"version": 2, "temperature": 0.04, "tint": 0.01}
+        },
+        {
+          "id": "portrait", "name": "Portrait soften",
+          "merge": {"blend": "normal", "strength": 0.55},
+          "mask": {"components": [{"source": "radial", "params": {"version": 1, "cx": 0.5, "cy": 0.42, "rx": 0.3, "ry": 0.38, "rotation": 0.0, "softness": 0.8}}]},
+          "when": "has(source.focal_length_mm) && has(source.aperture) && source.focal_length_mm >= 70.0 && source.aperture <= 2.8"
+        },
+
+        {
+          "id": "grade", "tool": "color_grade",
+          "params": {"version": 1, "shadows_hue": 215.0, "shadows_amount": 0.12, "highlights_hue": 42.0, "highlights_amount": 0.1, "balance": 0.1},
+          "when": "!source.camera_make.matches('(?i)^fuji') || source.camera_model.contains('GFX')"
+        },
+        {
+          "id": "grain", "tool": "grain",
+          "params": {"version": 1, "amount": 0.18, "size": 0.003, "color": 0.1, "seed": 7},
+          "when": "!has(source.iso) || source.iso < 3200",
+          "drivers": {
+            "amount": {"signal": "scene_brightness", "points": [[0.2, 0.3], [0.8, 0.12]]}
+          }
+        },
+        {
+          "id": "sharpen", "tool": "sharpen",
+          "params": {"version": 1, "amount": 0.5, "radius": 0.002, "threshold": 0.02},
+          "when": "scene.noise <= 0.5",
+          "drivers": {
+            "amount": {"signal": "noise", "points": [[0.0, 0.7], [0.5, 0.25]]},
+            "threshold": {"signal": "noise", "points": [[0.0, 0.0], [0.5, 0.06]]}
+          }
+        },
+        {
+          "id": "vignette", "tool": "vignette",
+          "params": {"version": 1, "amount": -0.2, "midpoint": 0.5, "roundness": 0.3, "feather": 0.7},
+          "when": "!(source.lens_model.contains('Fisheye') || source.lens_model.contains('fisheye'))",
+          "drivers": {
+            "amount": {"signal": "aperture", "points": [[1.4, -0.08], [5.6, -0.25]]}
+          }
+        }
+      ],
+      "edges": [
+        {"from": "in", "to": "denoise"},
+        {"from": "denoise", "to": "balance"},
+        {"from": "balance", "to": "expose"},
+
+        {"from": "expose", "to": "glow_key"},
+        {"from": "glow_key", "to": "glow_blur"},
+        {"from": "glow_blur", "to": "glow_tint"},
+        {"from": "glow_tint", "to": "night_glow", "port": "layer"},
+        {"from": "expose", "to": "night_glow"},
+
+        {"from": "expose", "to": "lift"},
+        {"from": "lift", "to": "lift_soften"},
+        {"from": "lift_soften", "to": "shadow_lift", "port": "layer"},
+        {"from": "night_glow", "to": "shadow_lift"},
+
+        {"from": "shadow_lift", "to": "contrast"},
+
+        {"from": "contrast", "to": "sky_dehaze"},
+        {"from": "sky_dehaze", "to": "sky_colour"},
+        {"from": "sky_colour", "to": "sky", "port": "layer"},
+        {"from": "contrast", "to": "sky"},
+
+        {"from": "contrast", "to": "soften"},
+        {"from": "soften", "to": "soften_warm"},
+        {"from": "soften_warm", "to": "portrait", "port": "layer"},
+        {"from": "sky", "to": "portrait"},
+
+        {"from": "portrait", "to": "grade"},
+        {"from": "grade", "to": "grain"},
+        {"from": "grain", "to": "sharpen"},
+        {"from": "sharpen", "to": "vignette"},
+        {"from": "vignette", "to": "out"}
+      ]
+    }
+  ]
+}

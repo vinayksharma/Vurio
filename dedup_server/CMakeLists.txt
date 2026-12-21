@@ -209,6 +209,41 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(llama_cpp)
 
+# SPEC-1 (docs/todo_pipeline_spec.md): CEL for pipeline conditions
+# (cmake/cel.cmake), the published environment in spec/pipeline/v1, and the
+# condition engine on top of them. A library of its own so the server and
+# the tests link one copy.
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/cel.cmake)
+set(VURIO_SPEC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/spec)
+set(PIPELINE_ENV_PROTO ${VURIO_SPEC_DIR}/pipeline/v1/environment.proto)
+set(PIPELINE_ENV_YAML ${VURIO_SPEC_DIR}/pipeline/v1/environment.yaml)
+set(PIPELINE_ENV_PB ${PROTO_BUILD_DIR}/pipeline/v1/environment.pb.cc)
+set(PIPELINE_ENV_INC ${CMAKE_BINARY_DIR}/embedded/pipeline_environment.inc)
+add_custom_command(
+    OUTPUT ${PIPELINE_ENV_PB} ${PROTO_BUILD_DIR}/pipeline/v1/environment.pb.h
+    COMMAND ${PROTOC_EXECUTABLE} --cpp_out=${PROTO_BUILD_DIR} -I ${VURIO_SPEC_DIR} ${PIPELINE_ENV_PROTO}
+    DEPENDS ${PIPELINE_ENV_PROTO}
+    COMMENT "Generating the pipeline environment's types"
+)
+add_custom_command(
+    OUTPUT ${PIPELINE_ENV_INC}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/embedded
+    COMMAND ${CMAKE_COMMAND} -DIN=${PIPELINE_ENV_YAML} -DOUT=${PIPELINE_ENV_INC} -DTAG=VPIPELINE
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_text.cmake
+    DEPENDS ${PIPELINE_ENV_YAML} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_text.cmake
+    COMMENT "Embedding the pipeline environment"
+    VERBATIM
+)
+add_library(vurio_condition STATIC
+    src/adjustments/condition.cpp
+    ${PIPELINE_ENV_PB}
+    ${PIPELINE_ENV_INC}
+)
+target_include_directories(vurio_condition
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+    PRIVATE ${PROTO_BUILD_DIR} ${CMAKE_BINARY_DIR}/embedded)
+target_link_libraries(vurio_condition PUBLIC vurio_cel)
+
 # Optional ONNX Runtime (generic, cross-platform friendly)
 # Allow user to provide ONNXRUNTIME_ROOT (var or env) or rely on common prefixes
 if(NOT ONNXRUNTIME_ROOT AND DEFINED ENV{ONNXRUNTIME_ROOT})
@@ -353,6 +388,10 @@ add_executable(media_dedup_server
     src/adjustments/blend.cpp
     src/adjustments/drivers.cpp
     src/adjustments/scene_signals.cpp
+    src/adjustments/auto_enhance.cpp
+    src/adjustments/conditions.cpp
+    src/adjustments/pipeline_graph.cpp
+    src/adjustments/pipeline_schema.cpp
     src/adjustments/masks.cpp
     src/adjustments/mask_detectors.cpp
     src/adjustments/export_models.cpp
@@ -474,6 +513,7 @@ endif()
 
 # Link libraries
 target_link_libraries(media_dedup_server
+    vurio_condition
     Poco::Foundation
     Poco::Data
     Poco::DataSQLite

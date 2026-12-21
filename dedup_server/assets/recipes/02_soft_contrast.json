@@ -1,13 +1,19 @@
 {
-  "format": "vurio-recipes",
+  "format": "vurio-pipeline",
   "version": 1,
-  "recipes": [
+  "environment": "vurio.pipeline.v1",
+  "pipelines": [
     {
       "name": "Soft contrast",
       "description": "Gentle contrast, slightly less saturation.",
-      "chain": [
-        {"tool": "bright_contrast", "params": {"version": 1, "brightness": 0.0, "contrast": 0.15}},
-        {"tool": "saturation", "params": {"version": 1, "amount": -0.1}}
+      "nodes": [
+        {"id": "bright_contrast", "tool": "bright_contrast", "params": {"version": 1, "brightness": 0.0, "contrast": 0.15}},
+        {"id": "saturation", "tool": "saturation", "params": {"version": 1, "amount": -0.1}}
+      ],
+      "edges": [
+        {"from": "in", "to": "bright_contrast"},
+        {"from": "bright_contrast", "to": "saturation"},
+        {"from": "saturation", "to": "out"}
       ]
     }
   ]

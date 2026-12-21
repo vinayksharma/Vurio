@@ -9,6 +9,10 @@
 
 #include "core/grpc_server/grpc_service_common.hpp"
 #include "adjustments/drivers.hpp"
+#include "adjustments/auto_enhance.hpp"
+#include "adjustments/condition.hpp"
+#include "adjustments/conditions.hpp"
+#include <cstdio>
 #include "adjustments/recipe_store.hpp"
 #include "adjustments/scene_signals.hpp"
 
@@ -91,15 +95,67 @@ public:
         nlohmann::json chain;
         std::string error;
         if (!RecipeStore::parseChain(request->chain_json(), chain, error) ||
-            !Drivers::validate(chain, ToolRegistry::instance(), error)) {
+            !Drivers::validate(chain, ToolRegistry::instance(), error) ||
+            !Conditions::validate(chain, error)) {
             reply->set_ok(false);
             reply->set_error_message(error);
             return grpc::Status::OK;
+        }
+        // SPEC-1: the chain comes from another photograph, so its
+        // conditions are answered again for this one, before the drivers
+        // (as on recipe apply).
+        if (Conditions::hasAny(chain)) {
+            std::vector<std::string> failures;
+            reply->set_conditions_changed(
+                Conditions::answer(chain, Conditions::bindingsFor(request->file_path()), &failures));
+            for (const auto& failure : failures) reply->add_condition_errors(failure);
         }
         int n = Drivers::resolve(chain, SignalService::instance().forFile(request->file_path()), ToolRegistry::instance());
         reply->set_ok(true);
         reply->set_chain_json(chain.dump());
         reply->set_resolved(n);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status CheckCondition(grpc::ServerContext*, const vurio::dedup::CheckConditionRequest* request,
+                                vurio::dedup::CheckConditionResponse* reply) override {
+        using namespace MediaDedup::Adjustments;
+        const auto& engine = ConditionEngine::instance();
+        const bool has_file = !request->file_path().empty();
+        const nlohmann::json values = has_file ? Conditions::bindingsFor(request->file_path()) : nlohmann::json::object();
+        for (const auto& field : engine.fields()) {
+            auto* f = reply->add_fields();
+            f->set_path(field.path);
+            f->set_kind(field.kind);
+            f->set_optional(field.optional);
+            const auto dot = field.path.find('.');
+            const std::string variable = field.path.substr(0, dot), name = field.path.substr(dot + 1);
+            if (!values.contains(variable) || !values[variable].contains(name)) continue;
+            const auto& value = values[variable][name];
+            f->set_has_value(true);
+            if (value.is_string()) f->set_value_text(value.get<std::string>());
+            else if (value.is_boolean()) f->set_value_text(value.get<bool>() ? "true" : "false");
+            else if (value.is_number()) {
+                char text[32];
+                std::snprintf(text, sizeof(text), "%.4g", value.get<double>());
+                f->set_value_text(text);
+            }
+        }
+        if (request->expression().empty()) return grpc::Status::OK;
+        std::string error;
+        if (!engine.check(request->expression(), error)) {
+            reply->set_error_message(error);
+            return grpc::Status::OK;
+        }
+        reply->set_ok(true);
+        if (!has_file) return grpc::Status::OK;
+        bool answer = false;
+        if (engine.evaluate(request->expression(), values, answer, error)) {
+            reply->set_answered(true);
+            reply->set_answer(answer);
+        } else {
+            reply->set_error_message(error);
+        }
         return grpc::Status::OK;
     }
 
@@ -110,6 +166,17 @@ public:
         Mode mode = request->mode() == "append" ? Mode::Append : request->mode() == "insert" ? Mode::Insert : Mode::Replace;
         auto result = MediaDedup::Adjustments::RecipeStore::instance().apply(request->file_path(), request->recipe_id(),
                                                                              mode, request->index());
+        return finishCommit(result, reply);
+    }
+
+    grpc::Status AutoEnhance(grpc::ServerContext*, const vurio::dedup::AdjustmentsFileRequest* request,
+                             vurio::dedup::SetAdjustmentsResponse* reply) override {
+        return finishCommit(MediaDedup::Adjustments::AutoEnhance::apply(request->file_path()), reply);
+    }
+
+    static grpc::Status finishCommit(const MediaDedup::Adjustments::AdjustmentStore::CommitResult& result,
+                                     vurio::dedup::SetAdjustmentsResponse* reply) {
+        using Outcome = MediaDedup::Adjustments::AdjustmentStore::Outcome;
         reply->set_success(result.outcome == Outcome::Ok);
         reply->set_error_message(result.error);
         reply->set_render_revision(result.render_revision);

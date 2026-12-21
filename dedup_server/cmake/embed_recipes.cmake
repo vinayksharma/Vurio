@@ -4,7 +4,7 @@
 #
 #   cmake -DRECIPES_DIR=<folder> -DOUT=<builtin_recipes.inc> -P embed_recipes.cmake
 #
-# Each file is a Vurio recipes file, the same format the app exports. A file
+# Each file is a Vurio pipeline file (SPEC-1), the same format the app exports. A file
 # that is not valid JSON, or not that format, fails the build here rather
 # than at server start.
 file(GLOB recipe_files "${RECIPES_DIR}/*.json")
@@ -21,10 +21,14 @@ foreach(recipe_file IN LISTS recipe_files)
     if(json_error)
         message(FATAL_ERROR "assets/recipes/${file_name}: ${json_error}")
     endif()
-    if(NOT format STREQUAL "vurio-recipes")
-        message(FATAL_ERROR "assets/recipes/${file_name}: not a Vurio recipes file (format is '${format}')")
+    if(format STREQUAL "vurio-pipeline")
+        set(list_key pipelines)
+    elseif(format STREQUAL "vurio-recipes")
+        set(list_key recipes)
+    else()
+        message(FATAL_ERROR "assets/recipes/${file_name}: not a Vurio pipeline or recipes file (format is '${format}')")
     endif()
-    string(JSON recipe_count ERROR_VARIABLE json_error LENGTH "${body}" recipes)
+    string(JSON recipe_count ERROR_VARIABLE json_error LENGTH "${body}" ${list_key})
     if(json_error OR recipe_count EQUAL 0)
         message(FATAL_ERROR "assets/recipes/${file_name}: holds no recipes")
     endif()

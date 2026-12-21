@@ -1,5 +1,6 @@
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/drivers.hpp"
+#include "adjustments/conditions.hpp"
 #include "adjustments/masks.hpp"
 #include <chrono>
 #include <cmath>
@@ -583,6 +584,9 @@ namespace MediaDedup::Adjustments
         // LOOK-5: drivers never reach the plan, but a chain carrying a
         // malformed one is refused like any other malformed node.
         if (!Drivers::validate(chain, registry, error))
+            return false;
+        // SPEC-1: likewise a condition that does not check.
+        if (!Conditions::validate(chain, error))
             return false;
         RenderPlan plan;
         if (!compileChain(chain, registry, plan, error, true, keep_lanes))
