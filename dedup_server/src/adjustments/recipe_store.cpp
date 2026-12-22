@@ -3,6 +3,7 @@
 #include "adjustments/condition.hpp"
 #include "adjustments/conditions.hpp"
 #include "adjustments/pipeline_graph.hpp"
+#include "adjustments/pipeline_requirements.hpp"
 #include "database/user_settings_ops.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/tool_registry.hpp"
@@ -561,6 +562,7 @@ namespace MediaDedup::Adjustments
         file["format"] = kPipelineFormat;
         file["version"] = kPipelineVersion;
         file["environment"] = ConditionEngine::kEnvironmentName;
+        file["minor"] = PipelineRequirements::kMinor;
         file["exported_at"] = AdjustmentDocument::nowIso8601();
         nlohmann::json recipes = nlohmann::json::array();
         std::set<std::string> wanted(ids.begin(), ids.end());
@@ -578,6 +580,7 @@ namespace MediaDedup::Adjustments
             if (!parseChain(row.chain, chain, error))
                 chain = nlohmann::json::array();
             const nlohmann::json graph = PipelineGraph::fromChain(chain);
+            r["requires"] = PipelineRequirements::of(chain);
             r["nodes"] = graph["nodes"];
             r["edges"] = graph["edges"];
             recipes.push_back(r);
@@ -706,13 +709,21 @@ namespace MediaDedup::Adjustments
             {
                 // A file's ids only say what connects to what; the chain
                 // gets ids of its own.
-                if (PipelineGraph::toChain(item, entry.chain, entry.error))
+                // What the file says it needs is checked first: a newer
+                // build may write a graph this one cannot even convert.
+                if (PipelineRequirements::satisfied(item.contains("requires") ? item["requires"] : nlohmann::json(),
+                                                    nullptr, entry.error) &&
+                    PipelineGraph::toChain(item, entry.chain, entry.error))
                     stripIds(entry.chain);
             }
             else if (!item.contains("chain") || !item["chain"].is_array())
                 entry.error = "entry has no chain";
             else
                 entry.chain = item["chain"];
+            // And what it uses, listed or not: an unknown tool would
+            // otherwise be kept and do nothing (SPEC-3).
+            if (entry.error.empty())
+                PipelineRequirements::satisfied(nullptr, entry.chain, entry.error);
             if (entry.error.empty())
                 knownParamsIn(entry.chain, entry.error);
             if (!entry.error.empty())

@@ -2,10 +2,23 @@
   "format": "vurio-pipeline",
   "version": 1,
   "environment": "vurio.pipeline.v1",
+  "minor": 0,
   "pipelines": [
     {
       "name": "Adaptive develop",
       "description": "One recipe that develops each photo differently: it reads the camera data and the scene, then decides which steps run and how strongly.",
+      "requires": [
+        "blend.linear_add", "blend.normal", "field.scene.brightness", "field.scene.highlights",
+        "field.scene.light_colour", "field.scene.noise", "field.source.aperture",
+        "field.source.camera_make", "field.source.camera_model", "field.source.focal_length_mm",
+        "field.source.iso", "field.source.lens_model", "field.source.shutter_seconds",
+        "mask.color_range@1", "mask.linear@1", "mask.luminance@1", "mask.radial@1",
+        "signal.aperture", "signal.iso", "signal.light_colour", "signal.noise",
+        "signal.scene_brightness", "tool.blur@1", "tool.bright_contrast@1", "tool.clarity@1",
+        "tool.color_filter@1", "tool.color_grade@1", "tool.dehaze@1", "tool.denoise@1",
+        "tool.exposure@1", "tool.grain@1", "tool.hsl@1", "tool.luma_key@1", "tool.sharpen@1",
+        "tool.vignette@1", "tool.white_balance@2"
+      ],
       "includes_geometry": false,
       "nodes": [
         {

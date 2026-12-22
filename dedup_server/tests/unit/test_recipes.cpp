@@ -14,6 +14,7 @@
 #include "adjustments/adjustment_store.hpp"
 #include "adjustments/conditions.hpp"
 #include "adjustments/drivers.hpp"
+#include "adjustments/pipeline_requirements.hpp"
 #include "adjustments/recipe_store.hpp"
 #include "adjustments/scene_signals.hpp"
 #include "adjustments/sidecar_store.hpp"
@@ -397,6 +398,96 @@ TEST_F(RecipeStoreTest, ImportRefusesAParameterTheToolDoesNotHave)
     EXPECT_EQ(mask.outcomes[0].outcome, "error");
     EXPECT_NE(mask.outcomes[0].message.find("'fether'"), std::string::npos) << mask.outcomes[0].message;
     EXPECT_NE(mask.outcomes[0].message.find("Glow"), std::string::npos) << mask.outcomes[0].message;
+}
+
+// SPEC-3: a recipe that needs what this build does not have is refused,
+// and the message says what it needs.
+TEST_F(RecipeStoreTest, ImportRefusesWhatThisBuildDoesNotHaveAndSaysWhat)
+{
+    auto &store = RecipeStore::instance();
+    const auto file = [](const std::string &node, const std::string &requires_list = "") {
+        return R"({"format":"vurio-pipeline","version":1,"minor":3,"pipelines":[{"name":"Newer",)" +
+               (requires_list.empty() ? std::string() : "\"requires\":" + requires_list + ",") +
+               R"("nodes":[)" + node + R"(],"edges":[{"from":"in","to":"n"},{"from":"n","to":"out"}]}]})";
+    };
+    const auto refused = [&](const std::string &text, const std::vector<std::string> &expect) {
+        auto r = store.importJson(text, RecipeStore::ConflictPolicy::KeepBoth);
+        ASSERT_EQ(r.outcomes.size(), 1u) << r.error;
+        EXPECT_EQ(r.outcomes[0].outcome, "error") << text;
+        EXPECT_NE(r.outcomes[0].message.find("needs a newer version of Vurio"), std::string::npos) << r.outcomes[0].message;
+        for (const auto &e : expect)
+            EXPECT_NE(r.outcomes[0].message.find(e), std::string::npos) << r.outcomes[0].message;
+    };
+    const std::string grain = R"({"id":"n","tool":"grain","params":{"version":1,"amount":0.2}})";
+
+    // Nothing missing: imported, with or without the list.
+    auto ok = store.importJson(file(grain, R"(["tool.grain@1","blend.normal","signal.iso","field.source.iso","mask.sky@1"])"),
+                               RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_EQ(ok.outcomes.size(), 1u) << ok.error;
+    EXPECT_EQ(ok.outcomes[0].outcome, "imported") << ok.outcomes[0].message;
+
+    // A tool this build does not have: before SPEC-3 it was kept and did nothing.
+    refused(file(R"({"id":"n","tool":"halation","params":{"version":1,"amount":0.2}})"), {"the tool 'halation'"});
+    // A known tool written for a newer version of its parameters.
+    refused(file(R"({"id":"n","tool":"grain","params":{"version":9,"amount":0.2}})"),
+            {"version 9 of the Grain tool", "this version has 1"});
+    // Listed needs are enough on their own, whatever the kind, and all are named.
+    refused(file(grain, R"(["tool.grain@1","tool.halation@1","mask.depth@1","blend.glow","signal.tilt","field.source.face_count","node.loop"])"),
+            {"the tool 'halation'", "the mask source 'depth'", "the blend mode 'glow'", "the scene signal 'tilt'",
+             "the condition value 'source.face_count'", "'node.loop'"});
+    // A condition that reads a value this build does not measure.
+    refused(file(R"({"id":"n","tool":"grain","params":{"version":1,"amount":0.2},"when":"source.face_count > 0"})"),
+            {"the condition value 'source.face_count'"});
+    // A malformed list is said to be one.
+    auto bad = store.importJson(file(grain, R"("tool.grain@1")"), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_EQ(bad.outcomes.size(), 1u);
+    EXPECT_EQ(bad.outcomes[0].outcome, "error");
+    EXPECT_NE(bad.outcomes[0].message.find("'requires'"), std::string::npos) << bad.outcomes[0].message;
+
+    // The older recipes format is held to the same.
+    auto old = store.importJson(R"({"format":"vurio-recipes","version":1,"recipes":[{"name":"Old newer",
+                                    "chain":[{"tool":"halation","params":{"version":1}}]}]})",
+                                RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_EQ(old.outcomes.size(), 1u) << old.error;
+    EXPECT_EQ(old.outcomes[0].outcome, "error");
+    EXPECT_NE(old.outcomes[0].message.find("the tool 'halation'"), std::string::npos) << old.outcomes[0].message;
+}
+
+// SPEC-3: export says what each recipe needs, and this build has all of it.
+TEST_F(RecipeStoreTest, ExportListsWhatEachRecipeNeeds)
+{
+    auto &store = RecipeStore::instance();
+    const std::string chain = R"J([
+        {"tool":"denoise","params":{"version":1,"luminance":0.2},"when":"has(source.iso) && source.iso >= 1600 || scene.noise > 0.5"},
+        {"tool":"grain","params":{"version":1,"amount":0.2},"blend":"overlay",
+         "drivers":{"amount":{"signal":"scene_brightness","points":[[0,0.4],[1,0.1]]}}},
+        {"tool":"split","lanes":[{"name":"Sky","merge":{"blend":"screen","strength":1},
+          "when":"source.camera_make.startsWith('scene.fake') && !source.camera_model.contains(\"source.iso2\")",
+          "mask":{"components":[{"source":"sky","params":{"version":1}}]},
+          "steps":[{"tool":"exposure","params":{"version":1,"ev":0.2}}]}]}])J";
+    auto saved = store.save("Needs", "", chain, "", false);
+    ASSERT_EQ(saved.outcome, RecipeStore::Outcome::Ok) << saved.error;
+    const json file = json::parse(store.exportJson({saved.recipe->id}));
+    EXPECT_EQ(file.value("minor", -1), MediaDedup::Adjustments::PipelineRequirements::kMinor);
+    const std::vector<std::string> needs = file["pipelines"][0]["requires"].get<std::vector<std::string>>();
+    const std::vector<std::string> expect = {"blend.overlay", "blend.screen", "field.scene.noise", "field.source.camera_make",
+                                             "field.source.camera_model", "field.source.iso", "mask.sky@1",
+                                             "signal.scene_brightness", "tool.denoise@1", "tool.exposure@1", "tool.grain@1"};
+    EXPECT_EQ(needs, expect);
+    EXPECT_TRUE(MediaDedup::Adjustments::PipelineRequirements::missing(needs).empty());
+
+    // Everything a recipe can need is among what the build says it has.
+    const std::vector<std::string> features = MediaDedup::Adjustments::PipelineRequirements::features();
+    for (const auto &n : needs)
+        EXPECT_NE(std::find(features.begin(), features.end(), n), features.end()) << n;
+    for (const auto &f : features)
+        EXPECT_TRUE(MediaDedup::Adjustments::PipelineRequirements::missing({f}).empty()) << f;
+    EXPECT_EQ(std::find(features.begin(), features.end(), "tool.split@1"), features.end());
+
+    // And the file imports again.
+    auto back = store.importJson(file.dump(), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_EQ(back.outcomes.size(), 1u) << back.error;
+    EXPECT_EQ(back.outcomes[0].outcome, "renamed") << back.outcomes[0].message;
 }
 
 TEST_F(RecipeStoreTest, AnAppliedRecipeIsOneGroupOnThePhoto)

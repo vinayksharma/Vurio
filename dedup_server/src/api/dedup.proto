@@ -1412,6 +1412,15 @@ message ToolDescriptors {
   bool export_denoise_available = 7;
   // AI upscale on export can be used.
   bool export_upscale_available = 8;
+  // The CEL environment conditions are written in: "vurio.pipeline.v1".
+  string pipeline_environment = 9;
+  // The pipeline specification this server reads is version 1.<minor>.
+  int32 pipeline_minor = 10;
+  // Everything a pipeline may require that this server has, as the names
+  // a pipeline file's `requires` uses: "tool.grain@1", "mask.sky@1",
+  // "blend.screen", "signal.iso", "field.source.iso". A tool or mask
+  // source is listed at its newest version and read at every older one.
+  repeated string features = 11;
 }
 
 // One photograph, by path.

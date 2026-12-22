@@ -6,6 +6,7 @@
 #include "adjustments/conditions.hpp"
 #include "adjustments/drivers.hpp"
 #include "adjustments/pipeline_graph.hpp"
+#include "adjustments/pipeline_requirements.hpp"
 #include "adjustments/pipeline_schema.hpp"
 #include "adjustments/recipe_store.hpp"
 
@@ -342,6 +343,8 @@ TEST(PipelineTest, TheAdaptiveDevelopExampleImportsAndAdaptsToThePhoto)
     ASSERT_EQ(entries.size(), 1u);
     ASSERT_TRUE(entries[0].error.empty()) << entries[0].error;
     const json &chain = entries[0].chain;
+    // SPEC-3: the example lists what it needs, as export would.
+    EXPECT_EQ(json(PipelineRequirements::of(chain)).dump(), file["pipelines"][0].value("requires", json::array()).dump());
     // What import then does with it: the chain compiles (tools, limits,
     // conditions) and its drivers are sound.
     AdjustmentDocument doc;

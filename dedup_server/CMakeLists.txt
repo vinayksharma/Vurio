@@ -391,6 +391,7 @@ add_executable(media_dedup_server
     src/adjustments/auto_enhance.cpp
     src/adjustments/conditions.cpp
     src/adjustments/pipeline_graph.cpp
+    src/adjustments/pipeline_requirements.cpp
     src/adjustments/pipeline_schema.cpp
     src/adjustments/masks.cpp
     src/adjustments/mask_detectors.cpp

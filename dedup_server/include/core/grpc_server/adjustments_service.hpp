@@ -8,6 +8,8 @@
 // error text), NOT_FOUND for an unregistered file.
 
 #include "core/grpc_server/grpc_service_common.hpp"
+#include "adjustments/condition.hpp"
+#include "adjustments/pipeline_requirements.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/adjustment_store.hpp"
 #include "adjustments/export_models.hpp"
@@ -50,6 +52,9 @@ public:
         for (const auto& mode : MediaDedup::Adjustments::RenderPlan::blendModes()) reply->add_blend_modes(mode);
         // CHAIN-6: the export sheet's defaults ride along with the catalogue.
         auto defaults = MediaDedup::Adjustments::Exporter::instance().defaults();
+        reply->set_pipeline_environment(MediaDedup::Adjustments::ConditionEngine::kEnvironmentName);
+        reply->set_pipeline_minor(MediaDedup::Adjustments::PipelineRequirements::kMinor);
+        for (const auto& f : MediaDedup::Adjustments::PipelineRequirements::features()) reply->add_features(f);
         reply->set_export_default_format(defaults.format);
         reply->set_export_default_quality(defaults.quality);
         // CHAIN-7h: the sheet shows the AI finishing controls only when

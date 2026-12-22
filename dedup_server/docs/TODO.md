@@ -14,45 +14,20 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
 ## Open
 
 - **SPEC-3 — the specification grows after release without breaking recipes.**
-  *Discussed 2026-12-20. To be settled BEFORE the first release: cheap now,
-  awkward once recipes are in circulation. Nothing is built.*
-  - *New software reading old recipes is already safe: each tool's `params`
-    carries its own version and the tool upgrades older ones on read;
-    `spec/pipeline/v1` is never edited in a way that changes an answer; the
-    API lock (`ApiSpecTest`) refuses removals and retyping; the older
-    `vurio-recipes` format still imports.*
-  - *The gap is old software reading new recipes. Today an unknown tool,
-    mask source, blend or signal is refused with a bare error ("unknown tool
-    'halation'"). Three additions:*
-    1. *A `requires` list in the pipeline file: what it uses beyond the
-       base, e.g. `"requires": ["tool.halation@1",
-       "field.source.face_count"]`, so an older reader can say "this recipe
-       needs Vurio 1.3 or later" instead of failing to parse.*
-    2. *An `optional` flag on a node. An older reader drops an optional
-       step it does not know and tells the user; an unknown required step
-       still refuses the recipe. NOT DECIDED: the same recipe then looks
-       different on an older build. The alternative is strict refusal with
-       the clear message from (1), which needs only (1).*
-    3. *A capabilities call: `DescribeTools` already lists tools and
-       versions; add the environment's fields and the spec's minor version,
-       so a client or an AI writing a recipe can target what a server
-       supports.*
-  - *Versioning rules to write into `docs/todo_pipeline_spec.md`:*
-    - *Minor versions are additive: `vurio.pipeline.v1` gains fields, tools
-      and functions as 1.1, 1.2…; every valid 1.0 file stays valid and
-      gives the same result.*
-    - *A new condition field is always optional and tested with `has()`,
-      as ISO is today, so one recipe works on a photo or a server without
-      the fact.*
-    - *A tool's output never changes under the same parameter version: a
-      visible change is a new version, with an upgrade that keeps the old
-      look.*
-    - *v2 only for a real break (something removed, a meaning changed); the
-      reader keeps reading v1 indefinitely.*
-    - *Conformance vectors grow with each minor version and old vectors are
-      never edited: that is the proof old recipes still answer the same.*
-  - *Suggested: do (1) and the versioning rules regardless; decide (2)
-    separately.*
+  *Discussed 2026-12-20, implemented 2026-12-21
+  (`docs/todo_pipeline_spec.md` §5c holds the rules). A pipeline lists what
+  it needs (`requires`: `tool.<id>@<n>`, `mask.<id>@<n>`, `blend.<mode>`,
+  `signal.<id>`, `field.<path>`); export writes the list; import refuses a
+  recipe that needs something the build lacks and says what, whether or
+  not the file lists it (before, an unknown tool was imported and did
+  nothing). Decided 2026-12-21: refuse with a clear reason; steps are not
+  skipped and there is no `optional` flag. `DescribeTools` returns the
+  server's `features`, environment and minor version. The six rules for
+  changing the specification (additive minor versions, optional condition
+  values, no change of output under one parameter version, v2 only for a
+  break, vectors never edited, the API lock) are written down. Not done:
+  the app shows the refusal as import's ordinary per-recipe message and
+  does not yet use `features`; `kMinor` stays 0 until the first release.*
 
 - **CAP-1 — more for a programmable recipe to decide on, branch through and
   do.**

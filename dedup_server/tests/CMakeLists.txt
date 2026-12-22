@@ -135,6 +135,7 @@ set(ADJUSTMENTS_SOURCES
     ${CMAKE_SOURCE_DIR}/src/adjustments/auto_enhance.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/conditions.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_graph.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_requirements.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_schema.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/masks.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/mask_detectors.cpp
@@ -964,6 +965,7 @@ target_sources(all_unit_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src/adjustments/auto_enhance.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/conditions.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_graph.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_requirements.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_schema.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/masks.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/mask_detectors.cpp

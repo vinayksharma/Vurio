@@ -281,6 +281,13 @@ namespace MediaDedup::Adjustments::PipelineSchema
                                 {"description", json{{"type", "string"}}},
                                 {"includes_geometry", json{{"type", "boolean"}}},
                                 {"created_at", json::object()},
+                                {"requires",
+                                 json{{"type", "array"},
+                                      {"description",
+                                       "What the pipeline needs of the software reading it: tool.<id>@<params version>, "
+                                       "mask.<id>@<params version>, blend.<mode>, signal.<id>, field.<condition value>. "
+                                       "A reader that lacks one refuses the pipeline and says which."},
+                                      {"items", json{{"type", "string"}, {"minLength", 1}}}}},
                                 {"nodes", json{{"type", "array"},
                                                {"items", json{{"allOf", json::array({json{{"required", json::array({"id"})}},
                                                                                      json{{"oneOf", node_kinds}}})}}}}},
@@ -299,6 +306,10 @@ namespace MediaDedup::Adjustments::PipelineSchema
         schema["properties"] = json{{"format", json{{"const", RecipeStore::kPipelineFormat}}},
                                     {"version", json{{"const", RecipeStore::kPipelineVersion}}},
                                     {"environment", json{{"const", ConditionEngine::kEnvironmentName}}},
+                                    {"minor", json{{"type", "integer"},
+                                                   {"minimum", 0},
+                                                   {"description", "The file was written for specification 1.<minor>. "
+                                                                   "Informative: `requires` is what a reader checks."}}},
                                     {"exported_at", json{{"type", "string"}}},
                                     {"pipelines", json{{"type", "array"}, {"items", refTo("pipeline")}}}};
         schema["$defs"] = defs;

@@ -2495,6 +2495,18 @@ struct Vurio_Dedup_ToolDescriptors: Sendable {
   /// AI upscale on export can be used.
   var exportUpscaleAvailable: Bool = false
 
+  /// The CEL environment conditions are written in: "vurio.pipeline.v1".
+  var pipelineEnvironment: String = String()
+
+  /// The pipeline specification this server reads is version 1.<minor>.
+  var pipelineMinor: Int32 = 0
+
+  /// Everything a pipeline may require that this server has, as the names
+  /// a pipeline file's `requires` uses: "tool.grain@1", "mask.sky@1",
+  /// "blend.screen", "signal.iso", "field.source.iso". A tool or mask
+  /// source is listed at its newest version and read at every older one.
+  var features: [String] = []
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -7636,7 +7648,7 @@ extension Vurio_Dedup_ToolDescriptor: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ToolDescriptors"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}tools\0\u{3}document_version\0\u{3}blend_modes\0\u{3}mask_sources\0\u{3}export_default_format\0\u{3}export_default_quality\0\u{3}export_denoise_available\0\u{3}export_upscale_available\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}tools\0\u{3}document_version\0\u{3}blend_modes\0\u{3}mask_sources\0\u{3}export_default_format\0\u{3}export_default_quality\0\u{3}export_denoise_available\0\u{3}export_upscale_available\0\u{3}pipeline_environment\0\u{3}pipeline_minor\0\u{1}features\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -7652,6 +7664,9 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
       case 6: try { try decoder.decodeSingularInt32Field(value: &self.exportDefaultQuality) }()
       case 7: try { try decoder.decodeSingularBoolField(value: &self.exportDenoiseAvailable) }()
       case 8: try { try decoder.decodeSingularBoolField(value: &self.exportUpscaleAvailable) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.pipelineEnvironment) }()
+      case 10: try { try decoder.decodeSingularInt32Field(value: &self.pipelineMinor) }()
+      case 11: try { try decoder.decodeRepeatedStringField(value: &self.features) }()
       default: break
       }
     }
@@ -7682,6 +7697,15 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if self.exportUpscaleAvailable != false {
       try visitor.visitSingularBoolField(value: self.exportUpscaleAvailable, fieldNumber: 8)
     }
+    if !self.pipelineEnvironment.isEmpty {
+      try visitor.visitSingularStringField(value: self.pipelineEnvironment, fieldNumber: 9)
+    }
+    if self.pipelineMinor != 0 {
+      try visitor.visitSingularInt32Field(value: self.pipelineMinor, fieldNumber: 10)
+    }
+    if !self.features.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.features, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -7694,6 +7718,9 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.exportDefaultQuality != rhs.exportDefaultQuality {return false}
     if lhs.exportDenoiseAvailable != rhs.exportDenoiseAvailable {return false}
     if lhs.exportUpscaleAvailable != rhs.exportUpscaleAvailable {return false}
+    if lhs.pipelineEnvironment != rhs.pipelineEnvironment {return false}
+    if lhs.pipelineMinor != rhs.pipelineMinor {return false}
+    if lhs.features != rhs.features {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

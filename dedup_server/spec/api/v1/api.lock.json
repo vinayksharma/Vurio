@@ -296,7 +296,10 @@
       "5": "export_default_format: string",
       "6": "export_default_quality: int32",
       "7": "export_denoise_available: bool",
-      "8": "export_upscale_available: bool"
+      "8": "export_upscale_available: bool",
+      "9": "pipeline_environment: string",
+      "10": "pipeline_minor: int32",
+      "11": "features: list of string"
     },
     "AdjustmentsFileRequest": {
       "1": "file_path: string"

@@ -220,6 +220,70 @@ the committed file and the registry differ; run it once with
   unknown blend, signal, mask source or port are each refused. The server
   itself has no schema validator.
 
+## 5c. Growing after release (SPEC-3, implemented)
+
+The specification will gain tools, mask sources, blend modes, signals and
+condition values after the software is released. Two things must hold:
+a recipe written today keeps working, and a recipe written tomorrow is
+handled honestly by a build from today.
+
+**What a pipeline needs.** A requirement is a short name:
+
+| Name | Meaning |
+|---|---|
+| `tool.<id>@<n>` | the tool, with `params` of version n |
+| `mask.<id>@<n>` | the mask source, likewise |
+| `blend.<mode>` | the blend mode |
+| `signal.<id>` | the scene signal a driven value follows |
+| `field.<path>` | the value a condition reads: `field.source.iso` |
+
+A build has a tool or a mask source at every version up to its own.
+
+- A pipeline may carry `"requires": [...]`. Export writes it, complete and
+  sorted. A hand-written file may leave it out. It may also name something
+  not in the table (a future kind): a reader that does not know a name
+  does not have it.
+- The file may carry `"minor": n`: it was written for specification
+  1.n. It is informative; `requires` is what a reader checks.
+- **Import refuses** a recipe that needs something the build does not
+  have, and says what (decided 2026-12-21: refuse, do not skip; a recipe
+  looks the same wherever it runs). The reader checks the listed needs
+  first, before converting the graph, then what the content itself uses,
+  so a file without the list gets the same answer. The message reads
+  "this recipe needs a newer version of Vurio: it uses the tool
+  'halation' and version 2 of the Grain tool (this version has 1), which
+  this version does not have". Before this, an unknown tool was imported
+  and did nothing.
+- A photograph's saved edit is not held to this: a sidecar written by a
+  newer build keeps its unknown steps untouched, as before.
+- `DescribeTools` returns what the server has (`features`), the
+  environment's name and the minor version, so a client, or an AI writing
+  a recipe, can target a given server.
+
+**The rules for changing the specification** (`PipelineRequirements::kMinor`
+is the current minor version):
+
+1. A minor version only adds. Every file valid under 1.n is valid under
+   1.n+1 and gives the same result. Adding a tool, mask source, blend
+   mode, signal, condition value or file key raises the minor version once
+   the software is released.
+2. A new condition value is always optional (`optional` in
+   `environment.proto`) and tested with `has()`, as `source.iso` is, so
+   one recipe works on a photograph or a server without it.
+3. A tool's output never changes under the same `params` version. A
+   visible change is a new version of its parameters, and the tool
+   upgrades the old version to settings that keep the old look.
+4. Nothing published is removed or given another meaning. That would be
+   version 2: a new folder (`spec/pipeline/v2`), a new environment name,
+   and the reader keeps reading version 1, as it still reads the older
+   `vurio-recipes` format.
+5. Conformance vectors are added with each minor version; an existing
+   vector is never edited. They are the proof that old conditions still
+   answer the same.
+6. The API follows the same rule and a test enforces it
+   (`spec/api/v1/api.lock.json`): calls and fields are added, never
+   removed, renumbered or retyped.
+
 ## 6. Parts
 
 | Part | What | Status |

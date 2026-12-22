@@ -19,6 +19,11 @@
     "environment": {
       "const": "vurio.pipeline.v1"
     },
+    "minor": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The file was written for specification 1.<minor>. Informative: `requires` is what a reader checks."
+    },
     "exported_at": {
       "type": "string"
     },
@@ -3277,6 +3282,14 @@
           "type": "boolean"
         },
         "created_at": {},
+        "requires": {
+          "type": "array",
+          "description": "What the pipeline needs of the software reading it: tool.<id>@<params version>, mask.<id>@<params version>, blend.<mode>, signal.<id>, field.<condition value>. A reader that lacks one refuses the pipeline and says which.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
         "nodes": {
           "type": "array",
           "items": {

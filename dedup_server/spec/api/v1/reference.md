@@ -544,6 +544,9 @@ Everything a client needs to build its editing controls.
 | 6 | `export_default_quality` | `int32` | The JPEG quality used when a request names none. |
 | 7 | `export_denoise_available` | `bool` | AI denoise on export can be used. |
 | 8 | `export_upscale_available` | `bool` | AI upscale on export can be used. |
+| 9 | `pipeline_environment` | `string` | The CEL environment conditions are written in: "vurio.pipeline.v1". |
+| 10 | `pipeline_minor` | `int32` | The pipeline specification this server reads is version 1.<minor>. |
+| 11 | `features` | list of `string` | Everything a pipeline may require that this server has, as the names a pipeline file's `requires` uses: "tool.grain@1", "mask.sky@1", "blend.screen", "signal.iso", "field.source.iso". A tool or mask source is listed at its newest version and read at every older one. |
 
 ### AdjustmentsFileRequest
 
