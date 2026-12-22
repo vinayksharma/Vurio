@@ -12,3 +12,6 @@ variables:
   - name: "scene"
     type_name: "vurio.pipeline.v1.Scene"
     description: "What the picture measures as, before any edit"
+  - name: "content"
+    type_name: "vurio.pipeline.v1.Content"
+    description: "What is in the picture"

@@ -23,10 +23,17 @@ namespace MediaDedup::Adjustments::Conditions
 
     bool hasAny(const nlohmann::json &chain);
 
-    // The values a condition reads for one photograph: {"source", "scene"}.
-    // `source` comes from the lookup the server configures (the library's
-    // EXIF columns) and the camera values among the signals; `scene` from
-    // the measured signals.
+    // The values a condition reads for one photograph: {"source", "scene",
+    // "content"}. `source` comes from the lookup the server configures (the
+    // library's columns) and the camera values among the signals; `scene`
+    // from the measured signals; `content` is the lookup's "content" key
+    // (CAP-1a: the face scan's count).
+    //
+    // `sourceFacts` turns what the library holds into the lookup's answer:
+    // `resolution` is "WxH" as shown (upright), `exif_datetime` is
+    // "YYYY:MM:DD HH:MM:SS" by the camera's clock; "" for either leaves its
+    // values out.
+    nlohmann::json sourceFacts(const std::string &resolution, const std::string &exif_datetime);
     using SourceLookup = std::function<nlohmann::json(const std::string &file_path)>;
     void configure(SourceLookup lookup);
     nlohmann::json bindings(const SceneSignals &signals, const nlohmann::json &source_facts = nlohmann::json::object());

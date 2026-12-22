@@ -93,21 +93,31 @@ TEST(ConditionTest, AFailureWhileRunningIsAnErrorNotAnAnswer)
 TEST(ConditionTest, TheFieldsAreTheEnvironmentsDeclarations)
 {
     const auto fields = ConditionEngine::instance().fields();
-    ASSERT_EQ(fields.size(), 11u);
+    ASSERT_EQ(fields.size(), 20u);
     EXPECT_EQ(fields[0].path, "source.iso");
     EXPECT_EQ(fields[0].kind, "number");
     EXPECT_TRUE(fields[0].optional);
-    bool model = false, noise = false;
+    bool model = false, noise = false, time = false, raw = false, faces = false;
     for (const auto &f : fields)
     {
         if (f.path == "source.camera_model")
             model = f.kind == "text" && f.optional;
         if (f.path == "scene.noise")
             noise = f.kind == "number" && !f.optional;
+        // CAP-1a.
+        if (f.path == "source.capture_time")
+            time = f.kind == "time" && f.optional;
+        if (f.path == "source.is_raw")
+            raw = f.kind == "bool" && f.optional;
+        if (f.path == "content.faces")
+            faces = f.kind == "number" && f.optional;
         // Every field listed is one a condition may use.
         std::string error;
         EXPECT_TRUE(ConditionEngine::instance().check("has(" + f.path + ") || true", error) || !f.optional) << f.path;
     }
     EXPECT_TRUE(model);
     EXPECT_TRUE(noise);
+    EXPECT_TRUE(time);
+    EXPECT_TRUE(raw);
+    EXPECT_TRUE(faces);
 }

@@ -27,8 +27,8 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kEnvironmentName = "vurio.pipeline.v1";
 
         // What a condition can read, in declaration order: "source.iso"
-        // and its kind ("number", "text" or "bool"); `optional` when a
-        // photograph may not have it.
+        // and its kind ("number", "text", "bool" or "time"); `optional`
+        // when a photograph may not have it.
         struct Field
         {
             std::string path;

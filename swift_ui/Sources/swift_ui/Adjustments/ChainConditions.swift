@@ -40,11 +40,14 @@ extension ChainDocument {
 /// One thing a condition can read, with the open photo's value.
 struct ConditionField: Identifiable, Equatable {
     let path: String      // "source.iso"
-    let kind: String      // number | text | bool
+    let kind: String      // number | text | bool | time
     let optional: Bool
     let hasValue: Bool
     let valueText: String
     var id: String { path }
+    /// What the list button writes. A time is not compared as it is: the
+    /// usual question is the hour on the camera's clock (CAP-1a).
+    var inserted: String { kind == "time" ? "\(path).getHours()" : path }
 }
 
 /// The server's verdict on an expression.
@@ -157,7 +160,7 @@ struct ConditionEditor: View {
             }
             ForEach(check.fields) { field in
                 Button(field.hasValue ? "\(field.path)   \(field.valueText)" : "\(field.path)   (not in this photo)") {
-                    draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + field.path
+                    draft += (draft.isEmpty || draft.hasSuffix(" ") ? "" : " ") + field.inserted
                     focused = true
                 }
             }

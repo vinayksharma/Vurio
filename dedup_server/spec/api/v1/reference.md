@@ -280,7 +280,7 @@ One value a condition can read.
 | # | Field | Type | Meaning |
 |---|---|---|---|
 | 1 | `path` | `string` | How a condition names it: "source.iso". |
-| 2 | `kind` | `string` | "number", "text" or "bool". |
+| 2 | `kind` | `string` | "number", "text", "bool" or "time". A time is read through CEL's timestamp functions: source.capture_time.getHours(). |
 | 3 | `optional` | `bool` | A photograph may be without it; a condition can test for it with has(). |
 | 4 | `has_value` | `bool` | The photograph has it. Always false without a file. |
 | 5 | `value_text` | `string` | The photograph's value, written out for display. |

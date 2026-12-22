@@ -41,6 +41,12 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kShutter = "shutter";
         static constexpr const char *kAperture = "aperture";
         static constexpr const char *kExposureValue = "exposure_value";
+        // CAP-1a: measured with the signals and read by conditions
+        // (scene.shadows, scene.contrast, scene.colourfulness). They are
+        // not in the catalogue: a driver cannot follow them.
+        static constexpr const char *kShadows = "shadows";
+        static constexpr const char *kContrast = "contrast";
+        static constexpr const char *kColourfulness = "colourfulness";
 
         // What the camera recorded; any of it may be missing.
         struct Exposure
@@ -73,6 +79,12 @@ namespace MediaDedup::Adjustments
         //   noise: log2(ISO/100)/7 with an ISO, else the measured noise
         //     sigma (Immerkær) over 0.04.
         //   highlights: the share of pixels with a channel ≥ 250, over 5 %.
+        //   shadows: the share of pixels with every channel ≤ 5, over 5 %.
+        //   contrast: the 95th minus the 5th percentile of 8-bit luma
+        //     (Rec. 601, as encoded), over 255.
+        //   colourfulness: Hasler and Süsstrunk's measure on the 8-bit
+        //     values, with rg = R − G and yb = (R + G)/2 − B:
+        //     (√(σrg² + σyb²) + 0.3·√(μrg² + μyb²)) / 100.
         static SceneSignals measure(const cv::Mat &bgr8, const Exposure &exposure);
 
         nlohmann::json toJson() const;

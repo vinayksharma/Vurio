@@ -1878,7 +1878,8 @@ struct Vurio_Dedup_ConditionField: Sendable {
   /// How a condition names it: "source.iso".
   var path: String = String()
 
-  /// "number", "text" or "bool".
+  /// "number", "text", "bool" or "time". A time is read through CEL's
+  /// timestamp functions: source.capture_time.getHours().
   var kind: String = String()
 
   /// A photograph may be without it; a condition can test for it with

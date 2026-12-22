@@ -1035,7 +1035,8 @@ message CheckConditionRequest {
 message ConditionField {
   // How a condition names it: "source.iso".
   string path = 1;
-  // "number", "text" or "bool".
+  // "number", "text", "bool" or "time". A time is read through CEL's
+  // timestamp functions: source.capture_time.getHours().
   string kind = 2;
   // A photograph may be without it; a condition can test for it with
   // has().

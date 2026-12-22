@@ -37,15 +37,27 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
   parameters, local tone and lens tools, LUT. Every addition follows the
   SPEC-3 rules. Nothing is built.*
   - *CAP-1a, condition inputs (new facts, little image code; the most
-    programmability for the work):*
-    - *File facts: width, height, orientation, RAW or not, capture time,
-      lens model (the open item of `docs/todo_pipeline_spec.md` §7).*
-    - *Content facts: face count, has sky, has people, subject area. The
-      detectors exist as mask sources but conditions cannot read them.*
-    - *Histogram facts: shadow and highlight clipping, contrast spread,
-      colourfulness, a sharpness or blur estimate.*
-    - *Place and time facts: daylight or night from capture time and
-      location, indoor or outdoor.*
+    programmability for the work). First part implemented 2026-12-22,
+    uncommitted, not tried in the running app
+    (`docs/todo_pipeline_spec.md` §4.1 lists the values, §7 what is left
+    and why):*
+    - *File facts, built: `source.width`, `height`, `orientation`,
+      `is_raw`, `capture_time` (a CEL timestamp on the camera's clock).
+      Lens model was already there.*
+    - *Content facts: `content.faces` built (the face scan's count). Not
+      built: has sky, has people, subject area. The detectors' masks are
+      stretched to their own peak, so they cannot say "none"; needs the
+      unstretched response, a threshold tried on real photographs, and
+      computing only when a condition reads them.*
+    - *Histogram facts, built: `scene.shadows`, `scene.contrast`,
+      `scene.colourfulness` (highlight clipping was already there). Not
+      built: a sharpness or blur estimate; it needs a decode of about
+      2000 px, not the 512 px the signals use.*
+    - *Place and time facts, not built: daylight or night needs UTC and
+      the capture time has no time zone; indoor or outdoor needs a
+      classifier (the stored CLIP embedding could serve).*
+    - *The app's condition list shows the new values; a time inserts as
+      `source.capture_time.getHours()`.*
   - *CAP-1b, the language:*
     - *Recipe parameters: a recipe exposes a few named knobs ("strength",
       "warmth") that its steps read, making it a function, not a fixed

@@ -268,10 +268,16 @@ void GrpcServerCore::start(const std::string& instance_dir,
         // SPEC-1 (docs/todo_pipeline_spec.md): what a pipeline condition
         // reads as `source`, beyond the exposure the signals already carry.
         MediaDedup::Adjustments::Conditions::configure([db_shared](const std::string& file_path) {
+            // CAP-1a: RAW or not is the file's own; the rest is the library's.
             nlohmann::json facts = nlohmann::json::object();
+            facts["is_raw"] = MediaDedup::RawFileDetector::IsRawFile(file_path);
             if (!db_shared) return facts;
             auto row = MediaDedup::ScannedFilesOps::getByPath(*db_shared, file_path);
             if (!row) return facts;
+            facts.update(MediaDedup::Adjustments::Conditions::sourceFacts(row->exif_resolution.value_or(""),
+                                                                          row->exif_datetime.value_or("")));
+            if (auto faces = MediaDedup::FacesOps::faceCount(*db_shared, row->id))
+                facts["content"] = nlohmann::json{{"faces", static_cast<double>(*faces)}};
             if (row->exif_focal_length) facts["focal_length_mm"] = static_cast<double>(*row->exif_focal_length);
             if (row->exif_make) facts["camera_make"] = *row->exif_make;
             if (row->exif_model) facts["camera_model"] = *row->exif_model;

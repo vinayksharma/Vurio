@@ -70,6 +70,10 @@ namespace MediaDedup
         /// unreadable file: attempted, answer unknown, face_count stays NULL).
         static bool markFileScanned(DatabaseManager &db, int file_id, int face_count);
 
+        /// How many faces the scan found in the file; nullopt while the
+        /// file is unscanned or was unreadable (face_count is NULL).
+        static std::optional<int> faceCount(DatabaseManager &db, int file_id);
+
         /// Remove a file's faces (re-scan after a version bump, file removal).
         static bool deleteFacesForFile(DatabaseManager &db, int file_id);
 

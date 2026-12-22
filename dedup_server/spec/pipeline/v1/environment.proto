@@ -12,6 +12,8 @@ syntax = "proto3";
 
 package vurio.pipeline.v1;
 
+import "google/protobuf/timestamp.proto";
+
 // The photograph's file and what the camera recorded.
 message Source {
   optional double iso = 1;             // 100, 3200
@@ -21,12 +23,34 @@ message Source {
   optional string camera_make = 5;
   optional string camera_model = 6;
   optional string lens_model = 7;
+  // The picture's size in pixels as it is shown, upright: a portrait shot
+  // has height > width whichever way the camera stored it.
+  optional double width = 8;
+  optional double height = 9;
+  optional string orientation = 10; // "landscape", "portrait" or "square"
+  optional bool is_raw = 11;        // a camera RAW file, not a JPEG, HEIC, TIFF or scan
+  // When the picture was taken, by the camera's own clock. The camera does
+  // not record a time zone, so the clock's reading is given as if it were
+  // UTC: source.capture_time.getHours() is the hour the camera showed (0..23),
+  // getMonth() the month (0 = January), getFullYear() the year.
+  optional google.protobuf.Timestamp capture_time = 12;
 }
 
 // What the picture itself measures as, before any edit. Each is 0..1.
+// The values marked `optional` are absent when the picture cannot be read.
 message Scene {
   double brightness = 1;   // 0 dark scene, 1 bright scene
   double light_colour = 2; // 0 blue light, 0.5 neutral, 1 amber light
   double noise = 3;        // 0 clean, 1 very noisy
   double highlights = 4;   // 0 none clipped, 1 five percent or more clipped
+  optional double shadows = 5;       // 0 none crushed to black, 1 five percent or more crushed
+  optional double contrast = 6;      // 0 flat, 1 the tones span black to white
+  optional double colourfulness = 7; // 0 grey, 1 vivid colour throughout
+}
+
+// What is in the picture.
+message Content {
+  // How many faces the library's face scan found. Absent until the
+  // photograph has been scanned; 0 means scanned and none found.
+  optional double faces = 1;
 }

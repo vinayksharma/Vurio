@@ -87,6 +87,53 @@ namespace MediaDedup::Adjustments
         cv::max(peak, ch[2], peak);
         const double clipped = static_cast<double>(cv::countNonZero(peak >= 250)) / static_cast<double>(peak.total());
         out.values[kHighlights] = clamp01(clipped / 0.05);
+        const double crushed = static_cast<double>(cv::countNonZero(peak <= 5)) / static_cast<double>(peak.total());
+        out.values[kShadows] = clamp01(crushed / 0.05);
+
+        {
+            // Percentiles from the 8-bit luma histogram.
+            cv::Mat grey;
+            cv::cvtColor(small, grey, cv::COLOR_BGR2GRAY);
+            int counts[256] = {0};
+            for (int y = 0; y < grey.rows; ++y)
+            {
+                const uchar *row = grey.ptr<uchar>(y);
+                for (int x = 0; x < grey.cols; ++x)
+                    ++counts[row[x]];
+            }
+            const double total = static_cast<double>(grey.total());
+            int p5 = 0, p95 = 255;
+            double seen = 0;
+            bool low_found = false;
+            for (int v = 0; v < 256; ++v)
+            {
+                seen += counts[v];
+                if (!low_found && seen >= 0.05 * total)
+                {
+                    p5 = v;
+                    low_found = true;
+                }
+                if (seen >= 0.95 * total)
+                {
+                    p95 = v;
+                    break;
+                }
+            }
+            out.values[kContrast] = clamp01((p95 - p5) / 255.0);
+        }
+        {
+            cv::Mat rg, yb;
+            std::vector<cv::Mat> f;
+            cv::split(gamma, f); // B, G, R in 0..1
+            rg = (f[2] - f[1]) * 255.0;
+            yb = (0.5 * (f[2] + f[1]) - f[0]) * 255.0;
+            cv::Scalar mean_rg, dev_rg, mean_yb, dev_yb;
+            cv::meanStdDev(rg, mean_rg, dev_rg);
+            cv::meanStdDev(yb, mean_yb, dev_yb);
+            const double measure = std::sqrt(dev_rg[0] * dev_rg[0] + dev_yb[0] * dev_yb[0]) +
+                                   0.3 * std::sqrt(mean_rg[0] * mean_rg[0] + mean_yb[0] * mean_yb[0]);
+            out.values[kColourfulness] = clamp01(measure / 100.0);
+        }
 
         if (!has_iso && small.cols > 4 && small.rows > 4)
         {

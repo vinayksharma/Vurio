@@ -51,6 +51,7 @@ namespace MediaDedup::Adjustments
             // The messages must be linked in for the generated pool to hold them.
             google::protobuf::LinkMessageReflection<vurio::pipeline::v1::Source>();
             google::protobuf::LinkMessageReflection<vurio::pipeline::v1::Scene>();
+            google::protobuf::LinkMessageReflection<vurio::pipeline::v1::Content>();
 
             cel::EnvConfigFromYamlOptions yaml_options;
             yaml_options.strict = true; // a field cel-cpp would ignore is an error, not a surprise
@@ -170,6 +171,7 @@ namespace MediaDedup::Adjustments
                 {
                 case FieldDescriptor::CPPTYPE_STRING: f.kind = "text"; break;
                 case FieldDescriptor::CPPTYPE_BOOL: f.kind = "bool"; break;
+                case FieldDescriptor::CPPTYPE_MESSAGE: f.kind = "time"; break; // the one message type: Timestamp
                 default: f.kind = "number"; break;
                 }
                 f.optional = field->has_presence();

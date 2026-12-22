@@ -1,6 +1,8 @@
 #include "adjustments/conditions.hpp"
 
 #include "adjustments/condition.hpp"
+#include <algorithm>
+#include <cstdio>
 #include <mutex>
 
 namespace MediaDedup::Adjustments::Conditions
@@ -21,6 +23,13 @@ namespace MediaDedup::Adjustments::Conditions
             if (!id.empty())
                 label += " (" + id + ")";
             return label;
+        }
+
+        int daysIn(int year, int month)
+        {
+            static const int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+            const bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+            return month == 2 && leap ? 29 : days[month - 1];
         }
 
         // Calls `visit(item, what)` for every node and lane, depth first, in
@@ -82,6 +91,32 @@ namespace MediaDedup::Adjustments::Conditions
         return found;
     }
 
+    nlohmann::json sourceFacts(const std::string &resolution, const std::string &exif_datetime)
+    {
+        nlohmann::json facts = nlohmann::json::object();
+        int w = 0, h = 0;
+        if (std::sscanf(resolution.c_str(), "%dx%d", &w, &h) == 2 && w > 0 && h > 0)
+        {
+            facts["width"] = static_cast<double>(w);
+            facts["height"] = static_cast<double>(h);
+            facts["orientation"] = w > h ? "landscape" : (h > w ? "portrait" : "square");
+        }
+        // EXIF writes "2024:08:22 17:27:30", sometimes with fractions or an
+        // offset after it; only the clock's reading is taken.
+        int year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+        if (std::sscanf(exif_datetime.c_str(), "%4d%*1[:-]%2d%*1[:-]%2d%*1[ T]%2d:%2d:%2d", &year, &month, &day, &hour,
+                        &minute, &second) == 6 &&
+            year >= 1900 && year <= 2999 && month >= 1 && month <= 12 && day >= 1 && day <= daysIn(year, month) &&
+            hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 && second >= 0 && second <= 60)
+        {
+            char text[32];
+            std::snprintf(text, sizeof(text), "%04d-%02d-%02dT%02d:%02d:%02dZ", year, month, day, hour, minute,
+                          std::min(second, 59));
+            facts["capture_time"] = text;
+        }
+        return facts;
+    }
+
     void configure(SourceLookup lookup)
     {
         std::lock_guard<std::mutex> lock(g_mutex);
@@ -106,7 +141,22 @@ namespace MediaDedup::Adjustments::Conditions
             scene["noise"] = signals.value(SceneSignals::kNoise);
         if (signals.has(SceneSignals::kHighlights))
             scene["highlights"] = signals.value(SceneSignals::kHighlights);
-        return nlohmann::json{{"source", source}, {"scene", scene}};
+        if (signals.has(SceneSignals::kShadows))
+            scene["shadows"] = signals.value(SceneSignals::kShadows);
+        if (signals.has(SceneSignals::kContrast))
+            scene["contrast"] = signals.value(SceneSignals::kContrast);
+        if (signals.has(SceneSignals::kColourfulness))
+            scene["colourfulness"] = signals.value(SceneSignals::kColourfulness);
+        // CAP-1a: the lookup may carry what is in the picture beside the
+        // file's own facts; it is a variable of its own to a condition.
+        nlohmann::json content = nlohmann::json::object();
+        if (source.contains("content"))
+        {
+            if (source["content"].is_object())
+                content = source["content"];
+            source.erase("content");
+        }
+        return nlohmann::json{{"source", source}, {"scene", scene}, {"content", content}};
     }
 
     nlohmann::json bindingsFor(const std::string &file_path)

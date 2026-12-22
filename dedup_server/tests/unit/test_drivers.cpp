@@ -103,6 +103,24 @@ TEST(SceneSignalsTest, WithoutExposureThePictureAloneAnswers)
     EXPECT_NEAR(SceneSignals::measure(big, {}).value("scene_brightness"),
                 SceneSignals::measure(lamps, {}).value("scene_brightness"), 0.01);
 
+    // CAP-1a: what conditions read beside the signals.
+    EXPECT_NEAR(grey.value("shadows"), 0.0, 1e-9);
+    EXPECT_NEAR(grey.value("contrast"), 0.0, 1e-9) << "one tone";
+    EXPECT_NEAR(grey.value("colourfulness"), 0.0, 1e-6);
+    const SceneSignals lit = SceneSignals::measure(lamps, {});
+    EXPECT_NEAR(lit.value("shadows"), 0.0, 1e-9) << "10 is dark, not crushed";
+    cv::Mat crushed = flat(118, 118, 118);
+    cv::rectangle(crushed, cv::Rect(0, 0, 200, 18), cv::Scalar(2, 3, 1), cv::FILLED); // 3 % of the frame
+    EXPECT_NEAR(SceneSignals::measure(crushed, {}).value("shadows"), 0.6, 0.05);
+    cv::Mat halves = flat(20, 20, 20);
+    cv::rectangle(halves, cv::Rect(0, 0, 200, 300), cv::Scalar(230, 230, 230), cv::FILLED);
+    EXPECT_NEAR(SceneSignals::measure(halves, {}).value("contrast"), 210.0 / 255.0, 0.02);
+    EXPECT_NEAR(SceneSignals::measure(halves, {}).value("colourfulness"), 0.0, 1e-6);
+    cv::Mat vivid = flat(30, 30, 220); // red
+    cv::rectangle(vivid, cv::Rect(0, 0, 200, 300), cv::Scalar(220, 60, 30), cv::FILLED); // blue
+    EXPECT_GT(SceneSignals::measure(vivid, {}).value("colourfulness"), 0.9);
+    EXPECT_LT(SceneSignals::measure(flat(110, 118, 126), {}).value("colourfulness"), 0.1) << "a faint cast";
+
     SceneSignals none = SceneSignals::measure(cv::Mat(), {});
     EXPECT_TRUE(none.values.empty());
     EXPECT_TRUE(SceneSignals::measure(cv::Mat(), exposure(100, 0.01, 8)).has("scene_brightness"));

@@ -3,6 +3,7 @@
 // conditions on a chain.
 
 #include "adjustments/adjustment_document.hpp"
+#include "adjustments/condition.hpp"
 #include "adjustments/conditions.hpp"
 #include "adjustments/drivers.hpp"
 #include "adjustments/pipeline_graph.hpp"
@@ -224,6 +225,52 @@ TEST(PipelineTest, ConditionsOnAChainAreCheckedAndAnswered)
     EXPECT_NE(error.find("grain"), std::string::npos) << error;
     chain[2]["when"] = 5;
     EXPECT_FALSE(Conditions::validate(chain, error));
+}
+
+// CAP-1a: the file's facts and the face count, from what the library holds.
+TEST(PipelineTest, TheLibrarysColumnsBecomeConditionValues)
+{
+    json facts = Conditions::sourceFacts("4160x6240", "2024:08:22 21:27:30");
+    EXPECT_EQ(facts["width"], 4160);
+    EXPECT_EQ(facts["height"], 6240);
+    EXPECT_EQ(facts["orientation"], "portrait");
+    EXPECT_EQ(facts["capture_time"], "2024-08-22T21:27:30Z");
+    EXPECT_EQ(Conditions::sourceFacts("3000x3000", "")["orientation"], "square");
+    EXPECT_EQ(Conditions::sourceFacts("6240x4160", "")["orientation"], "landscape");
+    // Fractions of a second and an offset after the clock's reading are dropped.
+    EXPECT_EQ(Conditions::sourceFacts("", "2024:08:22 21:27:30.123+08:00")["capture_time"], "2024-08-22T21:27:30Z");
+    // Nothing usable gives nothing, never a value that would fail to bind.
+    EXPECT_TRUE(Conditions::sourceFacts("", "").empty());
+    EXPECT_TRUE(Conditions::sourceFacts("x", "0000:00:00 00:00:00").empty());
+    EXPECT_TRUE(Conditions::sourceFacts("0x0", "2023:02:30 10:00:00").empty()) << "30 February";
+    EXPECT_FALSE(Conditions::sourceFacts("", "2024:02:29 10:00:00").empty()) << "a leap day";
+
+    facts["is_raw"] = true;
+    facts["content"] = json{{"faces", 2.0}};
+    SceneSignals signals;
+    signals.values[SceneSignals::kShadows] = 0.7;
+    const json values = Conditions::bindings(signals, facts);
+    EXPECT_FALSE(values["source"].contains("content"));
+    EXPECT_EQ(values["content"]["faces"], 2.0);
+    EXPECT_DOUBLE_EQ(values["scene"]["shadows"].get<double>(), 0.7);
+
+    const auto &engine = ConditionEngine::instance();
+    const auto yes = [&](const std::string &when) {
+        bool answer = false;
+        std::string error;
+        EXPECT_TRUE(engine.evaluate(when, values, answer, error)) << when << ": " << error;
+        return answer;
+    };
+    EXPECT_TRUE(yes("source.is_raw && source.orientation == 'portrait'"));
+    EXPECT_TRUE(yes("source.capture_time.getHours() >= 20"));
+    EXPECT_TRUE(yes("content.faces >= 1 && scene.shadows > 0.5"));
+    EXPECT_FALSE(yes("source.width > source.height"));
+    // A photograph the library does not know has none of them.
+    bool answer = true;
+    std::string error;
+    EXPECT_TRUE(engine.evaluate("has(source.width) || has(source.capture_time) || has(content.faces)",
+                                Conditions::bindings(SceneSignals()), answer, error)) << error;
+    EXPECT_FALSE(answer);
 }
 
 // A chain carried to another photo: its on/off is the first photo's answer.

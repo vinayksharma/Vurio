@@ -233,6 +233,26 @@ namespace MediaDedup
         });
     }
 
+    std::optional<int> FacesOps::faceCount(DatabaseManager &db, int file_id)
+    {
+        try
+        {
+            auto lease = db.acquireSessionLease();
+            Poco::Data::Session &sess = lease.get();
+            int fid = file_id;
+            Poco::Nullable<int> count;
+            Poco::Data::Statement stmt(sess);
+            stmt << "SELECT face_count FROM scanned_files WHERE id = ?", into(count), use(fid), now;
+            if (count.isNull())
+                return std::nullopt;
+            return count.value();
+        }
+        catch (...)
+        {
+            return std::nullopt;
+        }
+    }
+
     bool FacesOps::deleteFacesForFile(DatabaseManager &db, int file_id)
     {
         return DbRetry::withBusyRetry("FacesOps", "deleteFacesForFile", [&]() {

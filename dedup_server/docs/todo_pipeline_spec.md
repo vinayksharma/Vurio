@@ -56,6 +56,26 @@ A condition is a CEL expression that returns a bool.
 | `source` | `iso`, `shutter_seconds`, `aperture`, `focal_length_mm` (numbers); `camera_make`, `camera_model`, `lens_model` (text). All may be absent |
 | `scene` | `brightness`, `light_colour`, `noise`, `highlights`: each 0..1, measured from the picture before any edit (LOOK-4) |
 
+Added by CAP-1a (2026-12-22), all optional:
+
+| Value | What it is |
+|---|---|
+| `source.width`, `source.height` | Pixels, as the picture is shown (upright). Absent when the library has no size for the file |
+| `source.orientation` | `"landscape"`, `"portrait"` or `"square"`, from the two above |
+| `source.is_raw` | A camera RAW file |
+| `source.capture_time` | A CEL timestamp: the camera's clock, given as if it were UTC because the camera records no time zone. `source.capture_time.getHours()` is the hour the clock showed; `getMonth()` (0 = January), `getFullYear()`, `getDayOfWeek()` and comparison with `timestamp('2020-01-01T00:00:00Z')` work as in any CEL |
+| `scene.shadows` | 0..1: the share of pixels with every channel ≤ 5, over 5 % (the mirror of `highlights`) |
+| `scene.contrast` | 0..1: the 95th minus the 5th percentile of 8-bit luma, over 255 |
+| `scene.colourfulness` | 0..1: Hasler and Süsstrunk's measure over 100 |
+| `content.faces` | How many faces the library's face scan found. Absent until the file has been scanned; 0 is a real answer |
+
+`content` is a third variable: what is in the picture. The formulas are
+in `include/adjustments/scene_signals.hpp`. The three new `scene` values
+are not driver signals. On 133 photographs drawn at random from the
+development library: contrast 0.35 to 0.91 (5th to 95th percentile,
+median 0.70), colourfulness 0.15 to 0.81 (median 0.40), shadows above
+zero on a third.
+
 `layers` and `group` (LAYER-1, LAYER-2) are not in v1: nothing computes
 them yet.
 
@@ -76,7 +96,7 @@ Rules every implementation follows:
 
 ### 4.2 Conformance cases
 
-`conformance.json` holds 26 cases as `{name, when, bindings, expect}`,
+`conformance.json` holds 42 cases (26 from SPEC-1, 16 added with CAP-1a) as `{name, when, bindings, expect}`,
 where `expect` is `true`, `false`, or `"rejected"`. The server's unit test
 `ConditionTest.EveryConformanceCaseGivesThePublishedAnswer` runs them. An
 implementation in another stack runs the same file.
@@ -334,7 +354,26 @@ is the current minor version):
 
 ## 7. Open
 
-- `source` in v1 has no file facts (width, height, RAW or not, capture
-  time). Add them when a pipeline needs one.
+- CAP-1a, the condition values not built yet, each with what stops it:
+  - `content.sky`, `content.people`, `content.subject` (the share of the
+    picture each covers). The detectors exist as mask sources, but a mask
+    is stretched to its own peak (`MaskDetectors::prompt`), so a
+    photograph with no sky still gives a sky mask. A condition needs the
+    detector's unstretched response and a threshold tried on real
+    photographs. They also cost a model run each, so they should be
+    computed only when a condition reads them
+    (`PipelineRequirements::fieldsRead` gives the list).
+  - A sharpness or blur estimate. The signals are measured on a 512 px
+    decode, where only gross blur shows; a useful estimate needs a decode
+    of about 2000 px, made only when a condition asks.
+  - Daylight or night from capture time and location. The capture time is
+    the camera's clock with no time zone, and the sun's height needs UTC.
+    Meanwhile `scene.brightness` (the scene's exposure value) and
+    `source.capture_time.getHours()` answer most of it.
+  - Indoor or outdoor. Nothing classifies it today; the CLIP embedding
+    the library already stores could, by comparison with two phrases,
+    after a trial on real photographs.
+- `source.width` and `source.height` are absent for a file whose size the
+  library did not record (about 5 % of the development library).
 - An authoring layer (CUE or Pkl) for templates and reuse: raised, not
   decided.
