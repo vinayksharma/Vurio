@@ -23,6 +23,19 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
   a photo's chain are all still to be decided. CAP-1d already lists
   "Retouch: inpaint or heal" as a lower-priority tool; this is that item
   asked for by name, with a generative model.*
+- **RECIPE-AI-1 — generative AI assisted recipe generation.**
+  *Asked for 2026-12-25. Not scoped or designed, nothing built: the
+  model (local or online), what the user gives it (a description, a
+  reference picture, the photo itself), and how a generated recipe is
+  checked and offered are all still to be decided. A recipe is a
+  pipeline file with a published schema (SPEC-1), so a generated one
+  can be validated before it is shown.*
+- **EXPORT-2 — optimize export.**
+  *Asked for 2026-12-25. Not scoped or measured, nothing built: what to
+  optimize (time per photo, a whole day's export, memory, file size) is
+  still to be said by the owner. Known today: EXPORT-1 exports one photo
+  at a time, and AI denoise and upscale take about a minute per photo
+  each.*
 - **EXPORT-1 — export from everywhere, in one click, with settings behind
   a gear.**
   *Asked for 2026-12-24, implemented 2026-12-24 on branch `export_control`,
