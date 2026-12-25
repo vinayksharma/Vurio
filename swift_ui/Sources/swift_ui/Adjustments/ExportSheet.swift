@@ -570,6 +570,7 @@ struct ExportSettingsPanel: View {
     /// Inside Settings › Export instead of the popover: no title of its
     /// own, no popover padding, and the folder can be put back to Pictures.
     var embedded = false
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var center = ExportCenter.shared
 
     @State private var folder = ExportSettings.folder
@@ -599,7 +600,23 @@ struct ExportSettingsPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if !embedded { Text("Export settings").font(.system(size: 13, weight: .semibold)) }
+            if !embedded {
+                HStack {
+                    Text("Export settings").font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    // Closes this panel. It does not cancel an export:
+                    // that is Stop, below, and the × on the progress line.
+                    Button(action: { dismiss() }) {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(Theme.textSecondary)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Close")
+                    .keyboardShortcut(.cancelAction)
+                }
+            }
             folderRow
             if allowSource {
                 row("Export") {
@@ -825,7 +842,9 @@ struct ExportSettingsPanel: View {
                     .font(.caption)
                     .foregroundColor(Theme.textSecondary)
                 Spacer()
-                ExportCancelButton(size: 14, inMainWindow: false)
+                Button(center.stopRequested ? "Stopping…" : "Stop") { center.stop() }
+                    .controlSize(.small)
+                    .disabled(center.stopRequested)
             } else {
                 Spacer()
                 Button(center.lastWritten.isEmpty ? "Open folder" : "Show last export in Finder") { center.showLastInFinder() }

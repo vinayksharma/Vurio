@@ -17,6 +17,12 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
   *Asked for 2026-12-25. Not scoped or designed, nothing built: what is
   wrong with search today, and what "better" means, is still to be said
   by the owner.*
+- **HEAL-1 — a generative spot healing tool.**
+  *Asked for 2026-12-25. Not scoped or designed, nothing built: the
+  model, how a spot is marked in the viewer, and how the result sits in
+  a photo's chain are all still to be decided. CAP-1d already lists
+  "Retouch: inpaint or heal" as a lower-priority tool; this is that item
+  asked for by name, with a generative model.*
 - **EXPORT-1 — export from everywhere, in one click, with settings behind
   a gear.**
   *Asked for 2026-12-24, implemented 2026-12-24 on branch `export_control`,
