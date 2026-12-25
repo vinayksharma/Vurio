@@ -13,6 +13,38 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
 
 ## Open
 
+- **EXPORT-1 — export from everywhere, in one click, with settings behind
+  a gear.**
+  *Asked for 2026-12-24; not designed, nothing built. Today export exists
+  only in the viewer, as a sheet (CHAIN-6: folder, JPEG/PNG/TIFF-16,
+  quality, size limit, AI finishing) and for a strip selection.*
+  - *Where: on search results, in the viewer, and on a day's reel.*
+  - *The button is Apple's standard send (share) icon. One click exports
+    at once with the saved settings to the saved folder, with no sheet
+    (decided 2026-12-24). On hover a small settings icon floats above the
+    button and opens the export settings; today's sheet becomes that
+    panel.*
+  - *Export always makes a copy; the source file is never moved or
+    changed.*
+  - *Default: JPEG at a reasonably good quality (today's default is 92).*
+  - *Formats: JPEG, PNG, TIFF as today, plus HEIC, WebP and AVIF (decided
+    2026-12-24).*
+  - *Export control, as switches in the export settings (decided
+    2026-12-24):*
+    - *"Choose quality and DPI": off means every export uses the defaults
+      and the two controls are not offered.*
+    - *"Source files": on allows exporting an untouched copy of the
+      original (the RAW, the HEIC) instead of the rendered picture, one or
+      the other (decided 2026-12-24); off means only rendered pictures
+      leave the library.*
+  - *Folder: Pictures by default. When no folder is set, or the folder is
+    unavailable, the settings icon is drawn over the export button and the
+    click opens the settings, so the user must choose a folder first.*
+  - *Open: on search results and a day's reel, whether the button exports
+    everything shown or only the selection; what DPI means for a file
+    (the resolution tag only, or also a print size that resamples); the
+    owner's list had one more empty item under export control.*
+
 - **SPEC-3 — the specification grows after release without breaking recipes.**
   *Discussed 2026-12-20, implemented 2026-12-21
   (`docs/todo_pipeline_spec.md` §5c holds the rules). A pipeline lists what
