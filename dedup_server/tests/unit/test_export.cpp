@@ -8,6 +8,7 @@
 #include <tiffio.h>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -213,7 +214,16 @@ TEST_F(ExportTest, HelpersNormaliseFormatsAndSuffixes)
 {
     EXPECT_EQ(Exporter::normalizeFormat("JPG"), "jpeg");
     EXPECT_EQ(Exporter::normalizeFormat("tif"), "tiff");
-    EXPECT_EQ(Exporter::normalizeFormat("webp"), "");
+    EXPECT_EQ(Exporter::normalizeFormat("WebP"), "webp");
+    EXPECT_EQ(Exporter::normalizeFormat("heif"), "heic");
+    EXPECT_EQ(Exporter::normalizeFormat("avif"), "avif");
+    EXPECT_EQ(Exporter::normalizeFormat("bmp"), "");
+    EXPECT_EQ(Exporter::extensionFor("heic"), "heic");
+    EXPECT_TRUE(Exporter::takesQuality("webp"));
+    EXPECT_FALSE(Exporter::takesQuality("png"));
+    const auto formats = Exporter::formats();
+    ASSERT_GE(formats.size(), 3u);
+    EXPECT_EQ(formats[0], "jpeg");
     EXPECT_EQ(Exporter::extensionFor("jpeg"), "jpg");
     EXPECT_EQ(Exporter::extensionFor("tiff"), "tif");
     EXPECT_EQ(Exporter::sanitizeSuffix(""), "edit");
@@ -254,6 +264,253 @@ TEST_F(ExportTest, WritesANewFileAndNeverOverwrites)
     EXPECT_LE(std::abs(int(px[0]) - int(px[2])), 6);
     ASSERT_EQ(events_.size(), 3u);
     EXPECT_TRUE(events_[0].ok);
+}
+
+// EXPORT-1: HEIC, WebP and AVIF, where this build's ImageMagick writes them.
+TEST_F(ExportTest, TheNewerFormatsAreWrittenWithTheirExif)
+{
+    RenderPlan plan = monochromePlan();
+    int written = 0;
+    for (const std::string format : {"heic", "webp", "avif"})
+    {
+        const auto formats = Exporter::formats();
+        if (std::find(formats.begin(), formats.end(), format) == formats.end())
+        {
+            ExportResult refused = Exporter::instance().run(request(format), plan);
+            EXPECT_EQ(refused.outcome, ExportResult::Outcome::Invalid) << format;
+            continue;
+        }
+        SCOPED_TRACE(format);
+        ExportRequest r = request(format);
+        r.quality = 80;
+        r.dpi = 240;
+        ExportResult result = Exporter::instance().run(r, plan);
+        ASSERT_EQ(result.outcome, ExportResult::Outcome::Ok) << result.error;
+        EXPECT_EQ(fs::path(result.written_path).filename(), "IMG_0001-edit." + format);
+        EXPECT_TRUE(result.exif_copied);
+        const std::vector<uint8_t> bytes = readAll(result.written_path);
+        ASSERT_GT(bytes.size(), 100u);
+        // The container says what it is.
+        const std::string head(bytes.begin(), bytes.begin() + 16);
+        if (format == "webp")
+            EXPECT_EQ(head.substr(0, 4) + head.substr(8, 4), "RIFFWEBP");
+        else
+            EXPECT_EQ(head.substr(4, 4), "ftyp");
+        // The camera's EXIF is inside (the model is plain text in the block).
+        const std::string all(bytes.begin(), bytes.end());
+        EXPECT_NE(all.find("Vurio"), std::string::npos) << "Software tag";
+        ++written;
+    }
+    if (written == 0)
+        GTEST_SKIP() << "this ImageMagick build writes none of HEIC, WebP, AVIF";
+}
+
+// EXPORT-1: the resolution is a tag in the file; the pixels are the same.
+TEST_F(ExportTest, DpiIsWrittenAsATagAndDoesNotResample)
+{
+    RenderPlan plan = monochromePlan();
+    ExportResult plain = Exporter::instance().run(request(), plan);
+    ASSERT_EQ(plain.outcome, ExportResult::Outcome::Ok) << plain.error;
+
+    ExportRequest r = request();
+    r.dpi = 300;
+    ExportResult jpeg = Exporter::instance().run(r, plan);
+    ASSERT_EQ(jpeg.outcome, ExportResult::Outcome::Ok) << jpeg.error;
+    EXPECT_EQ(jpeg.width, plain.width);
+    EXPECT_EQ(jpeg.height, plain.height);
+    {
+        ExifData *ed = exif_data_new_from_file(jpeg.written_path.c_str());
+        ASSERT_NE(ed, nullptr);
+        const ExifByteOrder order = exif_data_get_byte_order(ed);
+        ExifEntry *x = exif_content_get_entry(ed->ifd[EXIF_IFD_0], EXIF_TAG_X_RESOLUTION);
+        ExifEntry *y = exif_content_get_entry(ed->ifd[EXIF_IFD_0], EXIF_TAG_Y_RESOLUTION);
+        ExifEntry *unit = exif_content_get_entry(ed->ifd[EXIF_IFD_0], EXIF_TAG_RESOLUTION_UNIT);
+        ASSERT_NE(x, nullptr);
+        ASSERT_NE(y, nullptr);
+        ASSERT_NE(unit, nullptr);
+        EXPECT_EQ(exif_get_rational(x->data, order).numerator, 300u);
+        EXPECT_EQ(exif_get_rational(x->data, order).denominator, 1u);
+        EXPECT_EQ(exif_get_rational(y->data, order).numerator, 300u);
+        EXPECT_EQ(exif_get_short(unit->data, order), 2);
+        // The rest of the camera's data is still there.
+        EXPECT_NE(exif_content_get_entry(ed->ifd[EXIF_IFD_0], EXIF_TAG_MAKE), nullptr);
+        exif_data_unref(ed);
+    }
+    // The JFIF header agrees, wherever the encoder put it.
+    {
+        const std::vector<uint8_t> bytes = readAll(jpeg.written_path);
+        const std::string all(bytes.begin(), bytes.end());
+        const size_t at = all.find(std::string("JFIF\0", 5));
+        ASSERT_NE(at, std::string::npos);
+        EXPECT_EQ(bytes[at + 7], 1) << "dots per inch";
+        EXPECT_EQ((bytes[at + 8] << 8) | bytes[at + 9], 300);
+        EXPECT_EQ((bytes[at + 10] << 8) | bytes[at + 11], 300);
+    }
+
+    ExportRequest p = request("png");
+    p.dpi = 300;
+    ExportResult png = Exporter::instance().run(p, plan);
+    ASSERT_EQ(png.outcome, ExportResult::Outcome::Ok) << png.error;
+    {
+        const std::vector<uint8_t> bytes = readAll(png.written_path);
+        const std::string all(bytes.begin(), bytes.end());
+        const size_t at = all.find("pHYs");
+        ASSERT_NE(at, std::string::npos);
+        const uint32_t per_metre = (uint32_t(bytes[at + 4]) << 24) | (uint32_t(bytes[at + 5]) << 16) |
+                                   (uint32_t(bytes[at + 6]) << 8) | uint32_t(bytes[at + 7]);
+        EXPECT_EQ(per_metre, 11811u) << "300 dpi";
+        EXPECT_EQ(bytes[at + 12], 1);
+        EXPECT_FALSE(cv::imread(png.written_path, cv::IMREAD_COLOR).empty()) << "still a valid PNG";
+    }
+
+    ExportRequest t = request("tiff");
+    t.dpi = 300;
+    ExportResult tiff = Exporter::instance().run(t, plan);
+    ASSERT_EQ(tiff.outcome, ExportResult::Outcome::Ok) << tiff.error;
+    {
+        TIFF *tif = TIFFOpen(tiff.written_path.c_str(), "r");
+        ASSERT_NE(tif, nullptr);
+        float xres = 0;
+        uint16_t unit = 0;
+        EXPECT_EQ(TIFFGetField(tif, TIFFTAG_XRESOLUTION, &xres), 1);
+        EXPECT_EQ(TIFFGetField(tif, TIFFTAG_RESOLUTIONUNIT, &unit), 1);
+        EXPECT_FLOAT_EQ(xres, 300.0f);
+        EXPECT_EQ(unit, RESUNIT_INCH);
+        TIFFClose(tif);
+    }
+
+    ExportRequest bad = request();
+    bad.dpi = -1;
+    EXPECT_EQ(Exporter::instance().run(bad, plan).outcome, ExportResult::Outcome::Invalid);
+    bad.dpi = 100000;
+    EXPECT_EQ(Exporter::instance().run(bad, plan).outcome, ExportResult::Outcome::Invalid);
+}
+
+// EXPORT-1: the source file itself, copied; and a photograph with no edits
+// exported under its own name.
+TEST_F(ExportTest, TheSourceIsCopiedUntouchedAndAnUneditedPhotoKeepsItsName)
+{
+    const fs::path out = base_ / "out";
+    ExportRequest r = request("png"); // format and the rest do not apply
+    r.original = true;
+    r.max_side = 100;
+    RenderPlan plan = monochromePlan();
+    ExportResult a = Exporter::instance().run(r, plan);
+    ASSERT_EQ(a.outcome, ExportResult::Outcome::Ok) << a.error;
+    EXPECT_EQ(fs::path(a.written_path).filename(), "IMG_0001.JPG");
+    EXPECT_EQ(readAll(a.written_path), sourceJpeg(6)) << "byte for byte, edits not applied";
+    EXPECT_EQ(fs::last_write_time(a.written_path), fs::last_write_time(source_));
+    ExportResult b = Exporter::instance().run(r, plan);
+    ASSERT_EQ(b.outcome, ExportResult::Outcome::Ok) << b.error;
+    EXPECT_EQ(fs::path(b.written_path).filename(), "IMG_0001 (2).JPG");
+    // The source is still where it was, unchanged: a copy, never a move.
+    EXPECT_EQ(readAll(source_), sourceJpeg(6));
+    EXPECT_EQ(listing(base_ / "lib"), std::set<std::string>({"IMG_0001.JPG"}));
+    ASSERT_EQ(events_.size(), 2u);
+    EXPECT_TRUE(events_[1].ok);
+
+    // A source that is gone is NotFound, as for a render.
+    ExportRequest gone = r;
+    gone.file_path = (base_ / "lib" / "missing.JPG").string();
+    EXPECT_EQ(Exporter::instance().run(gone, plan).outcome, ExportResult::Outcome::NotFound);
+
+    // A folder of its own: on a file system that ignores case, the copies
+    // above already hold this name.
+    fs::create_directories(base_ / "plain");
+    ExportRequest plain = request();
+    plain.folder = (base_ / "plain").string();
+    plain.plain_name = true;
+    ExportResult c = Exporter::instance().run(plain, RenderPlan());
+    ASSERT_EQ(c.outcome, ExportResult::Outcome::Ok) << c.error;
+    EXPECT_EQ(fs::path(c.written_path).filename(), "IMG_0001.jpg");
+    ExportResult d = Exporter::instance().run(plain, RenderPlan());
+    ASSERT_EQ(d.outcome, ExportResult::Outcome::Ok) << d.error;
+    EXPECT_EQ(fs::path(d.written_path).filename(), "IMG_0001 (2).jpg");
+}
+
+// EXPORT-1: overwrite replaces a file of the same name, and only a file
+// that may be replaced.
+TEST_F(ExportTest, OverwriteReplacesTheSameNameAndNeverTheSourceOrAKeptFile)
+{
+    const fs::path out = base_ / "over";
+    fs::create_directories(out);
+    ExportRequest r = request();
+    r.folder = out.string();
+    r.plain_name = true;
+
+    // Off (the default): a second export gets " (2)".
+    ASSERT_EQ(Exporter::instance().run(r, RenderPlan()).outcome, ExportResult::Outcome::Ok);
+    ExportResult second = Exporter::instance().run(r, RenderPlan());
+    EXPECT_EQ(fs::path(second.written_path).filename(), "IMG_0001 (2).jpg");
+    EXPECT_FALSE(second.replaced);
+
+    // On: the same name is replaced, nothing new appears and no
+    // temporary is left behind.
+    r.overwrite = true;
+    const std::vector<uint8_t> colour = readAll(out / "IMG_0001.jpg");
+    ExportResult over = Exporter::instance().run(r, monochromePlan());
+    ASSERT_EQ(over.outcome, ExportResult::Outcome::Ok) << over.error;
+    EXPECT_TRUE(over.replaced);
+    EXPECT_EQ(fs::path(over.written_path).filename(), "IMG_0001.jpg");
+    EXPECT_NE(readAll(out / "IMG_0001.jpg"), colour) << "the new render is in place";
+    EXPECT_EQ(listing(out), std::set<std::string>({"IMG_0001.jpg", "IMG_0001 (2).jpg"}));
+
+    // On, and no file of that name yet: an ordinary new file.
+    fs::create_directories(base_ / "fresh");
+    ExportRequest fresh = r;
+    fresh.folder = (base_ / "fresh").string();
+    ExportResult first = Exporter::instance().run(fresh, RenderPlan());
+    ASSERT_EQ(first.outcome, ExportResult::Outcome::Ok) << first.error;
+    EXPECT_FALSE(first.replaced);
+    EXPECT_EQ(listing(base_ / "fresh"), std::set<std::string>({"IMG_0001.jpg"}));
+
+    // A kept path (the service: a photograph of the catalogue) is not
+    // replaced; the export takes a fresh name.
+    ExportRequest kept = r;
+    std::vector<std::string> asked;
+    kept.keep = [&](const std::string &path) {
+        asked.push_back(path);
+        return true;
+    };
+    const std::vector<uint8_t> before = readAll(out / "IMG_0001.jpg");
+    ExportResult k = Exporter::instance().run(kept, RenderPlan());
+    ASSERT_EQ(k.outcome, ExportResult::Outcome::Ok) << k.error;
+    EXPECT_FALSE(k.replaced);
+    EXPECT_EQ(fs::path(k.written_path).filename(), "IMG_0001 (3).jpg");
+    EXPECT_EQ(readAll(out / "IMG_0001.jpg"), before);
+    ASSERT_FALSE(asked.empty());
+    EXPECT_EQ(fs::path(asked.front()).filename(), "IMG_0001.jpg");
+
+    // The source is never replaced by its own export: the source file,
+    // exported into its own folder with overwrite on, is a second file.
+    ExportRequest self = request();
+    self.folder = (base_ / "lib").string();
+    self.original = true;
+    self.overwrite = true;
+    ExportResult s = Exporter::instance().run(self, RenderPlan());
+    ASSERT_EQ(s.outcome, ExportResult::Outcome::Ok) << s.error;
+    EXPECT_FALSE(s.replaced);
+    EXPECT_EQ(fs::path(s.written_path).filename(), "IMG_0001 (2).JPG");
+    EXPECT_EQ(readAll(source_), sourceJpeg(6));
+    // A rendered export of the same name in the source's folder: on a
+    // volume that ignores case IMG_0001.jpg IS the source, and it stays.
+    ExportRequest render = request();
+    render.folder = (base_ / "lib").string();
+    render.plain_name = true;
+    render.overwrite = true;
+    ExportResult v = Exporter::instance().run(render, monochromePlan());
+    ASSERT_EQ(v.outcome, ExportResult::Outcome::Ok) << v.error;
+    EXPECT_EQ(readAll(source_), sourceJpeg(6)) << "the source is untouched";
+
+    // A folder of that name is not a file to replace.
+    fs::create_directories(base_ / "dir" / "IMG_0001.jpg");
+    ExportRequest dir = r;
+    dir.folder = (base_ / "dir").string();
+    ExportResult d = Exporter::instance().run(dir, RenderPlan());
+    ASSERT_EQ(d.outcome, ExportResult::Outcome::Ok) << d.error;
+    EXPECT_FALSE(d.replaced);
+    EXPECT_EQ(fs::path(d.written_path).filename(), "IMG_0001 (2).jpg");
+    EXPECT_TRUE(fs::is_directory(base_ / "dir" / "IMG_0001.jpg"));
 }
 
 TEST_F(ExportTest, ExifTravelsUprightWithoutThumbnailAndWithSoftwareVurio)
@@ -348,7 +605,7 @@ TEST_F(ExportTest, LongSideLimitRecipeNameAndRefusals)
     EXPECT_EQ(fs::path(ok.written_path).filename(), "IMG_0001-Moody Film.jpg");
     EXPECT_EQ(std::max(ok.width, ok.height), 300);
 
-    r = request("webp");
+    r = request("bmp");
     EXPECT_EQ(Exporter::instance().run(r, RenderPlan::identity()).outcome, ExportResult::Outcome::Invalid);
     r = request();
     r.quality = 101;

@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "adjustments/adjustment_store.hpp"
+#include "core/grpc_server/adjustments_service.hpp"
 #include "adjustments/sidecar_store.hpp"
 #include "core/media_ready_bus.hpp"
 #include "database/adjustments_ops.hpp"
@@ -588,4 +589,81 @@ TEST_F(AdjustmentStoreTest, EditRowsFollowARemappedFile)
     EXPECT_EQ(row->sidecar_path, sidecarOf(moved));
     EXPECT_GT(row->sidecar_mtime, 0);
     EXPECT_FALSE(AdjustmentsOps::get(*db_, asset_).has_value());
+}
+
+// EXPORT-1: the export settings are kept in the catalogue's database, and
+// the answer says whether the export folder is a watched location.
+TEST_F(AdjustmentStoreTest, ExportSettingsAreStoredInTheDatabaseAndSayWhetherTheFolderIsWatched)
+{
+    MediaDedup::Core::AdjustmentsServiceImpl service;
+    const std::string outside = (base_ / "exports").string();
+    fs::create_directories(outside);
+
+    // Nothing stored: the defaults, and the app's default folder is judged.
+    vurio::dedup::ExportSettingsRequest ask;
+    ask.set_default_folder(outside);
+    vurio::dedup::ExportSettingsResponse first;
+    ASSERT_TRUE(service.GetExportSettings(nullptr, &ask, &first).ok());
+    EXPECT_FALSE(first.stored());
+    EXPECT_TRUE(first.settings().allow_quality_and_dpi());
+    EXPECT_FALSE(first.settings().allow_source_files());
+    EXPECT_FALSE(first.settings().overwrite()) << "off unless switched on";
+    EXPECT_EQ(first.settings().scope(), "distinct") << "the default";
+    EXPECT_EQ(first.watched_location(), "");
+
+    vurio::dedup::SetExportSettingsRequest set;
+    set.set_default_folder(outside);
+    auto *s = set.mutable_settings();
+    s->set_folder((base_ / "lib" / "2024").string() + "/"); // inside the watched location
+    s->set_format("heic");
+    s->set_quality(80);
+    s->set_limit_long_side(true);
+    s->set_max_side(3000);
+    s->set_denoise(0.5);
+    s->set_upscale(true);
+    s->set_dpi(300);
+    s->set_original(true);
+    s->set_allow_quality_and_dpi(false);
+    s->set_allow_source_files(true);
+    s->set_overwrite(true);
+    s->set_scope("representatives");
+    vurio::dedup::ExportSettingsResponse saved;
+    ASSERT_TRUE(service.SetExportSettings(nullptr, &set, &saved).ok());
+    EXPECT_TRUE(saved.stored());
+    EXPECT_EQ(saved.watched_location(), root_);
+
+    // It is in the database, and comes back whole.
+    std::string raw;
+    ASSERT_TRUE(UserSettingsOps::get(*db_, "export.settings", raw));
+    EXPECT_NE(raw.find("heic"), std::string::npos);
+    vurio::dedup::ExportSettingsResponse again;
+    ASSERT_TRUE(service.GetExportSettings(nullptr, &ask, &again).ok());
+    EXPECT_TRUE(again.stored());
+    EXPECT_EQ(again.settings().SerializeAsString(), set.settings().SerializeAsString());
+
+    // The location itself is watched; a folder that only starts with its
+    // name is not; nor is one outside.
+    s->set_folder(root_);
+    ASSERT_TRUE(service.SetExportSettings(nullptr, &set, &saved).ok());
+    EXPECT_EQ(saved.watched_location(), root_);
+    fs::create_directories(root_ + "-exports");
+    s->set_folder(root_ + "-exports");
+    ASSERT_TRUE(service.SetExportSettings(nullptr, &set, &saved).ok());
+    EXPECT_EQ(saved.watched_location(), "");
+    s->set_folder("");
+    ASSERT_TRUE(service.SetExportSettings(nullptr, &set, &saved).ok());
+    EXPECT_EQ(saved.watched_location(), "") << "the default folder, outside every location";
+
+    // Values out of range are refused and nothing changes.
+    s->set_quality(101);
+    EXPECT_EQ(service.SetExportSettings(nullptr, &set, &saved).error_code(), grpc::StatusCode::INVALID_ARGUMENT);
+    s->set_quality(80);
+    s->set_scope("some");
+    EXPECT_EQ(service.SetExportSettings(nullptr, &set, &saved).error_code(), grpc::StatusCode::INVALID_ARGUMENT);
+    s->set_scope("all");
+    s->set_denoise(1.5);
+    EXPECT_EQ(service.SetExportSettings(nullptr, &set, &saved).error_code(), grpc::StatusCode::INVALID_ARGUMENT);
+    ASSERT_TRUE(service.GetExportSettings(nullptr, &ask, &again).ok());
+    EXPECT_EQ(again.settings().quality(), 80);
+    EXPECT_EQ(again.settings().denoise(), 0.5);
 }

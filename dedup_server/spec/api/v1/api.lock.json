@@ -12,7 +12,9 @@
       "SnapshotHistory": "SnapshotRequest -> AdjustmentDocumentResponse",
       "MaskStatus": "Empty -> MaskStatusResponse",
       "ClearMaskCache": "Empty -> MaskStatusResponse",
-      "ExportRendered": "ExportRequest -> ExportResponse"
+      "ExportRendered": "ExportRequest -> ExportResponse",
+      "GetExportSettings": "ExportSettingsRequest -> ExportSettingsResponse",
+      "SetExportSettings": "SetExportSettingsRequest -> ExportSettingsResponse"
     },
     "RecipesService": {
       "ListRecipes": "Empty -> RecipeList",
@@ -37,6 +39,33 @@
   },
   "messages": {
     "Empty": {},
+    "ExportSettings": {
+      "1": "folder: string",
+      "2": "format: string",
+      "3": "quality: int32",
+      "4": "limit_long_side: bool",
+      "5": "max_side: int32",
+      "6": "denoise: double",
+      "7": "upscale: bool",
+      "8": "dpi: int32",
+      "9": "original: bool",
+      "10": "allow_quality_and_dpi: bool",
+      "11": "allow_source_files: bool",
+      "12": "overwrite: bool",
+      "13": "scope: string"
+    },
+    "ExportSettingsRequest": {
+      "1": "default_folder: string"
+    },
+    "SetExportSettingsRequest": {
+      "1": "settings: ExportSettings",
+      "2": "default_folder: string"
+    },
+    "ExportSettingsResponse": {
+      "1": "settings: ExportSettings",
+      "2": "stored: bool",
+      "3": "watched_location: string"
+    },
     "ExportRequest": {
       "1": "file_path: string",
       "2": "folder: string",
@@ -45,14 +74,18 @@
       "5": "max_side: int32",
       "6": "name_suffix: string",
       "7": "denoise: double",
-      "8": "upscale: int32"
+      "8": "upscale: int32",
+      "9": "dpi: int32",
+      "10": "original: bool",
+      "11": "overwrite: bool"
     },
     "ExportResponse": {
       "1": "written_path: string",
       "2": "width: int32",
       "3": "height: int32",
       "4": "exif_copied: bool",
-      "5": "warning: string"
+      "5": "warning: string",
+      "6": "replaced: bool"
     },
     "SceneSignal": {
       "1": "id: string",
@@ -299,7 +332,8 @@
       "8": "export_upscale_available: bool",
       "9": "pipeline_environment: string",
       "10": "pipeline_minor: int32",
-      "11": "features: list of string"
+      "11": "features: list of string",
+      "12": "export_formats: list of string"
     },
     "AdjustmentsFileRequest": {
       "1": "file_path: string"

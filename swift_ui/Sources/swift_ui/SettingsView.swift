@@ -12,6 +12,9 @@ struct SettingsView: View {
 
                 // CHAIN-3: recipes travel as files through here.
                 RecipesSection()
+
+                // EXPORT-1: what the export buttons do, and export control.
+                ExportSection()
                 
                 PurityOrderSection(viewModel: viewModel)
                 

@@ -15,35 +15,91 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
 
 - **EXPORT-1 — export from everywhere, in one click, with settings behind
   a gear.**
-  *Asked for 2026-12-24; not designed, nothing built. Today export exists
-  only in the viewer, as a sheet (CHAIN-6: folder, JPEG/PNG/TIFF-16,
-  quality, size limit, AI finishing) and for a strip selection.*
-  - *Where: on search results, in the viewer, and on a day's reel.*
-  - *The button is Apple's standard send (share) icon. One click exports
-    at once with the saved settings to the saved folder, with no sheet
-    (decided 2026-12-24). On hover a small settings icon floats above the
-    button and opens the export settings; today's sheet becomes that
-    panel.*
-  - *Export always makes a copy; the source file is never moved or
-    changed.*
-  - *Default: JPEG at a reasonably good quality (today's default is 92).*
-  - *Formats: JPEG, PNG, TIFF as today, plus HEIC, WebP and AVIF (decided
-    2026-12-24).*
-  - *Export control, as switches in the export settings (decided
-    2026-12-24):*
-    - *"Choose quality and DPI": off means every export uses the defaults
-      and the two controls are not offered.*
-    - *"Source files": on allows exporting an untouched copy of the
-      original (the RAW, the HEIC) instead of the rendered picture, one or
-      the other (decided 2026-12-24); off means only rendered pictures
-      leave the library.*
-  - *Folder: Pictures by default. When no folder is set, or the folder is
-    unavailable, the settings icon is drawn over the export button and the
-    click opens the settings, so the user must choose a folder first.*
-  - *Open: on search results and a day's reel, whether the button exports
-    everything shown or only the selection; what DPI means for a file
-    (the resolution tag only, or also a print size that resamples); the
-    owner's list had one more empty item under export control.*
+  *Asked for 2026-12-24, implemented 2026-12-24 on branch `export_control`,
+  uncommitted when written. No spec document; the design is the header of
+  `swift_ui/Sources/swift_ui/Adjustments/ExportSheet.swift` and of
+  `include/adjustments/export_renderer.hpp`. Tried in an isolated trial
+  instance on generated photos (day reel, viewer, search row, HEIC,
+  source-file copy, missing folder); not tried by the owner, and not on
+  real photographs or RAW files.*
+  - *Where: the viewer's control bar (also ⇧⌘E and the chain menu), each
+    day card's header (the whole day as the view shows it, pages not yet
+    loaded included), and the search row (every photo the search or the
+    person filter found). The old export sheet is gone.*
+  - *The button is Apple's send icon. One click exports at once with the
+    saved settings (decided 2026-12-24). More than 20 photos in one click
+    asks first. Exports run one after another in one queue
+    (`ExportCenter`); the button shows the progress, the settings panel
+    has Stop. While an export runs a thin line sits just above the
+    sidebar's main progress bar (`ExportProgressLine`), filled by photos
+    finished and breathing for the one being written (added 2026-12-24,
+    built, not seen running).*
+  - *On hover a settings icon floats above the button (beside it on a day
+    card, where the card's edge would cut it off) and opens the export
+    settings as a popover. In the search row hover does not reach the
+    button (neither `onHover` nor `onContinuousHover` fired; cause not
+    found), so the icon is always shown there.*
+  - *Export always makes a copy; the source is never moved or changed and
+    an existing name is never reused.*
+  - *Default JPEG at quality 92. Formats: JPEG, PNG, TIFF 16-bit, and HEIC,
+    WebP, AVIF written by ImageMagick with the camera's EXIF; the server
+    lists the ones its build can write (`ToolDescriptors.export_formats`).*
+  - *Settings › Export (asked 2026-12-24): a section of its own in
+    Settings holding the same export settings as the popover
+    (`ExportSettingsPanel(embedded:)`) and the two export control
+    switches, which moved there from Settings › Advanced. Built, not
+    run.*
+  - *Export control, two switches in Settings › Export (decided
+    2026-12-24): "Allow choosing quality and resolution (DPI)", on by
+    default; off hides both and every export uses the default quality and
+    the source's own resolution. "Allow exporting source files", off by
+    default; on adds an "Edited picture / Source file" choice, and Source
+    file copies the original byte for byte under its own name.*
+  - *DPI is a tag only: EXIF X/YResolution, the JFIF header, PNG pHYs, the
+    TIFF tags. Nothing is resampled (my choice; the owner has not
+    confirmed it).*
+  - *Folder: Pictures until another is chosen. When the folder is missing
+    or not writable the settings icon is drawn on the button and the click
+    opens the settings.*
+  - *A photograph with no edits is exported as `<stem>.<ext>`, no "-edit".*
+  - *Catalogue (asked 2026-12-24): exporting never adds a file to the
+    catalogue. An export written inside a media location is found by that
+    location's next scan like any new file there; the settings panel says
+    which of the two applies (`ExportSettingsResponse.watched_location`).*
+  - *Overwrite (asked 2026-12-24): "Replace files of the same name" in
+    the export settings, off by default (`ExportRequest.overwrite`). The
+    new file is written beside the old one and renamed over it, so a
+    failed export leaves the old file. Never replaced, whatever the
+    switch says: the source itself, a photograph of the catalogue, a
+    folder; the export then gets " (2)".*
+  - *Groups (asked 2026-12-24): what a day's or a search's export takes
+    from each duplicate group, a choice in the export settings stored as
+    `ExportSettings.scope`: "representatives" (one photo per group),
+    "distinct" (the representative and the members that are not
+    duplicates at the current duplicate threshold; the default), "all".
+    "Above the duplicate threshold" was read as: distance from the
+    representative above the IDENTICAL slider's value, i.e. not a
+    duplicate, the same rule a bulk eject uses
+    (`DuplicateEligibility`); the owner has not confirmed that reading.
+    A photo in no group is always exported, the viewer's export ignores
+    the choice, and a group whose representative is not in the list (on
+    another day, outside the search, ejected) gives its first photo.
+    The rule is `ExportSettings.select`, tested in
+    `ExportScopeTests.swift`; not run in the app.*
+  - *Settings in the database (asked 2026-12-24): one JSON value,
+    `export.settings`, in the catalogue's `user_settings` table, through
+    `GetExportSettings` / `SetExportSettings`. They belong to the
+    catalogue. The app keeps a copy (`ExportSettingsStore`), reads the
+    catalogue's before each export and when a panel opens, and a
+    catalogue with nothing stored starts from the app preferences of
+    before the move. Server and build tested; the app side (first-time
+    carry-over, the panel) has not been run.*
+  - *Open: whether day and search buttons should export a selection
+    instead of everything (the day view has single selection only today);
+    the owner's list had one more empty item under export control; the
+    server stores the switches and does not enforce them; no
+    ICC profile is embedded in any format; ⇧⌘E and the two switches were
+    not exercised in the trial.*
 
 - **SPEC-3 — the specification grows after release without breaking recipes.**
   *Discussed 2026-12-20, implemented 2026-12-21
@@ -227,6 +283,13 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
   and the "catalogue could not be opened" alert were not exercised in the
   running app; a large import shows no progress; "already imported" is
   judged within the day folder only.*
+  *2026-12-24 (asked by the owner, on branch `export_control`, built, not
+  run): when the default catalogue's folder is gone, the catalogue opened
+  or created from the "could not be opened" alert becomes the default, so
+  the alert asks to locate the lost folder once and not at every launch.
+  A default that is only open elsewhere ("in_use") stays the default. The
+  lost catalogue stays in the list as "Folder missing" and can still be
+  located from Settings.*
   Spec: [todo_catalogue.md](todo_catalogue.md).
 - **LOOK-1..6 — film looks built from generic tools and driven by the scene
   (800T as the reference): light tools, colour tools, the recipe, then

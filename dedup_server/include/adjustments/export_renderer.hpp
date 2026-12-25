@@ -23,14 +23,33 @@ namespace MediaDedup::Adjustments
     {
         std::string file_path;   // the library file (decoded upright at native size by the loader)
         std::string folder;      // destination directory; must exist and be writable
-        std::string format;      // "jpeg" | "png" | "tiff" ("" = the configured default)
-        int quality = 0;         // JPEG quality 1..100 (0 = the configured default)
+        std::string format;      // "jpeg" | "png" | "tiff" | "heic" | "webp" | "avif" ("" = the configured default)
+        int quality = 0;         // quality 1..100 for JPEG, HEIC, WebP, AVIF (0 = the configured default)
         int max_side = 0;        // optional long-side limit in pixels (0 = native)
         std::string name_suffix; // `<stem>-<suffix>.<ext>`; "" = "edit"
         // CHAIN-7h: AI finishing after the chain (export_models.hpp).
         double denoise = 0;      // 0 = off, else the denoise strength (0, 1]
         int upscale = 1;         // 1 = off, 2 = Real-ESRGAN ×2 (limit → denoise → upscale)
+        // EXPORT-1. `dpi` is the resolution written into the file (a tag:
+        // the pixels are not resampled); 0 leaves what the source's EXIF
+        // says. `plain_name` names the file `<stem>.<ext>` with no suffix
+        // (a photograph with no edits). `original` copies the source file
+        // itself, untouched, under its own name: nothing is rendered and
+        // format, quality, size, dpi and the AI steps do not apply.
+        int dpi = 0;
+        bool plain_name = false;
+        bool original = false;
+        // EXPORT-1: replace a file of the same name in the folder instead
+        // of adding " (2)". Off unless asked. The old file stays until the
+        // new one is whole (written beside it, then renamed over it).
+        // Never replaced, whatever this says: the source itself, anything
+        // that is not a regular file, and a path `keep` answers true for
+        // (the service names the catalogue's own photographs); the export
+        // then gets a fresh name as if overwrite were off.
+        bool overwrite = false;
+        std::function<bool(const std::string &)> keep;
     };
+    constexpr int kMaxDpi = 9600;
     // The largest export an upscale may produce (pixels): 24 MP ×2 fits,
     // anything larger needs the long-side limit first.
     constexpr long long kMaxUpscaledPixels = 100LL * 1000 * 1000;
@@ -52,6 +71,7 @@ namespace MediaDedup::Adjustments
         int height = 0;
         bool exif_copied = false;
         std::string warning; // why EXIF was not copied, when it was not
+        bool replaced = false; // an existing file of that name was replaced (overwrite)
     };
 
     // The EXIF transplant, as functions on bytes so the tests can look at
@@ -87,7 +107,16 @@ namespace MediaDedup::Adjustments
         // tags (Make, Model, DateTime, Artist, Copyright, ImageDescription),
         // Software "Vurio", and the EXIF and GPS sub-IFDs copied from the blob.
         bool writeTiff16(const std::string &path, const cv::Mat &bgr16, const std::vector<uint8_t> &exif,
-                         std::string &error);
+                         std::string &error, int dpi = 0);
+
+        // EXPORT-1: the resolution as a tag, `dpi` pixels per inch both
+        // ways. In the EXIF blob (X/YResolution and ResolutionUnit of
+        // IFD0; an empty blob stays empty), in a JPEG's JFIF header, and
+        // as a PNG pHYs chunk. Input that is not what the function
+        // expects comes back unchanged.
+        std::vector<uint8_t> withResolution(const std::vector<uint8_t> &exif, int dpi);
+        std::vector<uint8_t> jpegDensity(std::vector<uint8_t> jpeg, int dpi);
+        std::vector<uint8_t> pngDensity(std::vector<uint8_t> png, int dpi);
 
         // The entry-by-entry copy of a libexif IFD into libtiff's current
         // custom directory is the part most likely to meet an odd camera;
@@ -121,7 +150,12 @@ namespace MediaDedup::Adjustments
 
         // Helpers (pure; tested directly).
         static std::string normalizeFormat(const std::string &format); // "" when unknown
-        static std::string extensionFor(const std::string &format);    // "jpg" | "png" | "tif"
+        static std::string extensionFor(const std::string &format);    // "jpg" | "png" | "tif" | "heic" | "webp" | "avif"
+        // The formats this build can write, in the order to offer them.
+        // HEIC, WebP and AVIF are written by ImageMagick and listed only
+        // when its build has the encoder.
+        static std::vector<std::string> formats();
+        static bool takesQuality(const std::string &format);
         static std::string sanitizeSuffix(const std::string &suffix);  // file-name safe; "" -> "edit"
         // Create `<stem>-<suffix>.<ext>` exclusively in `folder`, or the
         // first ` (2)`, ` (3)`… variant that is free. The file exists (empty)
@@ -130,6 +164,9 @@ namespace MediaDedup::Adjustments
         static std::string claimUniquePath(const std::string &folder, const std::string &stem,
                                            const std::string &suffix, const std::string &ext, std::string &error,
                                            bool &denied);
+        // The same for a whole name: `<base>.<ext>`, `<base> (2).<ext>`…
+        static std::string claimUniqueName(const std::string &folder, const std::string &base, const std::string &ext,
+                                           std::string &error, bool &denied);
 
     private:
         Exporter() = default;

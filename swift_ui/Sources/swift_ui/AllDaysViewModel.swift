@@ -407,6 +407,79 @@ class AllDaysViewModel: ObservableObject {
         }
     }
 
+    // MARK: - EXPORT-1: whole lists for export
+
+    /// The photos an export takes from a list, by the export settings'
+    /// Groups choice (read from the catalogue first: it decides the list).
+    private func exportSelection(_ files: [Vurio_Dedup_DayFile], tightness: Double) async -> [String] {
+        await ExportCenter.shared.loadSettings(maxAge: 5)
+        return ExportSettings.select(files, scope: ExportSettings.scope, tightness: tightness)
+    }
+
+    /// Every photo of one day as the view shows it (under the active search
+    /// and person filter), not only the pages loaded so far. Empty when the
+    /// server cannot be asked.
+    func exportPaths(day dayKey: String, tightness: Double) async -> [String] {
+        guard let client = VurioGrpcClient.shared.duplicates else { return [] }
+        var files: [Vurio_Dedup_DayFile] = []
+        var offset: Int32 = 0
+        let step: Int32 = 500
+        do {
+            while true {
+                let request = Vurio_Dedup_GetDayFilesRequest.with {
+                    $0.day = dayKey
+                    $0.offset = offset
+                    $0.limit = step
+                    $0.searchQuery = activeSearchQuery
+                    $0.searchIncludeAi = searchIncludeAi
+                    $0.searchIncludeExif = searchIncludeExif
+                    $0.searchIncludeFace = searchIncludeFace
+                    $0.filterClusterID = personFilter?.id ?? 0
+                }
+                let response = try await callWithBusyRetry { try await client.getDayFiles(request) }
+                files.append(contentsOf: response.files)
+                offset += Int32(response.files.count)
+                if response.files.isEmpty || offset >= response.totalFiles { break }
+            }
+        } catch {
+            MessageCenter.shared.post("Could not list the day's photos: \(error.localizedDescription)")
+            return []
+        }
+        return await exportSelection(files, tightness: tightness)
+    }
+
+    /// Every photo the active search or person filter matches, across all
+    /// its days. Empty without a filter: the whole library is not one click.
+    func exportPathsOfResults(tightness: Double) async -> [String] {
+        guard isSearchActive || personFilter != nil,
+              let client = VurioGrpcClient.shared.duplicates else { return [] }
+        var files: [Vurio_Dedup_DayFile] = []
+        var offset: Int32 = 0
+        let step: Int32 = 50
+        do {
+            while true {
+                let request = Vurio_Dedup_GetDayGroupsRequest.with {
+                    $0.limit = step
+                    $0.offset = offset
+                    $0.filesPerDay = 0 // every file of each day
+                    $0.searchQuery = activeSearchQuery
+                    $0.searchIncludeAi = searchIncludeAi
+                    $0.searchIncludeExif = searchIncludeExif
+                    $0.searchIncludeFace = searchIncludeFace
+                    $0.filterClusterID = personFilter?.id ?? 0
+                }
+                let response = try await callWithBusyRetry { try await client.getDayGroups(request) }
+                for day in response.days { files.append(contentsOf: day.files) }
+                offset += Int32(response.days.count)
+                if response.days.isEmpty || offset >= response.totalDays { break }
+            }
+        } catch {
+            MessageCenter.shared.post("Could not list the results: \(error.localizedDescription)")
+            return []
+        }
+        return await exportSelection(files, tightness: tightness)
+    }
+
     /// Optimistically flip isEjected on loaded rows so thumbnails update
     /// immediately after a per-file or bulk eject/restore; authoritative state is
     /// reconciled via reloadLoadedPages().

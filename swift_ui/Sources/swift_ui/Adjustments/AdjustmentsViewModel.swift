@@ -38,16 +38,8 @@ final class AdjustmentsViewModel: ObservableObject {
     @Published private(set) var blendModes: [String] = []
     /// CHAIN-4: the lane mask sources the server describes.
     @Published private(set) var maskSources: [ToolDescriptor] = []
-    /// CHAIN-6: the export sheet's server defaults (media.adjustments.export.*).
-    struct ExportDefaults: Equatable {
-        var format = "jpeg"
-        var quality = 92
-        /// CHAIN-7h: the AI finishing models the server has installed.
-        var denoiseAvailable = false
-        var upscaleAvailable = false
-    }
-    @Published private(set) var exportDefaults = ExportDefaults()
-    @Published var isExportPresented = false
+    /// EXPORT-1: set by the chain menu's Export; the viewer starts the export.
+    @Published var exportRequested = false
     /// CHAIN-7d: the strip's multi-selection as file paths (strip order),
     /// kept current by the viewer. Recipes and exports act on `batchTargets`.
     @Published var batchPaths: [String] = []
@@ -432,12 +424,6 @@ final class AdjustmentsViewModel: ObservableObject {
             descriptors = response.tools.map(ToolDescriptor.init)
             blendModes = response.blendModes
             maskSources = response.maskSources.map(ToolDescriptor.init)
-            if !response.exportDefaultFormat.isEmpty {
-                exportDefaults = ExportDefaults(format: response.exportDefaultFormat,
-                                                quality: (1...100).contains(Int(response.exportDefaultQuality)) ? Int(response.exportDefaultQuality) : 92,
-                                                denoiseAvailable: response.exportDenoiseAvailable,
-                                                upscaleAvailable: response.exportUpscaleAvailable)
-            }
             descriptorsLoaded = true
             rebuildTools()
             driverBaseline = editedDocument()
@@ -2420,44 +2406,6 @@ final class AdjustmentsViewModel: ObservableObject {
         }
     }
 
-    // MARK: - Export (CHAIN-6, docs §8)
-
-    /// `<stem>-<recipe>` when the photo's current state came from a recipe,
-    /// `<stem>-edit` otherwise — the same rule the server applies when the
-    /// sheet sends no name.
-    var defaultExportSuffix: String {
-        guard historyIndex >= 0, historyIndex < historySteps.count else { return "edit" }
-        for step in historySteps[...historyIndex].reversed() {
-            for prefix in ["Apply recipe ", "Add recipe "] where step.label.hasPrefix(prefix) {
-                let name = String(step.label.dropFirst(prefix.count))
-                if !name.isEmpty { return name }
-            }
-        }
-        return "edit"
-    }
-
-    /// Full-resolution render into a new file; may take seconds on a large
-    /// RAW, so the call gets its own generous deadline.
-    func exportRendered(_ request: Vurio_Dedup_ExportRequest) async -> Result<Vurio_Dedup_ExportResponse, Error> {
-        guard let client = VurioGrpcClient.shared.adjustments else {
-            return .failure(GRPCStatus(code: .unavailable, message: "Not connected to the server"))
-        }
-        await flushPendingCommit()
-        // The client's defaults carry the session token; only the deadline
-        // changes. CHAIN-7h: an AI finishing step is minutes on a CPU.
-        var options = client.defaultCallOptions
-        let ai = request.denoise > 0 || request.upscale > 1
-        options.timeLimit = .timeout(.seconds(ai ? 1800 : 300))
-        do {
-            return .success(try await client.exportRendered(request, callOptions: options))
-        } catch {
-            if let status = error as? GRPCStatus, let message = status.message, !message.isEmpty {
-                return .failure(GRPCStatus(code: status.code, message: message.prefix(1).uppercased() + message.dropFirst()))
-            }
-            return .failure(error)
-        }
-    }
-
     // MARK: - Commit
 
     /// Coalesces a burst of completed adjustments (a click right after a
@@ -2480,7 +2428,7 @@ final class AdjustmentsViewModel: ObservableObject {
 
     private var pendingLabel = ""
 
-    private func flushPendingCommit() async {
+    func flushPendingCommit() async {
         guard let task = commitTask else { return }
         commitTask = nil
         task.cancel()

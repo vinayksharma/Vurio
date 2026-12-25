@@ -546,6 +546,12 @@ struct VurioDuplicatesView: View {
                 .opacity(degraded ? 1 : 0)
                 .allowsHitTesting(degraded)
                 .help("Simplified query parsing — the language model was unavailable for this search, so some filters (like camera model names) may not have been applied.")
+            // EXPORT-1: everything the search (or the person filter) found.
+            if allViewModel.isSearchActive || allViewModel.personFilter != nil {
+                ExportButton(paths: { await allViewModel.exportPathsOfResults(tightness: viewModel.duplicateTightness) },
+                             what: "every photo found", size: 22, gearEdge: .leading, gearAlwaysShown: true)
+                    .padding(.leading, 20) // room for the settings icon
+            }
             let hasText = !allViewModel.searchText.isEmpty
             Button(action: { allViewModel.clearSearch() }) {
                 Image(systemName: "xmark.circle.fill")
@@ -778,6 +784,7 @@ struct VurioDuplicatesView: View {
                         onLoadMore: {
                             Task { await allViewModel.loadMoreFiles(day: dayGroup.day) }
                         },
+                        exportPaths: { await allViewModel.exportPaths(day: dayGroup.day, tightness: viewModel.duplicateTightness) },
                         showSearchBadges: allViewModel.isSearchActive,
                         rowIndex: index
                     )

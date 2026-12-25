@@ -947,6 +947,11 @@ struct StatusBarView: View {
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
 
+                // EXPORT-1: the export's progress, a thin line over the main
+                // bar's span with a cancel button over the status dot;
+                // present only while an export runs.
+                ExportProgressLine()
+
                 HStack(spacing: 10) {
                     // Segmented Progress Bar
                     GeometryReader { geometry in

@@ -1454,6 +1454,140 @@ struct Vurio_Dedup_MediaReadyEvent: Sendable {
   init() {}
 }
 
+/// The user's export settings (EXPORT-1). The app applies them when it
+/// builds an ExportRequest; the server stores them and does not enforce
+/// them.
+struct Vurio_Dedup_ExportSettings: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The export folder. Empty: the app's default, the user's Pictures folder.
+  var folder: String = String()
+
+  /// "jpeg" | "png" | "tiff" | "heic" | "webp" | "avif". Empty: the server's default.
+  var format: String = String()
+
+  /// 1..100; 0 = the server's default.
+  var quality: Int32 = 0
+
+  /// Whether the long side is limited.
+  var limitLongSide: Bool = false
+
+  /// The long-side limit in pixels, used while limit_long_side is on.
+  var maxSide: Int32 = 0
+
+  /// AI finishing: the denoise strength 0..1 (0 = off).
+  var denoise: Double = 0
+
+  /// AI finishing: the ×2 upscale.
+  var upscale: Bool = false
+
+  /// The resolution tag in pixels per inch; 0 = leave the source's.
+  var dpi: Int32 = 0
+
+  /// Export the source file itself in place of the rendered picture.
+  /// Counts only while allow_source_files is on.
+  var original: Bool = false
+
+  /// Export control: quality and resolution may be chosen. On by default.
+  var allowQualityAndDpi: Bool = false
+
+  /// Export control: source files may be exported. Off by default.
+  var allowSourceFiles: Bool = false
+
+  /// Replace a file of the same name in the export folder instead of
+  /// adding " (2)". Off by default.
+  var overwrite: Bool = false
+
+  /// Which photos of a duplicate group a day's or a search's export takes.
+  /// A photo in no group is always exported, and a photo the user picked
+  /// by hand (the viewer) is exported whatever this says.
+  /// "distinct" (the default, also ""): the group's representative and the
+  /// members that are not duplicates of it at the current duplicate
+  /// threshold (their distance from the representative is above it).
+  /// "representatives": only the group's representative.
+  /// "all": every member of the group.
+  var scope: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// Asks for the stored export settings.
+struct Vurio_Dedup_ExportSettingsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The folder the app uses when `folder` is empty, so the answer can say
+  /// whether that folder is watched.
+  var defaultFolder: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// The export settings to store.
+struct Vurio_Dedup_SetExportSettingsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// All of them: what is stored is replaced, not merged.
+  var settings: Vurio_Dedup_ExportSettings {
+    get {_settings ?? Vurio_Dedup_ExportSettings()}
+    set {_settings = newValue}
+  }
+  /// Returns true if `settings` has been explicitly set.
+  var hasSettings: Bool {self._settings != nil}
+  /// Clears the value of `settings`. Subsequent reads from it will return its default value.
+  mutating func clearSettings() {self._settings = nil}
+
+  /// As in ExportSettingsRequest.
+  var defaultFolder: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _settings: Vurio_Dedup_ExportSettings? = nil
+}
+
+/// The export settings as stored, and what is known of the export folder.
+struct Vurio_Dedup_ExportSettingsResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The stored settings, or the defaults.
+  var settings: Vurio_Dedup_ExportSettings {
+    get {_settings ?? Vurio_Dedup_ExportSettings()}
+    set {_settings = newValue}
+  }
+  /// Returns true if `settings` has been explicitly set.
+  var hasSettings: Bool {self._settings != nil}
+  /// Clears the value of `settings`. Subsequent reads from it will return its default value.
+  mutating func clearSettings() {self._settings = nil}
+
+  /// False: nothing was ever stored and `settings` holds the defaults.
+  var stored: Bool = false
+
+  /// The media location the export folder is, or is inside; empty when it
+  /// is in none. An export is only a file: it is never added to the
+  /// catalogue by exporting. Inside a location it is found by that
+  /// location's next scan, like any other new file there.
+  var watchedLocation: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _settings: Vurio_Dedup_ExportSettings? = nil
+}
+
 /// What to export and how.
 struct Vurio_Dedup_ExportRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -1466,18 +1600,21 @@ struct Vurio_Dedup_ExportRequest: Sendable {
   /// The destination directory.
   var folder: String = String()
 
-  /// "jpeg", "png" or "tiff"; "" = the server's default
-  /// (ToolDescriptors.export_default_format).
+  /// One of ToolDescriptors.export_formats ("jpeg", "png", "tiff", and
+  /// where the server can write them "heic", "webp", "avif"); "" = the
+  /// server's default (ToolDescriptors.export_default_format).
   var format: String = String()
 
-  /// JPEG quality, 1 to 100; 0 = the server's default.
+  /// Quality for JPEG, HEIC, WebP and AVIF, 1 to 100; 0 = the server's
+  /// default.
   var quality: Int32 = 0
 
   /// Limit on the longer side, in pixels; 0 = the full size.
   var maxSide: Int32 = 0
 
   /// The file is named <stem>-<suffix>.<ext>; "" = the applied recipe's
-  /// name, or "edit".
+  /// name, or "edit", or for a photograph with no edits no suffix at all:
+  /// <stem>.<ext>.
   var nameSuffix: String = String()
 
   /// AI denoise run once over the rendered picture: 0 = off, otherwise the
@@ -1487,6 +1624,24 @@ struct Vurio_Dedup_ExportRequest: Sendable {
   /// AI upscale after the size limit: 1 = off, 2 = twice the size. Needs
   /// ToolDescriptors.export_upscale_available.
   var upscale: Int32 = 0
+
+  /// The resolution written into the file, in pixels per inch. It is a
+  /// tag: the picture is not resampled. 0 = what the source's own data
+  /// says.
+  var dpi: Int32 = 0
+
+  /// Copy the source file itself, untouched and under its own name,
+  /// instead of rendering: format, quality, max_side, name_suffix, dpi,
+  /// denoise and upscale do not apply, and the response's width and
+  /// height are 0.
+  var original: Bool = false
+
+  /// Replace a file of the same name in the folder instead of adding
+  /// " (2)". The old file stays until the new one is whole. Never replaced,
+  /// whatever this says: the source itself, a photograph of the catalogue,
+  /// and anything that is not a regular file; the export then gets a fresh
+  /// name.
+  var overwrite: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1513,6 +1668,9 @@ struct Vurio_Dedup_ExportResponse: Sendable {
 
   /// Why EXIF was not copied, or not completely; "" otherwise.
   var warning: String = String()
+
+  /// An existing file of that name was replaced (ExportRequest.overwrite).
+  var replaced: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2507,6 +2665,11 @@ struct Vurio_Dedup_ToolDescriptors: Sendable {
   /// "blend.screen", "signal.iso", "field.source.iso". A tool or mask
   /// source is listed at its newest version and read at every older one.
   var features: [String] = []
+
+  /// The formats ExportRendered can write here, in the order to offer
+  /// them: "jpeg", "png", "tiff", then "heic", "webp" and "avif" when the
+  /// server's encoders have them.
+  var exportFormats: [String] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -5818,9 +5981,212 @@ extension Vurio_Dedup_MediaReadyEvent: SwiftProtobuf.Message, SwiftProtobuf._Mes
   }
 }
 
+extension Vurio_Dedup_ExportSettings: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ExportSettings"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}folder\0\u{1}format\0\u{1}quality\0\u{3}limit_long_side\0\u{3}max_side\0\u{1}denoise\0\u{1}upscale\0\u{1}dpi\0\u{1}original\0\u{3}allow_quality_and_dpi\0\u{3}allow_source_files\0\u{1}overwrite\0\u{1}scope\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.folder) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.format) }()
+      case 3: try { try decoder.decodeSingularInt32Field(value: &self.quality) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.limitLongSide) }()
+      case 5: try { try decoder.decodeSingularInt32Field(value: &self.maxSide) }()
+      case 6: try { try decoder.decodeSingularDoubleField(value: &self.denoise) }()
+      case 7: try { try decoder.decodeSingularBoolField(value: &self.upscale) }()
+      case 8: try { try decoder.decodeSingularInt32Field(value: &self.dpi) }()
+      case 9: try { try decoder.decodeSingularBoolField(value: &self.original) }()
+      case 10: try { try decoder.decodeSingularBoolField(value: &self.allowQualityAndDpi) }()
+      case 11: try { try decoder.decodeSingularBoolField(value: &self.allowSourceFiles) }()
+      case 12: try { try decoder.decodeSingularBoolField(value: &self.overwrite) }()
+      case 13: try { try decoder.decodeSingularStringField(value: &self.scope) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.folder.isEmpty {
+      try visitor.visitSingularStringField(value: self.folder, fieldNumber: 1)
+    }
+    if !self.format.isEmpty {
+      try visitor.visitSingularStringField(value: self.format, fieldNumber: 2)
+    }
+    if self.quality != 0 {
+      try visitor.visitSingularInt32Field(value: self.quality, fieldNumber: 3)
+    }
+    if self.limitLongSide != false {
+      try visitor.visitSingularBoolField(value: self.limitLongSide, fieldNumber: 4)
+    }
+    if self.maxSide != 0 {
+      try visitor.visitSingularInt32Field(value: self.maxSide, fieldNumber: 5)
+    }
+    if self.denoise.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.denoise, fieldNumber: 6)
+    }
+    if self.upscale != false {
+      try visitor.visitSingularBoolField(value: self.upscale, fieldNumber: 7)
+    }
+    if self.dpi != 0 {
+      try visitor.visitSingularInt32Field(value: self.dpi, fieldNumber: 8)
+    }
+    if self.original != false {
+      try visitor.visitSingularBoolField(value: self.original, fieldNumber: 9)
+    }
+    if self.allowQualityAndDpi != false {
+      try visitor.visitSingularBoolField(value: self.allowQualityAndDpi, fieldNumber: 10)
+    }
+    if self.allowSourceFiles != false {
+      try visitor.visitSingularBoolField(value: self.allowSourceFiles, fieldNumber: 11)
+    }
+    if self.overwrite != false {
+      try visitor.visitSingularBoolField(value: self.overwrite, fieldNumber: 12)
+    }
+    if !self.scope.isEmpty {
+      try visitor.visitSingularStringField(value: self.scope, fieldNumber: 13)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_ExportSettings, rhs: Vurio_Dedup_ExportSettings) -> Bool {
+    if lhs.folder != rhs.folder {return false}
+    if lhs.format != rhs.format {return false}
+    if lhs.quality != rhs.quality {return false}
+    if lhs.limitLongSide != rhs.limitLongSide {return false}
+    if lhs.maxSide != rhs.maxSide {return false}
+    if lhs.denoise != rhs.denoise {return false}
+    if lhs.upscale != rhs.upscale {return false}
+    if lhs.dpi != rhs.dpi {return false}
+    if lhs.original != rhs.original {return false}
+    if lhs.allowQualityAndDpi != rhs.allowQualityAndDpi {return false}
+    if lhs.allowSourceFiles != rhs.allowSourceFiles {return false}
+    if lhs.overwrite != rhs.overwrite {return false}
+    if lhs.scope != rhs.scope {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_ExportSettingsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ExportSettingsRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}default_folder\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.defaultFolder) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.defaultFolder.isEmpty {
+      try visitor.visitSingularStringField(value: self.defaultFolder, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_ExportSettingsRequest, rhs: Vurio_Dedup_ExportSettingsRequest) -> Bool {
+    if lhs.defaultFolder != rhs.defaultFolder {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_SetExportSettingsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SetExportSettingsRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}settings\0\u{3}default_folder\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._settings) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.defaultFolder) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._settings {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if !self.defaultFolder.isEmpty {
+      try visitor.visitSingularStringField(value: self.defaultFolder, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_SetExportSettingsRequest, rhs: Vurio_Dedup_SetExportSettingsRequest) -> Bool {
+    if lhs._settings != rhs._settings {return false}
+    if lhs.defaultFolder != rhs.defaultFolder {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_ExportSettingsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ExportSettingsResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}settings\0\u{1}stored\0\u{3}watched_location\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularMessageField(value: &self._settings) }()
+      case 2: try { try decoder.decodeSingularBoolField(value: &self.stored) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.watchedLocation) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
+    try { if let v = self._settings {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 1)
+    } }()
+    if self.stored != false {
+      try visitor.visitSingularBoolField(value: self.stored, fieldNumber: 2)
+    }
+    if !self.watchedLocation.isEmpty {
+      try visitor.visitSingularStringField(value: self.watchedLocation, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_ExportSettingsResponse, rhs: Vurio_Dedup_ExportSettingsResponse) -> Bool {
+    if lhs._settings != rhs._settings {return false}
+    if lhs.stored != rhs.stored {return false}
+    if lhs.watchedLocation != rhs.watchedLocation {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 extension Vurio_Dedup_ExportRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ExportRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{1}folder\0\u{1}format\0\u{1}quality\0\u{3}max_side\0\u{3}name_suffix\0\u{1}denoise\0\u{1}upscale\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{1}folder\0\u{1}format\0\u{1}quality\0\u{3}max_side\0\u{3}name_suffix\0\u{1}denoise\0\u{1}upscale\0\u{1}dpi\0\u{1}original\0\u{1}overwrite\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5836,6 +6202,9 @@ extension Vurio_Dedup_ExportRequest: SwiftProtobuf.Message, SwiftProtobuf._Messa
       case 6: try { try decoder.decodeSingularStringField(value: &self.nameSuffix) }()
       case 7: try { try decoder.decodeSingularDoubleField(value: &self.denoise) }()
       case 8: try { try decoder.decodeSingularInt32Field(value: &self.upscale) }()
+      case 9: try { try decoder.decodeSingularInt32Field(value: &self.dpi) }()
+      case 10: try { try decoder.decodeSingularBoolField(value: &self.original) }()
+      case 11: try { try decoder.decodeSingularBoolField(value: &self.overwrite) }()
       default: break
       }
     }
@@ -5866,6 +6235,15 @@ extension Vurio_Dedup_ExportRequest: SwiftProtobuf.Message, SwiftProtobuf._Messa
     if self.upscale != 0 {
       try visitor.visitSingularInt32Field(value: self.upscale, fieldNumber: 8)
     }
+    if self.dpi != 0 {
+      try visitor.visitSingularInt32Field(value: self.dpi, fieldNumber: 9)
+    }
+    if self.original != false {
+      try visitor.visitSingularBoolField(value: self.original, fieldNumber: 10)
+    }
+    if self.overwrite != false {
+      try visitor.visitSingularBoolField(value: self.overwrite, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5878,6 +6256,9 @@ extension Vurio_Dedup_ExportRequest: SwiftProtobuf.Message, SwiftProtobuf._Messa
     if lhs.nameSuffix != rhs.nameSuffix {return false}
     if lhs.denoise != rhs.denoise {return false}
     if lhs.upscale != rhs.upscale {return false}
+    if lhs.dpi != rhs.dpi {return false}
+    if lhs.original != rhs.original {return false}
+    if lhs.overwrite != rhs.overwrite {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -5885,7 +6266,7 @@ extension Vurio_Dedup_ExportRequest: SwiftProtobuf.Message, SwiftProtobuf._Messa
 
 extension Vurio_Dedup_ExportResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ExportResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}written_path\0\u{1}width\0\u{1}height\0\u{3}exif_copied\0\u{1}warning\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}written_path\0\u{1}width\0\u{1}height\0\u{3}exif_copied\0\u{1}warning\0\u{1}replaced\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5898,6 +6279,7 @@ extension Vurio_Dedup_ExportResponse: SwiftProtobuf.Message, SwiftProtobuf._Mess
       case 3: try { try decoder.decodeSingularInt32Field(value: &self.height) }()
       case 4: try { try decoder.decodeSingularBoolField(value: &self.exifCopied) }()
       case 5: try { try decoder.decodeSingularStringField(value: &self.warning) }()
+      case 6: try { try decoder.decodeSingularBoolField(value: &self.replaced) }()
       default: break
       }
     }
@@ -5919,6 +6301,9 @@ extension Vurio_Dedup_ExportResponse: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if !self.warning.isEmpty {
       try visitor.visitSingularStringField(value: self.warning, fieldNumber: 5)
     }
+    if self.replaced != false {
+      try visitor.visitSingularBoolField(value: self.replaced, fieldNumber: 6)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5928,6 +6313,7 @@ extension Vurio_Dedup_ExportResponse: SwiftProtobuf.Message, SwiftProtobuf._Mess
     if lhs.height != rhs.height {return false}
     if lhs.exifCopied != rhs.exifCopied {return false}
     if lhs.warning != rhs.warning {return false}
+    if lhs.replaced != rhs.replaced {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -7649,7 +8035,7 @@ extension Vurio_Dedup_ToolDescriptor: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ToolDescriptors"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}tools\0\u{3}document_version\0\u{3}blend_modes\0\u{3}mask_sources\0\u{3}export_default_format\0\u{3}export_default_quality\0\u{3}export_denoise_available\0\u{3}export_upscale_available\0\u{3}pipeline_environment\0\u{3}pipeline_minor\0\u{1}features\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}tools\0\u{3}document_version\0\u{3}blend_modes\0\u{3}mask_sources\0\u{3}export_default_format\0\u{3}export_default_quality\0\u{3}export_denoise_available\0\u{3}export_upscale_available\0\u{3}pipeline_environment\0\u{3}pipeline_minor\0\u{1}features\0\u{3}export_formats\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -7668,6 +8054,7 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
       case 9: try { try decoder.decodeSingularStringField(value: &self.pipelineEnvironment) }()
       case 10: try { try decoder.decodeSingularInt32Field(value: &self.pipelineMinor) }()
       case 11: try { try decoder.decodeRepeatedStringField(value: &self.features) }()
+      case 12: try { try decoder.decodeRepeatedStringField(value: &self.exportFormats) }()
       default: break
       }
     }
@@ -7707,6 +8094,9 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if !self.features.isEmpty {
       try visitor.visitRepeatedStringField(value: self.features, fieldNumber: 11)
     }
+    if !self.exportFormats.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.exportFormats, fieldNumber: 12)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -7722,6 +8112,7 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.pipelineEnvironment != rhs.pipelineEnvironment {return false}
     if lhs.pipelineMinor != rhs.pipelineMinor {return false}
     if lhs.features != rhs.features {return false}
+    if lhs.exportFormats != rhs.exportFormats {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

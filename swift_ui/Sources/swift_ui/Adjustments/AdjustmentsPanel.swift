@@ -299,8 +299,8 @@ struct AdjustmentsPanel: View {
             Button("Test strip…") { testStripShown = true }
                 .disabled(!hasImage || !model.document.hasDrivers)
             Divider()
-            // CHAIN-6 (docs §9.2): the same sheet the viewer's ⇧⌘E opens.
-            Button("Export…" + (model.isBatch ? " (\(model.batchPaths.count) photos)" : "")) { model.isExportPresented = true }
+            // EXPORT-1: the same one-click export as the viewer's button and ⇧⌘E.
+            Button("Export" + (model.isBatch ? " (\(model.batchPaths.count) photos)" : "")) { model.exportRequested = true }
                 .disabled(!hasImage)
         } label: {
             Image(systemName: "book.closed")

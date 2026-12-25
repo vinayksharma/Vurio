@@ -182,8 +182,12 @@ struct ViewerView: View {
         .onChange(of: histogramSource.map(ObjectIdentifier.init), initial: true) { _, _ in
             histogram.setSource(histogramSource)
         }
-        // CHAIN-6 (docs §9.2): Export… (⇧⌘E) writes a new file from the chain.
-        .sheet(isPresented: $adjustments.isExportPresented) { ExportSheet(model: adjustments) }
+        // EXPORT-1: the chain menu's Export.
+        .onChange(of: adjustments.exportRequested) { _, asked in
+            guard asked else { return }
+            adjustments.exportRequested = false
+            exportNow()
+        }
         .task(id: request?.id) {
             if let request {
                 await model.load(request)
@@ -709,11 +713,12 @@ struct ViewerView: View {
 
             controlDivider
 
-            // CHAIN-6: a new file from the chain, into a folder of the user's choosing.
-            controlButton("square.and.arrow.up", help: "Export… (⇧⌘E): render the edits into a new file") {
-                adjustments.isExportPresented = true
-            }
-            .disabled(!hasImage || isPlaceholderImage || !adjustments.isAvailable)
+            // EXPORT-1: one click writes a new file with the saved export
+            // settings (⇧⌘E); the settings float above the button on hover.
+            ExportButton(paths: { adjustments.batchTargets },
+                         what: adjustments.isBatch ? "the \(adjustments.batchPaths.count) selected photos" : "this photo",
+                         prepare: { await adjustments.flushPendingCommit() })
+                .disabled(!hasImage || isPlaceholderImage || !adjustments.isAvailable)
 
             if model.isGroupMode, let selected = model.selectedImage, !selected.isRepresentative {
                 controlDivider
@@ -744,6 +749,15 @@ struct ViewerView: View {
                     .onChanged { _ in beginZoom(direction) }
                     .onEnded { _ in releaseZoom() }
             )
+    }
+
+    /// EXPORT-1: what ⇧⌘E and the chain menu's Export do. Without a usable
+    /// folder the button on the control bar explains; here a message does.
+    private func exportNow() {
+        if !ExportCenter.shared.export(adjustments.batchTargets, prepare: { await adjustments.flushPendingCommit() }),
+           !ExportCenter.shared.folderReady {
+            MessageCenter.shared.post("Choose an export folder first: the settings icon on the export button")
+        }
     }
 
     private func controlButton(_ symbol: String, help: String,
@@ -1055,7 +1069,7 @@ struct ViewerView: View {
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .hidden()
                 if currentImage != nil && !isPlaceholderImage && adjustments.isAvailable {
-                    Button("") { adjustments.isExportPresented = true }
+                    Button("") { exportNow() }
                         .keyboardShortcut("e", modifiers: [.command, .shift])
                         .hidden()
                 }

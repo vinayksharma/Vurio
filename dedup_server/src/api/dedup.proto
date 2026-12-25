@@ -757,6 +757,84 @@ service AdjustmentsService {
   // writable; INTERNAL: decoding or encoding failed. A MediaReadyEvent
   // "export" follows every attempt.
   rpc ExportRendered(ExportRequest) returns (ExportResponse);
+  // EXPORT-1: what an export does, as the user last set it. Kept in the
+  // catalogue's database, so it belongs to the catalogue and not to the
+  // computer's app preferences. `stored` is false until the first
+  // SetExportSettings; the settings are then the defaults.
+  rpc GetExportSettings(ExportSettingsRequest) returns (ExportSettingsResponse);
+  // Replaces the stored settings with these. INVALID_ARGUMENT: quality
+  // outside 0..100, a negative size or resolution, or denoise outside
+  // [0, 1].
+  rpc SetExportSettings(SetExportSettingsRequest) returns (ExportSettingsResponse);
+}
+
+// The user's export settings (EXPORT-1). The app applies them when it
+// builds an ExportRequest; the server stores them and does not enforce
+// them.
+message ExportSettings {
+  // The export folder. Empty: the app's default, the user's Pictures folder.
+  string folder = 1;
+  // "jpeg" | "png" | "tiff" | "heic" | "webp" | "avif". Empty: the server's default.
+  string format = 2;
+  // 1..100; 0 = the server's default.
+  int32 quality = 3;
+  // Whether the long side is limited.
+  bool limit_long_side = 4;
+  // The long-side limit in pixels, used while limit_long_side is on.
+  int32 max_side = 5;
+  // AI finishing: the denoise strength 0..1 (0 = off).
+  double denoise = 6;
+  // AI finishing: the ×2 upscale.
+  bool upscale = 7;
+  // The resolution tag in pixels per inch; 0 = leave the source's.
+  int32 dpi = 8;
+  // Export the source file itself in place of the rendered picture.
+  // Counts only while allow_source_files is on.
+  bool original = 9;
+  // Export control: quality and resolution may be chosen. On by default.
+  bool allow_quality_and_dpi = 10;
+  // Export control: source files may be exported. Off by default.
+  bool allow_source_files = 11;
+  // Replace a file of the same name in the export folder instead of
+  // adding " (2)". Off by default.
+  bool overwrite = 12;
+  // Which photos of a duplicate group a day's or a search's export takes.
+  // A photo in no group is always exported, and a photo the user picked
+  // by hand (the viewer) is exported whatever this says.
+  // "distinct" (the default, also ""): the group's representative and the
+  // members that are not duplicates of it at the current duplicate
+  // threshold (their distance from the representative is above it).
+  // "representatives": only the group's representative.
+  // "all": every member of the group.
+  string scope = 13;
+}
+
+// Asks for the stored export settings.
+message ExportSettingsRequest {
+  // The folder the app uses when `folder` is empty, so the answer can say
+  // whether that folder is watched.
+  string default_folder = 1;
+}
+
+// The export settings to store.
+message SetExportSettingsRequest {
+  // All of them: what is stored is replaced, not merged.
+  ExportSettings settings = 1;
+  // As in ExportSettingsRequest.
+  string default_folder = 2;
+}
+
+// The export settings as stored, and what is known of the export folder.
+message ExportSettingsResponse {
+  // The stored settings, or the defaults.
+  ExportSettings settings = 1;
+  // False: nothing was ever stored and `settings` holds the defaults.
+  bool stored = 2;
+  // The media location the export folder is, or is inside; empty when it
+  // is in none. An export is only a file: it is never added to the
+  // catalogue by exporting. Inside a location it is found by that
+  // location's next scan, like any other new file there.
+  string watched_location = 3;
 }
 
 // What to export and how.
@@ -765,15 +843,18 @@ message ExportRequest {
   string file_path = 1;
   // The destination directory.
   string folder = 2;
-  // "jpeg", "png" or "tiff"; "" = the server's default
-  // (ToolDescriptors.export_default_format).
+  // One of ToolDescriptors.export_formats ("jpeg", "png", "tiff", and
+  // where the server can write them "heic", "webp", "avif"); "" = the
+  // server's default (ToolDescriptors.export_default_format).
   string format = 3;
-  // JPEG quality, 1 to 100; 0 = the server's default.
+  // Quality for JPEG, HEIC, WebP and AVIF, 1 to 100; 0 = the server's
+  // default.
   int32 quality = 4;
   // Limit on the longer side, in pixels; 0 = the full size.
   int32 max_side = 5;
   // The file is named <stem>-<suffix>.<ext>; "" = the applied recipe's
-  // name, or "edit".
+  // name, or "edit", or for a photograph with no edits no suffix at all:
+  // <stem>.<ext>.
   string name_suffix = 6;
   // AI denoise run once over the rendered picture: 0 = off, otherwise the
   // strength, up to 1. Needs ToolDescriptors.export_denoise_available.
@@ -781,6 +862,21 @@ message ExportRequest {
   // AI upscale after the size limit: 1 = off, 2 = twice the size. Needs
   // ToolDescriptors.export_upscale_available.
   int32 upscale = 8;
+  // The resolution written into the file, in pixels per inch. It is a
+  // tag: the picture is not resampled. 0 = what the source's own data
+  // says.
+  int32 dpi = 9;
+  // Copy the source file itself, untouched and under its own name,
+  // instead of rendering: format, quality, max_side, name_suffix, dpi,
+  // denoise and upscale do not apply, and the response's width and
+  // height are 0.
+  bool original = 10;
+  // Replace a file of the same name in the folder instead of adding
+  // " (2)". The old file stays until the new one is whole. Never replaced,
+  // whatever this says: the source itself, a photograph of the catalogue,
+  // and anything that is not a regular file; the export then gets a fresh
+  // name.
+  bool overwrite = 11;
 }
 
 // The file an export wrote.
@@ -795,6 +891,8 @@ message ExportResponse {
   bool exif_copied = 4;
   // Why EXIF was not copied, or not completely; "" otherwise.
   string warning = 5;
+  // An existing file of that name was replaced (ExportRequest.overwrite).
+  bool replaced = 6;
 }
 
 // Recipes: named chains that can be applied to any photograph.
@@ -1422,6 +1520,10 @@ message ToolDescriptors {
   // "blend.screen", "signal.iso", "field.source.iso". A tool or mask
   // source is listed at its newest version and read at every older one.
   repeated string features = 11;
+  // The formats ExportRendered can write here, in the order to offer
+  // them: "jpeg", "png", "tiff", then "heic", "webp" and "avif" when the
+  // server's encoders have them.
+  repeated string export_formats = 12;
 }
 
 // One photograph, by path.

@@ -3,6 +3,7 @@
 #include "adjustments/export_models.hpp"
 #include "adjustments/chain_engine.hpp"
 
+#include <Magick++.h>
 #include <Poco/Logger.h>
 #include <libexif/exif-data.h>
 #include <libexif/exif-mem.h>
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -401,6 +403,88 @@ namespace MediaDedup::Adjustments
         }
 
         void quietTiffErrors(const char *, const char *, va_list) {}
+
+        // EXPORT-1: HEIC, WebP and AVIF go through ImageMagick.
+        void initMagick()
+        {
+            static std::once_flag once;
+            std::call_once(once, [] { Magick::InitializeMagick(nullptr); });
+        }
+
+        const char *magickName(const std::string &format)
+        {
+            if (format == "heic")
+                return "HEIC";
+            if (format == "webp")
+                return "WEBP";
+            if (format == "avif")
+                return "AVIF";
+            return nullptr;
+        }
+
+        bool magickWrites(const std::string &format)
+        {
+            const char *name = magickName(format);
+            if (!name)
+                return false;
+            initMagick();
+            try
+            {
+                return Magick::CoderInfo(name).isWritable();
+            }
+            catch (...)
+            {
+                return false;
+            }
+        }
+
+        bool magickEncode(const cv::Mat &bgr8, const std::string &format, int quality, int dpi,
+                          const std::vector<uint8_t> &exif, std::vector<uint8_t> &bytes, std::string &error)
+        {
+            initMagick();
+            try
+            {
+                cv::Mat packed = bgr8.isContinuous() ? bgr8 : bgr8.clone();
+                Magick::Image image(static_cast<size_t>(packed.cols), static_cast<size_t>(packed.rows), "BGR",
+                                    Magick::CharPixel, packed.data);
+                image.magick(magickName(format));
+                image.quality(static_cast<size_t>(quality));
+                if (dpi > 0)
+                {
+                    image.resolutionUnits(Magick::PixelsPerInchResolution);
+                    image.density(Magick::Point(dpi, dpi));
+                }
+                if (exif.size() > 6)
+                    image.exifProfile(Magick::Blob(exif.data(), exif.size()));
+                Magick::Blob blob;
+                image.write(&blob);
+                const auto *data = static_cast<const uint8_t *>(blob.data());
+                bytes.assign(data, data + blob.length());
+                return !bytes.empty();
+            }
+            catch (const std::exception &e)
+            {
+                error = std::string("encoding the export failed: ") + e.what();
+                return false;
+            }
+        }
+
+        void setEntry(ExifData *ed, ExifTag tag, int dpi)
+        {
+            ExifContent *ifd0 = ed->ifd[EXIF_IFD_0];
+            ExifEntry *e = exif_content_get_entry(ifd0, tag);
+            if (e)
+                exif_content_remove_entry(ifd0, e);
+            e = exif_entry_new();
+            exif_content_add_entry(ifd0, e); // the entry must belong to a content before it is initialised
+            exif_entry_initialize(e, tag);
+            const ExifByteOrder order = exif_data_get_byte_order(ed);
+            if (tag == EXIF_TAG_RESOLUTION_UNIT)
+                exif_set_short(e->data, order, 2); // inches
+            else
+                exif_set_rational(e->data, order, ExifRational{static_cast<ExifLong>(dpi), 1});
+            exif_entry_unref(e);
+        }
     }
 
     // ---- ExifTransplant -------------------------------------------------
@@ -530,6 +614,52 @@ namespace MediaDedup::Adjustments
             return png;
         }
 
+        std::vector<uint8_t> withResolution(const std::vector<uint8_t> &exif, int dpi)
+        {
+            if (exif.size() <= 6 || dpi <= 0)
+                return exif;
+            ExifHolder holder;
+            exif_data_load_data(holder.ed, exif.data(), static_cast<unsigned int>(exif.size()));
+            setEntry(holder.ed, EXIF_TAG_X_RESOLUTION, dpi);
+            setEntry(holder.ed, EXIF_TAG_Y_RESOLUTION, dpi);
+            setEntry(holder.ed, EXIF_TAG_RESOLUTION_UNIT, dpi);
+            std::vector<uint8_t> blob = serialise(holder.ed);
+            return blob.size() > 6 ? blob : exif;
+        }
+
+        std::vector<uint8_t> jpegDensity(std::vector<uint8_t> jpeg, int dpi)
+        {
+            // SOI, then APP0 "JFIF\0": version(2) units(1) Xdensity(2) Ydensity(2).
+            if (dpi <= 0 || dpi > 65535 || jpeg.size() < 18 || !isJpeg(jpeg) || jpeg[2] != 0xFF || jpeg[3] != 0xE0 ||
+                std::memcmp(&jpeg[6], "JFIF\0", 5) != 0)
+                return jpeg;
+            jpeg[13] = 1; // dots per inch
+            jpeg[14] = jpeg[16] = static_cast<uint8_t>(dpi >> 8);
+            jpeg[15] = jpeg[17] = static_cast<uint8_t>(dpi & 0xFF);
+            return jpeg;
+        }
+
+        std::vector<uint8_t> pngDensity(std::vector<uint8_t> png, int dpi)
+        {
+            if (dpi <= 0 || !isPng(png))
+                return png;
+            const uint32_t ihdr_len = be32(&png[8]);
+            const size_t insert_at = 8 + 12 + ihdr_len;
+            if (insert_at > png.size())
+                return png;
+            const uint32_t per_metre = static_cast<uint32_t>(std::lround(dpi / 0.0254));
+            std::vector<uint8_t> chunk;
+            putBe32(chunk, 9);
+            const size_t type_at = chunk.size();
+            chunk.insert(chunk.end(), {'p', 'H', 'Y', 's'});
+            putBe32(chunk, per_metre);
+            putBe32(chunk, per_metre);
+            chunk.push_back(1); // the unit is the metre
+            putBe32(chunk, crc32(chunk.data() + type_at, 4 + 9));
+            png.insert(png.begin() + insert_at, chunk.begin(), chunk.end());
+            return png;
+        }
+
         bool hasOrientation(const std::vector<uint8_t> &exif)
         {
             if (exif.size() <= 6)
@@ -540,7 +670,7 @@ namespace MediaDedup::Adjustments
         }
 
         bool writeTiff16(const std::string &path, const cv::Mat &bgr16, const std::vector<uint8_t> &exif,
-                         std::string &error)
+                         std::string &error, int dpi)
         {
             if (bgr16.empty() || bgr16.type() != CV_16UC3)
             {
@@ -579,6 +709,12 @@ namespace MediaDedup::Adjustments
             TIFFSetField(tif, TIFFTAG_PREDICTOR, static_cast<uint16_t>(PREDICTOR_HORIZONTAL));
             TIFFSetField(tif, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(tif, 0));
             TIFFSetField(tif, TIFFTAG_SOFTWARE, "Vurio");
+            if (dpi > 0)
+            {
+                TIFFSetField(tif, TIFFTAG_RESOLUTIONUNIT, static_cast<uint16_t>(RESUNIT_INCH));
+                TIFFSetField(tif, TIFFTAG_XRESOLUTION, static_cast<double>(dpi));
+                TIFFSetField(tif, TIFFTAG_YRESOLUTION, static_cast<double>(dpi));
+            }
             // Descriptive IFD0 tags the TIFF carries natively.
             const std::pair<ExifTag, uint32_t> kIfd0Ascii[] = {
                 {EXIF_TAG_MAKE, TIFFTAG_MAKE},     {EXIF_TAG_MODEL, TIFFTAG_MODEL},
@@ -692,7 +828,28 @@ namespace MediaDedup::Adjustments
             return "png";
         if (f == "tiff" || f == "tif")
             return "tiff";
+        if (f == "heic" || f == "heif")
+            return "heic";
+        if (f == "webp")
+            return "webp";
+        if (f == "avif")
+            return "avif";
         return "";
+    }
+
+    std::vector<std::string> Exporter::formats()
+    {
+        std::vector<std::string> out = {"jpeg", "png", "tiff"};
+        for (const char *f : {"heic", "webp", "avif"})
+            if (magickWrites(f))
+                out.push_back(f);
+        return out;
+    }
+
+    bool Exporter::takesQuality(const std::string &format)
+    {
+        const std::string f = normalizeFormat(format);
+        return f == "jpeg" || f == "heic" || f == "webp" || f == "avif";
     }
 
     std::string Exporter::extensionFor(const std::string &format)
@@ -702,6 +859,8 @@ namespace MediaDedup::Adjustments
             return "png";
         if (f == "tiff")
             return "tif";
+        if (f == "heic" || f == "webp" || f == "avif")
+            return f;
         return "jpg";
     }
 
@@ -729,13 +888,20 @@ namespace MediaDedup::Adjustments
     std::string Exporter::claimUniquePath(const std::string &folder, const std::string &stem, const std::string &suffix,
                                           const std::string &ext, std::string &error, bool &denied)
     {
+        return claimUniqueName(folder, stem + "-" + suffix, ext, error, denied);
+    }
+
+    std::string Exporter::claimUniqueName(const std::string &folder, const std::string &base, const std::string &ext,
+                                          std::string &error, bool &denied)
+    {
         denied = false;
         for (int n = 1; n <= 9999; ++n)
         {
-            std::string name = stem + "-" + suffix;
+            std::string name = base;
             if (n > 1)
                 name += " (" + std::to_string(n) + ")";
-            name += "." + ext;
+            if (!ext.empty())
+                name += "." + ext;
             const fs::path candidate = fs::path(folder) / name;
             // O_EXCL is the guarantee: the name is ours only if nothing had it.
             int fd = ::open(candidate.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0644);
@@ -752,6 +918,65 @@ namespace MediaDedup::Adjustments
         }
         error = "no free file name for the export";
         return "";
+    }
+
+    namespace
+    {
+        // EXPORT-1: where an export is written. `write` is the claimed
+        // file the bytes go to; `final` is the name the export ends with.
+        // They differ only when an existing file is being replaced.
+        struct Claim
+        {
+            std::string write, final;
+            bool replaces() const { return write != final; }
+        };
+
+        Claim claim(const ExportRequest &request, const std::string &base, const std::string &ext, std::string &error,
+                    bool &denied)
+        {
+            if (request.overwrite)
+            {
+                const fs::path wanted = fs::path(request.folder) / (ext.empty() ? base : base + "." + ext);
+                std::error_code ec;
+                const auto status = fs::symlink_status(wanted, ec);
+                if (!ec && fs::exists(status))
+                {
+                    // The name as the disk spells it: on a volume that
+                    // ignores case IMG.jpg and IMG.JPG are one file.
+                    const fs::path real = fs::canonical(wanted, ec);
+                    const std::string spelled = ec ? wanted.string() : real.string();
+                    std::error_code same_ec;
+                    const bool replaceable = fs::is_regular_file(status) &&
+                                             !fs::equivalent(wanted, request.file_path, same_ec) &&
+                                             !(request.keep && (request.keep(spelled) || request.keep(wanted.string())));
+                    if (replaceable)
+                    {
+                        const std::string temporary =
+                            Exporter::claimUniqueName(request.folder, "." + base + ".exporting", ext, error, denied);
+                        if (temporary.empty())
+                            return {};
+                        return {temporary, spelled};
+                    }
+                }
+            }
+            const std::string path = Exporter::claimUniqueName(request.folder, base, ext, error, denied);
+            return {path, path};
+        }
+
+        // Put a finished export under its final name. False leaves the
+        // old file as it was and removes ours.
+        bool settle(const Claim &c, std::string &error)
+        {
+            if (!c.replaces())
+                return true;
+            std::error_code ec;
+            fs::rename(c.write, c.final, ec);
+            if (!ec)
+                return true;
+            error = "replacing the existing file failed: " + ec.message();
+            fs::remove(c.write, ec);
+            return false;
+        }
     }
 
     ExportResult Exporter::run(const ExportRequest &request, const RenderPlan &plan)
@@ -780,6 +1005,10 @@ namespace MediaDedup::Adjustments
         const std::string format = normalizeFormat(request.format.empty() ? defaults.format : request.format);
         if (format.empty())
             return finish(ExportResult::Outcome::Invalid, "unknown export format '" + request.format + "'");
+        if (!request.original && magickName(format) && !magickWrites(format))
+            return finish(ExportResult::Outcome::Invalid, "this build cannot write " + format + " files");
+        if (request.dpi < 0 || request.dpi > kMaxDpi)
+            return finish(ExportResult::Outcome::Invalid, "the resolution must be between 1 and " + std::to_string(kMaxDpi) + " dpi");
         int quality = request.quality == 0 ? defaults.quality : request.quality;
         if (quality < 1 || quality > 100)
             return finish(ExportResult::Outcome::Invalid, "quality must be between 1 and 100");
@@ -800,6 +1029,37 @@ namespace MediaDedup::Adjustments
             return finish(ExportResult::Outcome::Invalid, "the destination folder does not exist");
         if (::access(request.folder.c_str(), W_OK) != 0)
             return finish(ExportResult::Outcome::Denied, "the destination folder is not writable");
+        // EXPORT-1: the source file itself, byte for byte, under its own name.
+        if (request.original)
+        {
+            const fs::path source(request.file_path);
+            std::string ext = source.extension().string();
+            if (!ext.empty())
+                ext.erase(0, 1);
+            std::string error;
+            bool denied = false;
+            const Claim target = claim(request, source.stem().string(), ext, error, denied);
+            if (target.write.empty())
+                return finish(denied ? ExportResult::Outcome::Denied : ExportResult::Outcome::Internal, error);
+            const std::string &path = target.write;
+            fs::copy_file(source, path, fs::copy_options::overwrite_existing, ec); // over our own empty claim
+            if (ec)
+            {
+                const std::string why = ec.message();
+                fs::remove(path, ec);
+                return finish(ExportResult::Outcome::Internal, "copying the source failed: " + why);
+            }
+            const auto modified = fs::last_write_time(source, ec);
+            if (!ec)
+                fs::last_write_time(path, modified, ec);
+            if (!settle(target, error))
+                return finish(ExportResult::Outcome::Internal, error);
+            result.written_path = target.final;
+            result.replaced = target.replaces();
+            log().information("exported %s -> %s (the source file, copied%s)", request.file_path, target.final,
+                              std::string(result.replaced ? ", replacing the file that was there" : ""));
+            return finish(ExportResult::Outcome::Ok, "");
+        }
         if (!loader)
             return finish(ExportResult::Outcome::Internal, "the exporter has no decoder configured");
 
@@ -856,22 +1116,25 @@ namespace MediaDedup::Adjustments
                                                                    &note);
             result.exif_copied = !exif.empty();
             result.warning = note;
+            exif = ExifTransplant::withResolution(exif, request.dpi);
 
             // ---- claim the name, then write
             const std::string stem = fs::path(request.file_path).stem().string();
             std::string error;
             bool denied = false;
-            const std::string path =
-                claimUniquePath(request.folder, stem, sanitizeSuffix(request.name_suffix), extensionFor(format), error, denied);
-            if (path.empty())
+            const Claim target = claim(
+                request, request.plain_name ? stem : stem + "-" + sanitizeSuffix(request.name_suffix),
+                extensionFor(format), error, denied);
+            if (target.write.empty())
                 return finish(denied ? ExportResult::Outcome::Denied : ExportResult::Outcome::Internal, error);
+            const std::string &path = target.write;
 
             bool ok = false;
             if (format == "tiff")
             {
                 cv::Mat bgr16;
                 frame.pixels.convertTo(bgr16, CV_16UC3, 65535.0);
-                ok = ExifTransplant::writeTiff16(path, bgr16, exif, error);
+                ok = ExifTransplant::writeTiff16(path, bgr16, exif, error, request.dpi);
             }
             else
             {
@@ -881,13 +1144,17 @@ namespace MediaDedup::Adjustments
                 {
                     ok = cv::imencode(".jpg", bgr8, bytes, {cv::IMWRITE_JPEG_QUALITY, quality});
                     if (ok)
-                        bytes = ExifTransplant::intoJpeg(std::move(bytes), exif);
+                        bytes = ExifTransplant::intoJpeg(ExifTransplant::jpegDensity(std::move(bytes), request.dpi), exif);
+                }
+                else if (magickName(format))
+                {
+                    ok = magickEncode(bgr8, format, quality, request.dpi, exif, bytes, error);
                 }
                 else
                 {
                     ok = cv::imencode(".png", bgr8, bytes, {cv::IMWRITE_PNG_COMPRESSION, 6});
                     if (ok)
-                        bytes = ExifTransplant::intoPng(std::move(bytes), exif);
+                        bytes = ExifTransplant::intoPng(ExifTransplant::pngDensity(std::move(bytes), request.dpi), exif);
                 }
                 if (ok)
                 {
@@ -905,9 +1172,13 @@ namespace MediaDedup::Adjustments
                 fs::remove(path, ec); // ours: claimed above, never anyone else's
                 return finish(ExportResult::Outcome::Internal, error);
             }
-            result.written_path = path;
-            log().information("exported %s -> %s (%dx%d, %s%s)", request.file_path, path, result.width, result.height,
-                              format, std::string(result.exif_copied ? ", EXIF copied" : ", no EXIF"));
+            if (!settle(target, error))
+                return finish(ExportResult::Outcome::Internal, error);
+            result.written_path = target.final;
+            result.replaced = target.replaces();
+            log().information("exported %s -> %s (%dx%d, %s%s%s)", request.file_path, target.final, result.width,
+                              result.height, format, std::string(result.exif_copied ? ", EXIF copied" : ", no EXIF"),
+                              std::string(result.replaced ? ", replacing the file that was there" : ""));
             return finish(ExportResult::Outcome::Ok, "");
         }
         catch (const std::exception &e)

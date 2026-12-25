@@ -19,6 +19,9 @@ struct DayGroupCard: View {
     // Called when the trailing sentinel scrolls into view and the day has more
     // files than are loaded (horizontal-scroll pagination).
     var onLoadMore: (() -> Void)? = nil
+    // EXPORT-1: every photo of this day as the view shows it (the pages not
+    // loaded yet included). nil = no export button on the card.
+    var exportPaths: (() async -> [String])? = nil
     // True while a search is active: render tiny ai/xf/fc badges under each
     // tile's bottom-left corner (advanced overlay only). Which badge lights
     // up is per-file — the server unions the CLIP and EXIF halves and tags
@@ -94,7 +97,19 @@ struct DayGroupCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            DateStampLabel(text: dateStampText)
+            HStack(spacing: 8) {
+                DateStampLabel(text: dateStampText)
+                if let exportPaths {
+                    // Shown while the pointer is on the card, or while an
+                    // export runs, so the reel stays clean otherwise.
+                    ExportButton(paths: exportPaths,
+                                 what: showSearchBadges ? "this day's \(day.totalFiles) matching photos"
+                                                        : "this day's \(day.totalFiles) photos",
+                                 size: 20, gearEdge: .trailing)
+                        .opacity(isCardHovered ? 1 : 0)
+                        .allowsHitTesting(isCardHovered)
+                }
+            }
 
             VerticalScrollingFixView {
                 // Native indicator off: the hover scrollbar below scales its

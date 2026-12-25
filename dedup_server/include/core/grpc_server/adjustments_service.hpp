@@ -57,6 +57,7 @@ public:
         for (const auto& f : MediaDedup::Adjustments::PipelineRequirements::features()) reply->add_features(f);
         reply->set_export_default_format(defaults.format);
         reply->set_export_default_quality(defaults.quality);
+        for (const auto& f : MediaDedup::Adjustments::Exporter::formats()) reply->add_export_formats(f);
         // CHAIN-7h: the sheet shows the AI finishing controls only when
         // their models are installed.
         reply->set_export_denoise_available(MediaDedup::Adjustments::ExportModels::denoiseAvailable());
@@ -81,13 +82,23 @@ public:
         r.name_suffix = request->name_suffix().empty() ? defaultExportSuffix(request->file_path()) : request->name_suffix();
         r.denoise = request->denoise();
         r.upscale = request->upscale() == 0 ? 1 : request->upscale();
+        r.dpi = request->dpi();
+        r.original = request->original();
+        r.overwrite = request->overwrite();
+        // A photograph of the catalogue is never what an export replaces.
+        r.keep = [this](const std::string& path) {
+            return db() && MediaDedup::ScannedFilesOps::getByPath(*db(), path).has_value();
+        };
         auto plan = MediaDedup::Adjustments::AdjustmentStore::instance().planFor(request->file_path());
+        // EXPORT-1: a photograph with no edits is not an "edit".
+        r.plain_name = request->name_suffix().empty() && plan.isIdentity();
         ExportResult result = MediaDedup::Adjustments::Exporter::instance().run(r, plan);
         reply->set_written_path(result.written_path);
         reply->set_width(result.width);
         reply->set_height(result.height);
         reply->set_exif_copied(result.exif_copied);
         reply->set_warning(result.warning);
+        reply->set_replaced(result.replaced);
         switch (result.outcome) {
             case ExportResult::Outcome::Ok: return grpc::Status::OK;
             case ExportResult::Outcome::Invalid: return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, result.error);
@@ -96,6 +107,104 @@ public:
             case ExportResult::Outcome::Internal: break;
         }
         return grpc::Status(grpc::StatusCode::INTERNAL, result.error);
+    }
+
+    // EXPORT-1: the user's export settings, one JSON value in the
+    // catalogue's user_settings table.
+    static constexpr const char* kExportSettingsKey = "export.settings";
+
+    grpc::Status GetExportSettings(grpc::ServerContext*, const vurio::dedup::ExportSettingsRequest* request,
+                                   vurio::dedup::ExportSettingsResponse* reply) override {
+        if (!db())
+            return grpc::Status(grpc::StatusCode::UNAVAILABLE, "no catalogue is open");
+        fillExportSettings(request->default_folder(), reply);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status SetExportSettings(grpc::ServerContext*, const vurio::dedup::SetExportSettingsRequest* request,
+                                   vurio::dedup::ExportSettingsResponse* reply) override {
+        if (!db())
+            return grpc::Status(grpc::StatusCode::UNAVAILABLE, "no catalogue is open");
+        const auto& s = request->settings();
+        if (s.quality() < 0 || s.quality() > 100)
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "quality must be between 0 and 100");
+        if (s.max_side() < 0)
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the long-side limit cannot be negative");
+        if (s.dpi() < 0 || s.dpi() > MediaDedup::Adjustments::kMaxDpi)
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the resolution is out of range");
+        if (!(s.denoise() >= 0 && s.denoise() <= 1))
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the denoise strength must be within [0, 1]");
+        if (!s.scope().empty() && s.scope() != "distinct" && s.scope() != "representatives" && s.scope() != "all")
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "unknown export scope");
+        nlohmann::json j = {
+            {"folder", s.folder()}, {"format", s.format()}, {"quality", s.quality()},
+            {"limit_long_side", s.limit_long_side()}, {"max_side", s.max_side()},
+            {"denoise", s.denoise()}, {"upscale", s.upscale()}, {"dpi", s.dpi()},
+            {"original", s.original()}, {"allow_quality_and_dpi", s.allow_quality_and_dpi()},
+            {"allow_source_files", s.allow_source_files()}, {"overwrite", s.overwrite()},
+            {"scope", s.scope().empty() ? std::string("distinct") : s.scope()}};
+        MediaDedup::UserSettingsOps::ensureTable(*db());
+        if (!MediaDedup::UserSettingsOps::upsert(*db(), kExportSettingsKey, j.dump()))
+            return grpc::Status(grpc::StatusCode::INTERNAL, "the export settings could not be saved");
+        fillExportSettings(request->default_folder(), reply);
+        return grpc::Status::OK;
+    }
+
+    // The stored settings, or the defaults: everything off or "the
+    // default" except allow_quality_and_dpi, which is on.
+    void fillExportSettings(const std::string& default_folder, vurio::dedup::ExportSettingsResponse* reply) {
+        auto* s = reply->mutable_settings();
+        s->set_allow_quality_and_dpi(true);
+        s->set_scope("distinct");
+        std::string stored;
+        MediaDedup::UserSettingsOps::ensureTable(*db());
+        if (MediaDedup::UserSettingsOps::get(*db(), kExportSettingsKey, stored) && !stored.empty()) {
+            const nlohmann::json j = nlohmann::json::parse(stored, nullptr, false);
+            if (j.is_object()) {
+                reply->set_stored(true);
+                s->set_folder(j.value("folder", std::string()));
+                s->set_format(j.value("format", std::string()));
+                s->set_quality(j.value("quality", 0));
+                s->set_limit_long_side(j.value("limit_long_side", false));
+                s->set_max_side(j.value("max_side", 0));
+                s->set_denoise(j.value("denoise", 0.0));
+                s->set_upscale(j.value("upscale", false));
+                s->set_dpi(j.value("dpi", 0));
+                s->set_original(j.value("original", false));
+                s->set_allow_quality_and_dpi(j.value("allow_quality_and_dpi", true));
+                s->set_allow_source_files(j.value("allow_source_files", false));
+                s->set_overwrite(j.value("overwrite", false));
+                s->set_scope(j.value("scope", std::string("distinct")));
+            }
+        }
+        reply->set_watched_location(watchedLocation(s->folder().empty() ? default_folder : s->folder()));
+    }
+
+    // The media location `folder` is, or is inside; "" when none.
+    std::string watchedLocation(const std::string& folder) {
+        if (folder.empty())
+            return "";
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        // No trailing separator: "/a/b/" and "/a/b" are one folder.
+        const auto clean = [&ec](const std::string& p) {
+            fs::path c = fs::weakly_canonical(p, ec);
+            return c.has_filename() || c == c.root_path() ? c : c.parent_path();
+        };
+        const fs::path target = clean(folder);
+        if (ec)
+            return "";
+        for (const auto& kv : MediaDedup::UserSettingsOps::list(*db())) {
+            if (kv.first.rfind("mediaLocation:", 0) != 0 || kv.second.empty())
+                continue;
+            const fs::path root = clean(kv.second);
+            if (ec)
+                continue;
+            const auto mismatch = std::mismatch(root.begin(), root.end(), target.begin(), target.end());
+            if (mismatch.first == root.end())
+                return kv.second;
+        }
+        return "";
     }
 
     // `<stem>-<recipe>` when the photo's current state came from a recipe

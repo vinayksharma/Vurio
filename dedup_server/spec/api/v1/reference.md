@@ -41,6 +41,8 @@ A photograph is named by `file_path`, its absolute path in the library.
 | `MaskStatus` | [Empty](#empty) | [MaskStatusResponse](#maskstatusresponse) | The state of the detected-mask sources: backends, models and cache. |
 | `ClearMaskCache` | [Empty](#empty) | [MaskStatusResponse](#maskstatusresponse) | Deletes the cached detected masks and returns the state afterwards. |
 | `ExportRendered` | [ExportRequest](#exportrequest) | [ExportResponse](#exportresponse) | Renders the saved chain at full resolution and writes a NEW file into `folder`. The source is never touched and an existing name is never reused (" (2)", " (3)" are appended). The new file gets no sidecar and is not added to the library by this call. INVALID_ARGUMENT: format, quality or folder; NOT_FOUND: the file is not in the library or is missing; PERMISSION_DENIED: the folder is not writable; INTERNAL: decoding or encoding failed. A MediaReadyEvent "export" follows every attempt. |
+| `GetExportSettings` | [ExportSettingsRequest](#exportsettingsrequest) | [ExportSettingsResponse](#exportsettingsresponse) | EXPORT-1: what an export does, as the user last set it. Kept in the catalogue's database, so it belongs to the catalogue and not to the computer's app preferences. `stored` is false until the first SetExportSettings; the settings are then the defaults. |
+| `SetExportSettings` | [SetExportSettingsRequest](#setexportsettingsrequest) | [ExportSettingsResponse](#exportsettingsresponse) | Replaces the stored settings with these. INVALID_ARGUMENT: quality outside 0..100, a negative size or resolution, or denoise outside [0, 1]. |
 
 ### RecipesService
 
@@ -88,6 +90,55 @@ document when the previous frame returns.
 
 Nothing: a call that takes or returns no data.
 
+### ExportSettings
+
+The user's export settings (EXPORT-1). The app applies them when it
+builds an ExportRequest; the server stores them and does not enforce
+them.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `folder` | `string` | The export folder. Empty: the app's default, the user's Pictures folder. |
+| 2 | `format` | `string` | "jpeg" \| "png" \| "tiff" \| "heic" \| "webp" \| "avif". Empty: the server's default. |
+| 3 | `quality` | `int32` | 1..100; 0 = the server's default. |
+| 4 | `limit_long_side` | `bool` | Whether the long side is limited. |
+| 5 | `max_side` | `int32` | The long-side limit in pixels, used while limit_long_side is on. |
+| 6 | `denoise` | `double` | AI finishing: the denoise strength 0..1 (0 = off). |
+| 7 | `upscale` | `bool` | AI finishing: the ×2 upscale. |
+| 8 | `dpi` | `int32` | The resolution tag in pixels per inch; 0 = leave the source's. |
+| 9 | `original` | `bool` | Export the source file itself in place of the rendered picture. Counts only while allow_source_files is on. |
+| 10 | `allow_quality_and_dpi` | `bool` | Export control: quality and resolution may be chosen. On by default. |
+| 11 | `allow_source_files` | `bool` | Export control: source files may be exported. Off by default. |
+| 12 | `overwrite` | `bool` | Replace a file of the same name in the export folder instead of adding " (2)". Off by default. |
+| 13 | `scope` | `string` | Which photos of a duplicate group a day's or a search's export takes. A photo in no group is always exported, and a photo the user picked by hand (the viewer) is exported whatever this says. "distinct" (the default, also ""): the group's representative and the members that are not duplicates of it at the current duplicate threshold (their distance from the representative is above it). "representatives": only the group's representative. "all": every member of the group. |
+
+### ExportSettingsRequest
+
+Asks for the stored export settings.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `default_folder` | `string` | The folder the app uses when `folder` is empty, so the answer can say whether that folder is watched. |
+
+### SetExportSettingsRequest
+
+The export settings to store.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `settings` | [ExportSettings](#exportsettings) | All of them: what is stored is replaced, not merged. |
+| 2 | `default_folder` | `string` | As in ExportSettingsRequest. |
+
+### ExportSettingsResponse
+
+The export settings as stored, and what is known of the export folder.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `settings` | [ExportSettings](#exportsettings) | The stored settings, or the defaults. |
+| 2 | `stored` | `bool` | False: nothing was ever stored and `settings` holds the defaults. |
+| 3 | `watched_location` | `string` | The media location the export folder is, or is inside; empty when it is in none. An export is only a file: it is never added to the catalogue by exporting. Inside a location it is found by that location's next scan, like any other new file there. |
+
 ### ExportRequest
 
 What to export and how.
@@ -96,12 +147,15 @@ What to export and how.
 |---|---|---|---|
 | 1 | `file_path` | `string` | The photograph to render. |
 | 2 | `folder` | `string` | The destination directory. |
-| 3 | `format` | `string` | "jpeg", "png" or "tiff"; "" = the server's default (ToolDescriptors.export_default_format). |
-| 4 | `quality` | `int32` | JPEG quality, 1 to 100; 0 = the server's default. |
+| 3 | `format` | `string` | One of ToolDescriptors.export_formats ("jpeg", "png", "tiff", and where the server can write them "heic", "webp", "avif"); "" = the server's default (ToolDescriptors.export_default_format). |
+| 4 | `quality` | `int32` | Quality for JPEG, HEIC, WebP and AVIF, 1 to 100; 0 = the server's default. |
 | 5 | `max_side` | `int32` | Limit on the longer side, in pixels; 0 = the full size. |
-| 6 | `name_suffix` | `string` | The file is named <stem>-<suffix>.<ext>; "" = the applied recipe's name, or "edit". |
+| 6 | `name_suffix` | `string` | The file is named <stem>-<suffix>.<ext>; "" = the applied recipe's name, or "edit", or for a photograph with no edits no suffix at all: <stem>.<ext>. |
 | 7 | `denoise` | `double` | AI denoise run once over the rendered picture: 0 = off, otherwise the strength, up to 1. Needs ToolDescriptors.export_denoise_available. |
 | 8 | `upscale` | `int32` | AI upscale after the size limit: 1 = off, 2 = twice the size. Needs ToolDescriptors.export_upscale_available. |
+| 9 | `dpi` | `int32` | The resolution written into the file, in pixels per inch. It is a tag: the picture is not resampled. 0 = what the source's own data says. |
+| 10 | `original` | `bool` | Copy the source file itself, untouched and under its own name, instead of rendering: format, quality, max_side, name_suffix, dpi, denoise and upscale do not apply, and the response's width and height are 0. |
+| 11 | `overwrite` | `bool` | Replace a file of the same name in the folder instead of adding " (2)". The old file stays until the new one is whole. Never replaced, whatever this says: the source itself, a photograph of the catalogue, and anything that is not a regular file; the export then gets a fresh name. |
 
 ### ExportResponse
 
@@ -114,6 +168,7 @@ The file an export wrote.
 | 3 | `height` | `int32` | Its height in pixels. |
 | 4 | `exif_copied` | `bool` | The source's EXIF data was copied into it. |
 | 5 | `warning` | `string` | Why EXIF was not copied, or not completely; "" otherwise. |
+| 6 | `replaced` | `bool` | An existing file of that name was replaced (ExportRequest.overwrite). |
 
 ### SceneSignal
 
@@ -547,6 +602,7 @@ Everything a client needs to build its editing controls.
 | 9 | `pipeline_environment` | `string` | The CEL environment conditions are written in: "vurio.pipeline.v1". |
 | 10 | `pipeline_minor` | `int32` | The pipeline specification this server reads is version 1.<minor>. |
 | 11 | `features` | list of `string` | Everything a pipeline may require that this server has, as the names a pipeline file's `requires` uses: "tool.grain@1", "mask.sky@1", "blend.screen", "signal.iso", "field.source.iso". A tool or mask source is listed at its newest version and read at every older one. |
+| 12 | `export_formats` | list of `string` | The formats ExportRendered can write here, in the order to offer them: "jpeg", "png", "tiff", then "heic", "webp" and "avif" when the server's encoders have them. |
 
 ### AdjustmentsFileRequest
 

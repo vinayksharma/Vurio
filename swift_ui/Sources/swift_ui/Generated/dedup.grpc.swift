@@ -3735,6 +3735,16 @@ internal protocol Vurio_Dedup_AdjustmentsServiceClientProtocol: GRPCClient {
     _ request: Vurio_Dedup_ExportRequest,
     callOptions: CallOptions?
   ) -> UnaryCall<Vurio_Dedup_ExportRequest, Vurio_Dedup_ExportResponse>
+
+  func getExportSettings(
+    _ request: Vurio_Dedup_ExportSettingsRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_ExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse>
+
+  func setExportSettings(
+    _ request: Vurio_Dedup_SetExportSettingsRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_SetExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse>
 }
 
 extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
@@ -3938,6 +3948,47 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
       interceptors: self.interceptors?.makeExportRenderedInterceptors() ?? []
     )
   }
+
+  /// EXPORT-1: what an export does, as the user last set it. Kept in the
+  /// catalogue's database, so it belongs to the catalogue and not to the
+  /// computer's app preferences. `stored` is false until the first
+  /// SetExportSettings; the settings are then the defaults.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to GetExportSettings.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func getExportSettings(
+    _ request: Vurio_Dedup_ExportSettingsRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_ExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.getExportSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetExportSettingsInterceptors() ?? []
+    )
+  }
+
+  /// Replaces the stored settings with these. INVALID_ARGUMENT: quality
+  /// outside 0..100, a negative size or resolution, or denoise outside
+  /// [0, 1].
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to SetExportSettings.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func setExportSettings(
+    _ request: Vurio_Dedup_SetExportSettingsRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_SetExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.setExportSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetExportSettingsInterceptors() ?? []
+    )
+  }
 }
 
 @available(*, deprecated)
@@ -4060,6 +4111,16 @@ internal protocol Vurio_Dedup_AdjustmentsServiceAsyncClientProtocol: GRPCClient 
     _ request: Vurio_Dedup_ExportRequest,
     callOptions: CallOptions?
   ) -> GRPCAsyncUnaryCall<Vurio_Dedup_ExportRequest, Vurio_Dedup_ExportResponse>
+
+  func makeGetExportSettingsCall(
+    _ request: Vurio_Dedup_ExportSettingsRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_ExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse>
+
+  func makeSetExportSettingsCall(
+    _ request: Vurio_Dedup_SetExportSettingsRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_SetExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse>
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -4191,6 +4252,30 @@ extension Vurio_Dedup_AdjustmentsServiceAsyncClientProtocol {
       interceptors: self.interceptors?.makeExportRenderedInterceptors() ?? []
     )
   }
+
+  internal func makeGetExportSettingsCall(
+    _ request: Vurio_Dedup_ExportSettingsRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_ExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.getExportSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetExportSettingsInterceptors() ?? []
+    )
+  }
+
+  internal func makeSetExportSettingsCall(
+    _ request: Vurio_Dedup_SetExportSettingsRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_SetExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.setExportSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetExportSettingsInterceptors() ?? []
+    )
+  }
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -4314,6 +4399,30 @@ extension Vurio_Dedup_AdjustmentsServiceAsyncClientProtocol {
       interceptors: self.interceptors?.makeExportRenderedInterceptors() ?? []
     )
   }
+
+  internal func getExportSettings(
+    _ request: Vurio_Dedup_ExportSettingsRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_ExportSettingsResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.getExportSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetExportSettingsInterceptors() ?? []
+    )
+  }
+
+  internal func setExportSettings(
+    _ request: Vurio_Dedup_SetExportSettingsRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_ExportSettingsResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.setExportSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetExportSettingsInterceptors() ?? []
+    )
+  }
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -4364,6 +4473,12 @@ internal protocol Vurio_Dedup_AdjustmentsServiceClientInterceptorFactoryProtocol
 
   /// - Returns: Interceptors to use when invoking 'exportRendered'.
   func makeExportRenderedInterceptors() -> [ClientInterceptor<Vurio_Dedup_ExportRequest, Vurio_Dedup_ExportResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'getExportSettings'.
+  func makeGetExportSettingsInterceptors() -> [ClientInterceptor<Vurio_Dedup_ExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'setExportSettings'.
+  func makeSetExportSettingsInterceptors() -> [ClientInterceptor<Vurio_Dedup_SetExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse>]
 }
 
 internal enum Vurio_Dedup_AdjustmentsServiceClientMetadata {
@@ -4381,6 +4496,8 @@ internal enum Vurio_Dedup_AdjustmentsServiceClientMetadata {
       Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.maskStatus,
       Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.clearMaskCache,
       Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.exportRendered,
+      Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.getExportSettings,
+      Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.setExportSettings,
     ]
   )
 
@@ -4442,6 +4559,18 @@ internal enum Vurio_Dedup_AdjustmentsServiceClientMetadata {
     internal static let exportRendered = GRPCMethodDescriptor(
       name: "ExportRendered",
       path: "/vurio.dedup.AdjustmentsService/ExportRendered",
+      type: GRPCCallType.unary
+    )
+
+    internal static let getExportSettings = GRPCMethodDescriptor(
+      name: "GetExportSettings",
+      path: "/vurio.dedup.AdjustmentsService/GetExportSettings",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setExportSettings = GRPCMethodDescriptor(
+      name: "SetExportSettings",
+      path: "/vurio.dedup.AdjustmentsService/SetExportSettings",
       type: GRPCCallType.unary
     )
   }
@@ -8732,6 +8861,17 @@ internal protocol Vurio_Dedup_AdjustmentsServiceProvider: CallHandlerProvider {
   /// writable; INTERNAL: decoding or encoding failed. A MediaReadyEvent
   /// "export" follows every attempt.
   func exportRendered(request: Vurio_Dedup_ExportRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ExportResponse>
+
+  /// EXPORT-1: what an export does, as the user last set it. Kept in the
+  /// catalogue's database, so it belongs to the catalogue and not to the
+  /// computer's app preferences. `stored` is false until the first
+  /// SetExportSettings; the settings are then the defaults.
+  func getExportSettings(request: Vurio_Dedup_ExportSettingsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ExportSettingsResponse>
+
+  /// Replaces the stored settings with these. INVALID_ARGUMENT: quality
+  /// outside 0..100, a negative size or resolution, or denoise outside
+  /// [0, 1].
+  func setExportSettings(request: Vurio_Dedup_SetExportSettingsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ExportSettingsResponse>
 }
 
 extension Vurio_Dedup_AdjustmentsServiceProvider {
@@ -8836,6 +8976,24 @@ extension Vurio_Dedup_AdjustmentsServiceProvider {
         userFunction: self.exportRendered(request:context:)
       )
 
+    case "GetExportSettings":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_ExportSettingsRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_ExportSettingsResponse>(),
+        interceptors: self.interceptors?.makeGetExportSettingsInterceptors() ?? [],
+        userFunction: self.getExportSettings(request:context:)
+      )
+
+    case "SetExportSettings":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_SetExportSettingsRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_ExportSettingsResponse>(),
+        interceptors: self.interceptors?.makeSetExportSettingsInterceptors() ?? [],
+        userFunction: self.setExportSettings(request:context:)
+      )
+
     default:
       return nil
     }
@@ -8934,6 +9092,23 @@ internal protocol Vurio_Dedup_AdjustmentsServiceAsyncProvider: CallHandlerProvid
     request: Vurio_Dedup_ExportRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_ExportResponse
+
+  /// EXPORT-1: what an export does, as the user last set it. Kept in the
+  /// catalogue's database, so it belongs to the catalogue and not to the
+  /// computer's app preferences. `stored` is false until the first
+  /// SetExportSettings; the settings are then the defaults.
+  func getExportSettings(
+    request: Vurio_Dedup_ExportSettingsRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_ExportSettingsResponse
+
+  /// Replaces the stored settings with these. INVALID_ARGUMENT: quality
+  /// outside 0..100, a negative size or resolution, or denoise outside
+  /// [0, 1].
+  func setExportSettings(
+    request: Vurio_Dedup_SetExportSettingsRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_ExportSettingsResponse
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -9045,6 +9220,24 @@ extension Vurio_Dedup_AdjustmentsServiceAsyncProvider {
         wrapping: { try await self.exportRendered(request: $0, context: $1) }
       )
 
+    case "GetExportSettings":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_ExportSettingsRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_ExportSettingsResponse>(),
+        interceptors: self.interceptors?.makeGetExportSettingsInterceptors() ?? [],
+        wrapping: { try await self.getExportSettings(request: $0, context: $1) }
+      )
+
+    case "SetExportSettings":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_SetExportSettingsRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_ExportSettingsResponse>(),
+        interceptors: self.interceptors?.makeSetExportSettingsInterceptors() ?? [],
+        wrapping: { try await self.setExportSettings(request: $0, context: $1) }
+      )
+
     default:
       return nil
     }
@@ -9092,6 +9285,14 @@ internal protocol Vurio_Dedup_AdjustmentsServiceServerInterceptorFactoryProtocol
   /// - Returns: Interceptors to use when handling 'exportRendered'.
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeExportRenderedInterceptors() -> [ServerInterceptor<Vurio_Dedup_ExportRequest, Vurio_Dedup_ExportResponse>]
+
+  /// - Returns: Interceptors to use when handling 'getExportSettings'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeGetExportSettingsInterceptors() -> [ServerInterceptor<Vurio_Dedup_ExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse>]
+
+  /// - Returns: Interceptors to use when handling 'setExportSettings'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeSetExportSettingsInterceptors() -> [ServerInterceptor<Vurio_Dedup_SetExportSettingsRequest, Vurio_Dedup_ExportSettingsResponse>]
 }
 
 internal enum Vurio_Dedup_AdjustmentsServiceServerMetadata {
@@ -9109,6 +9310,8 @@ internal enum Vurio_Dedup_AdjustmentsServiceServerMetadata {
       Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.maskStatus,
       Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.clearMaskCache,
       Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.exportRendered,
+      Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.getExportSettings,
+      Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.setExportSettings,
     ]
   )
 
@@ -9170,6 +9373,18 @@ internal enum Vurio_Dedup_AdjustmentsServiceServerMetadata {
     internal static let exportRendered = GRPCMethodDescriptor(
       name: "ExportRendered",
       path: "/vurio.dedup.AdjustmentsService/ExportRendered",
+      type: GRPCCallType.unary
+    )
+
+    internal static let getExportSettings = GRPCMethodDescriptor(
+      name: "GetExportSettings",
+      path: "/vurio.dedup.AdjustmentsService/GetExportSettings",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setExportSettings = GRPCMethodDescriptor(
+      name: "SetExportSettings",
+      path: "/vurio.dedup.AdjustmentsService/SetExportSettings",
       type: GRPCCallType.unary
     )
   }
