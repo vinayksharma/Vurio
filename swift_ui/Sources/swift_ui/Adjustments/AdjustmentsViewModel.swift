@@ -1188,6 +1188,35 @@ final class AdjustmentsViewModel: ObservableObject {
         moveRow(at: from, before: destination)
     }
 
+    // MARK: - Opening a row's controls
+
+    /// The last row a click opened or closed, and when. One click on a
+    /// row can arrive twice: through the row's own tap and through the
+    /// list's selection. The second is dropped.
+    private var lastRowClick: (id: String, at: Date)?
+
+    private func isRepeatOfRowClick(_ id: String) -> Bool {
+        guard let last = lastRowClick else { return false }
+        return last.id == id && Date().timeIntervalSince(last.at) < 0.3
+    }
+
+    /// A click on a chain row: its controls open under it; a click on the
+    /// row whose controls are open closes them.
+    func rowClicked(_ id: String) {
+        guard !isRepeatOfRowClick(id) else { return }
+        lastRowClick = (id, Date())
+        selectedNodeID = selectedNodeID == id ? nil : id
+    }
+
+    /// The list's own selection (a click it took itself, the arrow keys):
+    /// it opens a row and never closes the open one.
+    func listSelected(_ id: String?) {
+        guard let id else { return }
+        guard id != selectedNodeID, !isRepeatOfRowClick(id) else { return }
+        lastRowClick = (id, Date())
+        selectedNodeID = id
+    }
+
     // MARK: - Recipe knobs (CAP-1b)
 
     /// Where a knob is being dragged to, by "group/knob", until the server

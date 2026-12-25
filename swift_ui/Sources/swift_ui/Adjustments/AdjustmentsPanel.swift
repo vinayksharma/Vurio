@@ -146,22 +146,25 @@ struct AdjustmentsPanel: View {
                     Divider().background(Theme.border)
                 }
                 Group {
-                    if model.selectedNodeID == nil {
-                        ChainListView(model: model, hasImage: hasImage)
-                            .frame(maxHeight: .infinity)
-                    } else {
-                        ChainListView(model: model, hasImage: hasImage)
-                            .frame(minHeight: 44, maxHeight: Self.chainHeight(rows: model.visibleRows.count))
-                            .layoutPriority(1)
-                    }
-                    Divider().background(Theme.border)
-                    // The inspector scrolls when a tool has more controls than
-                    // the panel has height.
-                    if model.selectedNodeID == nil {
-                        inspector
-                    } else {
-                        ScrollView(.vertical) { inspector }
-                            .frame(minHeight: 200, maxHeight: .infinity)
+                    // One scrolling list: the controls of the row that was
+                    // clicked open right under it and push the rows below
+                    // down; clicking the row again closes them.
+                    ChainListView(model: model, hasImage: hasImage) { inspector }
+                        .frame(maxHeight: .infinity)
+                    if let error = model.lastError ?? model.preview.lastError {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundColor(Theme.warning)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else if !model.document.isEmpty, model.selectedNodeID == nil {
+                        Text("Click a tool or a recipe to show its controls; click it again to hide them.")
+                            .font(.caption)
+                            .foregroundColor(Theme.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
                     }
                     Divider().background(Theme.border)
                     CatalogueView(model: model, hasImage: hasImage)
@@ -172,13 +175,6 @@ struct AdjustmentsPanel: View {
         }
         // Polls only while the panel is unfolded; ends when it folds.
         .task { await clipboard.watch() }
-    }
-
-    /// The chain list's height for `rows` rows: a row is 28 pt plus its
-    /// insets, and a long name wraps to a second line, so allow a little
-    /// over; a very long chain stops at ten rows and scrolls.
-    static func chainHeight(rows: Int) -> CGFloat {
-        CGFloat(min(max(rows, 1), 10)) * 36 + 8
     }
 
     private var header: some View {
@@ -511,20 +507,10 @@ struct AdjustmentsPanel: View {
                 SplitInspector(model: model, node: node, hasImage: hasImage)
             } else if let node = model.selectedNode {
                 let descriptor = model.descriptor(for: node.tool)
+                // The row above names the tool and has mute and remove;
+                // here are the actions it has no room for.
                 HStack(spacing: 8) {
-                    Image(systemName: descriptor?.icon ?? "questionmark")
-                        .foregroundColor(node.enabled ? Theme.textAccent : Theme.textSecondary)
-                    Text(descriptor?.label ?? node.tool)
-                        .font(.system(size: 11, weight: .semibold))
-                        .textCase(.uppercase)
-                        .foregroundColor(Theme.textPrimary)
                     Spacer()
-                    Button(action: { model.toggleNodeEnabled(node.id) }) {
-                        Image(systemName: node.enabled ? "eye" : "eye.slash")
-                    }
-                    .buttonStyle(.vurioIcon)
-                    .disabled(model.isFullResPending)
-                    .help(model.muteHelp(node.enabled ? "Mute (⌘E)" : "Unmute (⌘E)"))
                     Button(action: { model.copyNode(node.id) }) {
                         Image(systemName: "doc.on.doc")
                     }
@@ -543,14 +529,9 @@ struct AdjustmentsPanel: View {
                     .buttonStyle(.vurioIcon)
                     .disabled(model.tool(for: node.id)?.isIdentity ?? true)
                     .help("Reset to defaults")
-                    Button(action: { model.removeNode(node.id) }) {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.vurioIcon)
-                    .help("Remove from the chain (⌘⌫)")
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.vertical, 4)
                 // CHAIN-2 (docs §9.1): blend and strength are the engine's
                 // controls, shared by every layer node; raster nodes keep
                 // the strength only.
@@ -580,32 +561,24 @@ struct AdjustmentsPanel: View {
                 .padding(.bottom, 10)
                 .disabled(!node.enabled)
                 .opacity(node.enabled ? 1 : 0.5)
-            } else {
-                Text(model.document.isEmpty ? "Add a tool from the catalogue to start a chain."
-                                            : "Select a node to adjust it.")
-                    .font(.caption)
-                    .foregroundColor(Theme.textSecondary)
-                    .padding(12)
-            }
-            if let error = model.lastError ?? model.preview.lastError {
-                Text(error)
-                    .font(.caption)
-                    .foregroundColor(Theme.warning)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .frame(minHeight: 60)
     }
+}
+
+/// What a chain row is dragged as: "vurio-node:<id>".
+enum ChainDrag {
+    static let nodePrefix = "vurio-node:"
 }
 
 /// CHAIN-1 (docs §9.1): the chain, top to bottom in processing order.
 /// Rows drag to reorder; a catalogue chip dropped between rows inserts
 /// there.
-private struct ChainListView: View {
+private struct ChainListView<Inspector: View>: View {
     @ObservedObject var model: AdjustmentsViewModel
     let hasImage: Bool
+    /// The controls of the selected row, shown under it.
+    @ViewBuilder let inspector: () -> Inspector
 
     var body: some View {
         if model.document.isEmpty {
@@ -627,23 +600,36 @@ private struct ChainListView: View {
             // with its own rail colour.
             // A recipe is one row; its steps show under it when expanded.
             let rows = model.visibleRows
+            ScrollViewReader { proxy in
             List(selection: Binding(get: { model.selectedNodeID },
-                                    set: { model.selectedNodeID = $0 })) {
+                                    set: { model.listSelected($0) })) {
                 ForEach(rows) { row in
-                    Group {
-                        switch row.kind {
-                        case .node(let node):
-                            ChainRow(model: model, node: node, depth: row.depth, rail: rail(for: row))
-                                .contextMenu { nodeMenu(node) }
-                        case .lane(let lane, let splitID, let laneIndex):
-                            LaneRow(model: model, lane: lane, splitID: splitID, laneIndex: laneIndex)
-                                .contextMenu { laneMenu(lane, splitID: splitID) }
-                        case .group(let group):
-                            GroupRow(model: model, group: group)
-                                .contextMenu { groupMenu(group) }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Group {
+                            switch row.kind {
+                            case .node(let node):
+                                ChainRow(model: model, node: node, depth: row.depth, rail: rail(for: row))
+                                    .contextMenu { nodeMenu(node) }
+                            case .lane(let lane, let splitID, let laneIndex):
+                                LaneRow(model: model, lane: lane, splitID: splitID, laneIndex: laneIndex)
+                                    .contextMenu { laneMenu(lane, splitID: splitID) }
+                            case .group(let group):
+                                GroupRow(model: model, group: group)
+                                    .contextMenu { groupMenu(group) }
+                            }
+                        }
+                        .padding(.leading, row.inGroup ? 12 : 0)
+                        // The row's controls, right under it; the rows
+                        // below move down to make room.
+                        if row.id == model.selectedNodeID {
+                            inspector()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.surfaceElevated.opacity(0.55)))
+                                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.border, lineWidth: 1))
+                                .padding(.bottom, 4)
                         }
                     }
-                    .padding(.leading, row.inGroup ? 12 : 0)
+                    .id(row.id)
                     .tag(row.id)
                     .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
                     .listRowBackground(Color.clear)
@@ -658,6 +644,12 @@ private struct ChainListView: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .environment(\.defaultMinListRowHeight, 28)
+            // Controls opened near the bottom are brought into view.
+            .onChange(of: model.selectedNodeID) { id in
+                guard let id else { return }
+                DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) } }
+            }
+            }
         }
     }
 
@@ -713,7 +705,6 @@ private struct ChainListView: View {
         return AdjustmentsViewModel.laneColor(li)
     }
 
-    static let nodeDragPrefix = "vurio-node:"
 
     /// A catalogue chip is dragged as "vurio-tool:<id>"; a recipe as
     /// "vurio-recipe:<id>" (inserted at the drop line, docs §7.1); a chain
@@ -737,8 +728,8 @@ private struct ChainListView: View {
             } else if text.hasPrefix(RecipesBrowser.dragPrefix) {
                 let recipeID = String(text.dropFirst(RecipesBrowser.dragPrefix.count))
                 Task { @MainActor in model.applyRecipe(recipeID, mode: "insert", index: index) }
-            } else if text.hasPrefix(ChainListView.nodeDragPrefix) {
-                let nodeID = String(text.dropFirst(ChainListView.nodeDragPrefix.count))
+            } else if text.hasPrefix(ChainDrag.nodePrefix) {
+                let nodeID = String(text.dropFirst(ChainDrag.nodePrefix.count))
                 Task { @MainActor in model.moveVisibleRow(id: nodeID, before: row ?? 0) }
             }
         }
@@ -865,8 +856,8 @@ private struct ChainRow: View {
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Theme.borderActive : Theme.border, lineWidth: 1))
         .opacity(node.enabled ? 1 : 0.6)
         .contentShape(Rectangle())
-        .onTapGesture { model.selectedNodeID = node.id }
-        .onDrag { NSItemProvider(object: NSString(string: ChainListView.nodeDragPrefix + node.id)) }
+        .onTapGesture { model.rowClicked(node.id) }
+        .onDrag { NSItemProvider(object: NSString(string: ChainDrag.nodePrefix + node.id)) }
     }
 
     private var compositionText: String {
@@ -927,8 +918,8 @@ private struct GroupRow: View {
         .opacity(group.enabled ? 1 : 0.6)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { model.toggleGroupExpanded(group.id) }
-        .onTapGesture { model.selectedNodeID = group.id }
-        .onDrag { NSItemProvider(object: NSString(string: ChainListView.nodeDragPrefix + group.id)) }
+        .onTapGesture { model.rowClicked(group.id) }
+        .onDrag { NSItemProvider(object: NSString(string: ChainDrag.nodePrefix + group.id)) }
     }
 }
 
@@ -942,29 +933,6 @@ private struct GroupInspector: View {
     var body: some View {
         let expanded = model.expandedGroups.contains(group.id)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "book.closed")
-                    .foregroundColor(group.enabled ? Theme.textAccent : Theme.textSecondary)
-                Text(group.name)
-                    .font(.system(size: 11, weight: .semibold))
-                    .textCase(.uppercase)
-                    .foregroundColor(Theme.textPrimary)
-                    .lineLimit(1)
-                Spacer()
-                Button(action: { model.toggleNodeEnabled(group.id) }) {
-                    Image(systemName: group.enabled ? "eye" : "eye.slash")
-                }
-                .buttonStyle(.vurioIcon)
-                .disabled(model.isFullResPending)
-                .help(model.muteHelp(group.enabled ? "Mute the recipe (⌘E)" : "Unmute the recipe (⌘E)"))
-                Button(action: { model.removeNode(group.id) }) {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.vurioIcon)
-                .help("Remove the recipe and its steps (⌘⌫)")
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
             VStack(alignment: .leading, spacing: 8) {
                 // CAP-1b: the recipe's own knobs. Each moves every value
                 // of its steps that follows it.
@@ -994,7 +962,7 @@ private struct GroupInspector: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.bottom, 10)
+            .padding(.vertical, 10)
             .disabled(!hasImage)
         }
     }
@@ -1082,8 +1050,8 @@ private struct LaneRow: View {
         .opacity(lane.enabled ? 1 : 0.6)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { model.beginRenamingLane(lane.id) }
-        .onTapGesture { model.selectedNodeID = lane.id }
-        .onDrag { NSItemProvider(object: NSString(string: ChainListView.nodeDragPrefix + lane.id)) }
+        .onTapGesture { model.rowClicked(lane.id) }
+        .onDrag { NSItemProvider(object: NSString(string: ChainDrag.nodePrefix + lane.id)) }
     }
 
     private var summary: String {
