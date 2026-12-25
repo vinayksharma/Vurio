@@ -13,6 +13,10 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
 
 ## Open
 
+- **SEARCH-1 — improve AI search and search in general.**
+  *Asked for 2026-12-25. Not scoped or designed, nothing built: what is
+  wrong with search today, and what "better" means, is still to be said
+  by the owner.*
 - **EXPORT-1 — export from everywhere, in one click, with settings behind
   a gear.**
   *Asked for 2026-12-24, implemented 2026-12-24 on branch `export_control`,
