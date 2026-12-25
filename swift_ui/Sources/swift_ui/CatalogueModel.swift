@@ -48,7 +48,9 @@ final class CatalogueModel: ObservableObject {
 
     // MARK: Menu actions
 
-    func newCatalogue() {
+    /// `asDefault`: the new catalogue also becomes the one a launch opens
+    /// (the default's folder is gone and this one takes its place).
+    func newCatalogue(asDefault: Bool = false) {
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
         field.placeholderString = "Name"
         let alert = NSAlert()
@@ -77,8 +79,17 @@ final class CatalogueModel: ObservableObject {
                 Self.inform("The catalogue was not created", reply?.errorMessage ?? "The server did not answer.")
                 return
             }
+            if asDefault { await self.makeDefaultQuietly(id: reply.catalogue.id) }
             await self.openCatalogue(id: reply.catalogue.id)
         }
+    }
+
+    /// The default without the refresh or the alert of `setDefault`: used
+    /// on the way to opening that catalogue, which restarts the app. A
+    /// failure only means the next launch asks about the old default again.
+    private func makeDefaultQuietly(id: String) async {
+        guard let client = VurioGrpcClient.shared.catalogue else { return }
+        _ = try? await client.setDefaultCatalogue(.with { $0.id = id })
     }
 
     func openCatalogue(id: String) async {
@@ -322,6 +333,12 @@ final class CatalogueModel: ObservableObject {
         let wanted = state.catalogue
         let canLocate = !wanted.id.isEmpty && ["missing", "not_a_catalogue", "wrong_catalogue"].contains(state.problem)
         let others = catalogues.filter { $0.id != wanted.id && $0.available }
+        // The default's folder is gone (deleted, or moved and not found).
+        // The user is asked to locate it here, once: the catalogue they
+        // open or create instead becomes the default, so the next launch
+        // opens that one and does not ask about the lost folder again.
+        // A default that is merely open elsewhere stays the default.
+        let replacesDefault = wanted.isDefault && state.problem != "in_use"
 
         let alert = NSAlert()
         alert.alertStyle = .warning
@@ -330,6 +347,9 @@ final class CatalogueModel: ObservableObject {
             : "Catalogue “\(wanted.name)” could not be opened"
         var text = state.detail
         if canLocate { text += "\n\nIf you moved its folder, locate it." }
+        if replacesDefault {
+            text += "\n\nIf you open or create another catalogue instead, it becomes the default and Vurio opens it from now on."
+        }
         alert.informativeText = text
 
         var actions: [() -> Void] = []
@@ -339,10 +359,10 @@ final class CatalogueModel: ObservableObject {
         }
         if !others.isEmpty {
             alert.addButton(withTitle: "Open Another…")
-            actions.append { [weak self] in self?.chooseAnother(others, then: state) }
+            actions.append { [weak self] in self?.chooseAnother(others, then: state, asDefault: replacesDefault) }
         }
         alert.addButton(withTitle: "New Catalogue…")
-        actions.append { [weak self] in self?.newCatalogue() }
+        actions.append { [weak self] in self?.newCatalogue(asDefault: replacesDefault) }
         alert.addButton(withTitle: "Quit")
         actions.append { NSApplication.shared.terminate(nil) }
 
@@ -388,7 +408,8 @@ final class CatalogueModel: ObservableObject {
         }
     }
 
-    private func chooseAnother(_ others: [Vurio_Dedup_Catalogue], then state: Vurio_Dedup_CurrentCatalogue) {
+    private func chooseAnother(_ others: [Vurio_Dedup_Catalogue], then state: Vurio_Dedup_CurrentCatalogue,
+                               asDefault: Bool) {
         let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 300, height: 26))
         popup.addItems(withTitles: others.map(\.name))
         let alert = NSAlert()
@@ -401,7 +422,10 @@ final class CatalogueModel: ObservableObject {
             return
         }
         let id = others[popup.indexOfSelectedItem].id
-        Task { await self.openCatalogue(id: id) }
+        Task {
+            if asDefault { await self.makeDefaultQuietly(id: id) }
+            await self.openCatalogue(id: id)
+        }
     }
 
     // MARK: Helpers
