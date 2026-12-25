@@ -256,6 +256,7 @@ handled honestly by a build from today.
 | `blend.<mode>` | the blend mode |
 | `signal.<id>` | the scene signal a driven value follows |
 | `field.<path>` | the value a condition reads: `field.source.iso` |
+| `spec.parameters` | the pipeline has parameters that its values follow (§5d) |
 
 A build has a tool or a mask source at every version up to its own.
 
@@ -303,6 +304,93 @@ is the current minor version):
 6. The API follows the same rule and a test enforces it
    (`spec/api/v1/api.lock.json`): calls and fields are added, never
    removed, renumbered or retyped.
+
+## 5d. Recipe parameters (CAP-1b, first part, implemented)
+
+A recipe may expose a few named knobs. A knob does nothing by itself: a
+step's value follows it through a driver, the same construct that
+follows a scene signal. So "Warmth" can move a temperature one way and a
+tint another, each along its own curve.
+
+**In a pipeline file** the pipeline lists its parameters once, and a
+driver names one:
+
+```json
+"parameters": [
+  {"id": "warmth", "label": "Warmth", "min": -1, "max": 1, "default": 0.25,
+   "description": "Cooler to the left, warmer to the right."}
+],
+"nodes": [
+  {"id": "balance", "tool": "white_balance", "params": {"version": 2, "temperature": 0.075},
+   "drivers": {"temperature": {"param": "warmth", "points": [[-1, -0.3], [0, 0], [1, 0.3]]}}}
+]
+```
+
+- `id`: lower-case letters, digits and `_`, starting with a letter, at
+  most 32 characters. `min` below `max`, `default` within them. `label`
+  and `description` are optional. At most 8 parameters.
+- A driver follows a signal or a parameter, never both. Its points are
+  `[parameter value, value]`, linear between and held outside, as for a
+  signal.
+- Import refuses a driver that names a parameter the pipeline does not
+  declare, a declared parameter no driver follows, and one declared twice.
+- A step may have values that follow parameters, values that follow
+  signals and a condition, all at once.
+
+**In a chain** (a stored recipe, a photograph's document) there is no
+list. Each driver that follows a parameter carries the parameter's
+`declaration` (label, min, max, default, description), and on a
+photograph the `value` the knob stands at; without `value` it stands at
+the default. Import writes the declarations in; export takes them out
+again and writes the list. This keeps a chain whole wherever it goes
+(copy and paste, a sidecar, a saved recipe) with no second place to keep
+in step.
+
+**Whose knob.** An applied recipe's top-level steps share a `group.id`;
+a knob belongs to the steps of one group, so two applied recipes that
+both have "strength" do not move each other. Steps in no group form one
+scope of their own.
+
+**What happens when.**
+
+- *Apply* (`ApplyRecipe.parameters`, a map of id to value): the knobs are
+  set, then every driver is resolved. A knob left out takes its default; a
+  name the recipe does not have refuses the request.
+- *Moving a knob afterwards* (`SetChainParameters`): the value is written
+  into the drivers of that group that follow the knob, and the values they
+  give are written into their steps. Nothing else changes, nothing is
+  saved; the caller commits the chain as any other edit.
+- *A value set by hand* stops following its knob (the app removes that
+  driver), as a value set by hand stops following a signal.
+- *Saving a photograph's chain as a recipe*: where each knob stood becomes
+  its default.
+- *Identity*: a recipe's content hash covers each parameter driver's id,
+  limits, default and points; not the label, and not where a knob stands
+  on a photograph. A recipe without parameters hashes as before.
+
+`spec/pipeline/v1/examples/parametric_print.vurio-pipeline.json` is a
+worked example: five knobs, one step that follows the photograph's noise,
+one condition.
+
+**The packaged recipes** (`assets/recipes`) have knobs too. At its
+defaults each gives exactly the values it shipped with before (a test
+holds this), so applying one looks as it always did.
+
+| Recipe | Knobs (default) |
+|---|---|
+| Mono, red filter | Strength (1): colour picture to full black and white. Tone (0): warms the greys towards sepia. |
+| Soft contrast | Contrast (0.5). Colour (0, from −1 to 1). |
+| Warm vignette | Warmth (0.5). Vignette (0.5). |
+| Cine Tungsten 800 | Halation (0.5): both glow branches. Tint (0.5): teal shadows and warm highlights. Grain (1): how much of the grain shows; its amount still follows the scene. Vignette (0.3). |
+
+A library whose packaged recipe was never edited takes the new version
+at the next start, as for any change to a packaged recipe; an edited one
+is left alone. Photographs a recipe was applied to before keep their
+chain as it is, without knobs.
+
+Not built: a condition reading a parameter (`params.warmth > 0`), making
+or editing parameters in the app (they come from a pipeline file), and
+the knobs on the recipe browser before applying.
 
 ## 6. Parts
 

@@ -297,6 +297,13 @@ extension ChainDocument {
             guard let old = oldNodes[node.id] else { return }
             for target in node.driverTargets {
                 guard let value = node.drivenValue(target), ChainDrivers.differ(value, old.drivenValue(target)) else { continue }
+                // CAP-1b: a value set by hand stops following its recipe's
+                // knob, so the knob's next move does not undo the hand.
+                if ChainDrivers.followsParameter(in: node.extras, target: target) {
+                    node.setDriver(nil, for: target)
+                    changed += 1
+                    continue
+                }
                 let driver = node.driver(for: target)
                 let next = driver.flatMap { moved($0, to: value, scaleRamp: false) }
                 if next != driver {
@@ -312,6 +319,11 @@ extension ChainDocument {
             for li in lanes.indices {
                 if let old = oldLanes[lanes[li].id], ChainDrivers.differ(lanes[li].strength, old.strength),
                    lanes[li].driverTargets.contains(ChainDrivers.strength) {
+                    if ChainDrivers.followsParameter(in: lanes[li].extras, target: ChainDrivers.strength) {
+                        lanes[li].extras = ChainDrivers.setting(nil, target: ChainDrivers.strength, in: lanes[li].extras)
+                        changed += 1
+                        continue
+                    }
                     let driver = lanes[li].strengthDriver
                     let next = driver.flatMap { moved($0, to: lanes[li].strength, scaleRamp: true) }
                     if next != driver {

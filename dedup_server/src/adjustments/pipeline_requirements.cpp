@@ -91,8 +91,13 @@ namespace MediaDedup::Adjustments::PipelineRequirements
             if (!holder.contains("drivers") || !holder["drivers"].is_object())
                 return;
             for (const auto &[param, driver] : holder["drivers"].items())
+            {
                 if (driver.is_object() && driver.contains("signal") && driver["signal"].is_string())
                     out.insert("signal." + driver["signal"].get<std::string>());
+                // CAP-1b: a value that follows a recipe parameter.
+                if (driver.is_object() && driver.contains("param"))
+                    out.insert(kParametersFeature);
+            }
         }
 
         void collect(const json &chain, std::set<std::string> &out)
@@ -163,6 +168,8 @@ namespace MediaDedup::Adjustments::PipelineRequirements
                 return SceneSignals::find(p.name) != nullptr;
             if (p.kind == "field")
                 return hasField(p.name);
+            if (requirement == kParametersFeature)
+                return true;
             return false;
         }
 
@@ -200,6 +207,8 @@ namespace MediaDedup::Adjustments::PipelineRequirements
                 return "the scene signal '" + p.name + "'";
             if (p.kind == "field")
                 return "the condition value '" + p.name + "'";
+            if (requirement == kParametersFeature)
+                return "recipe parameters";
             return "'" + requirement + "'";
         }
     }
@@ -218,6 +227,7 @@ namespace MediaDedup::Adjustments::PipelineRequirements
             out.insert("signal." + signal.id);
         for (const auto &field : ConditionEngine::instance().fields())
             out.insert("field." + field.path);
+        out.insert(kParametersFeature);
         return {out.begin(), out.end()};
     }
 

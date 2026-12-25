@@ -6,11 +6,12 @@
 // dependency. Draft 2020-12 semantics for: $ref (within the document),
 // type, const, enum, required, properties, additionalProperties: false,
 // items, allOf, oneOf, not, minimum, maximum, minItems, maxItems,
-// minLength. Any other keyword is ignored, as an annotation would be;
+// minLength, pattern. Any other keyword is ignored, as an annotation would be;
 // unsupportedKeywords() lists the ones a schema uses, so a test can fail
 // when the generator starts using one this file does not check.
 
 #include <nlohmann/json.hpp>
+#include <regex>
 #include <set>
 #include <string>
 #include <vector>
@@ -23,7 +24,7 @@ namespace MiniJsonSchema
     {
         static const std::set<std::string> k = {"$ref", "type", "const", "enum", "required", "properties",
                                                 "additionalProperties", "items", "allOf", "oneOf", "not",
-                                                "minimum", "maximum", "minItems", "maxItems", "minLength"};
+                                                "minimum", "maximum", "minItems", "maxItems", "minLength", "pattern"};
         return k;
     }
 
@@ -130,6 +131,9 @@ namespace MiniJsonSchema
         if (value.is_string() && schema.contains("minLength") &&
             value.get<std::string>().size() < schema["minLength"].get<size_t>())
             fail("is shorter than " + schema["minLength"].dump());
+        if (value.is_string() && schema.contains("pattern") &&
+            !std::regex_search(value.get<std::string>(), std::regex(schema["pattern"].get<std::string>())))
+            fail("does not match " + schema["pattern"].dump());
         if (value.is_array())
         {
             if (schema.contains("minItems") && value.size() < schema["minItems"].get<size_t>())

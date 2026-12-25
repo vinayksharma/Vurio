@@ -10,6 +10,7 @@
 
 #include "adjustments/adjustment_store.hpp"
 #include "database/recipes_ops.hpp"
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -95,8 +96,10 @@ namespace MediaDedup::Adjustments
 
         enum class ApplyMode { Replace, Append, Insert };
         // Commit the recipe onto a photo. The step is labelled after the recipe.
+        // CAP-1b: `parameters` sets the recipe's knobs by id (one left out
+        // takes its default); a name the recipe does not have is Invalid.
         AdjustmentStore::CommitResult apply(const std::string &file_path, const std::string &recipe_id, ApplyMode mode,
-                                            int index);
+                                            int index, const std::map<std::string, double> &parameters = {});
 
         // Pipeline file text (kPipelineFormat) for the ids (all when empty).
         std::string exportJson(const std::vector<std::string> &ids) const;

@@ -11,6 +11,7 @@
 //   blend.<mode>      the blend mode
 //   signal.<id>       the scene signal a driven value follows
 //   field.<path>      the value a condition reads ("field.source.iso")
+//   spec.parameters   the pipeline has parameters its values follow (CAP-1b)
 // A build has a tool or mask source at every version up to its own.
 //
 // A pipeline file may list its requirements (`requires`); export writes
@@ -28,6 +29,9 @@ namespace MediaDedup::Adjustments::PipelineRequirements
     // same result. Raise it when a tool, mask source, blend mode, signal,
     // condition field or file key is added after a release.
     constexpr int kMinor = 0;
+
+    // CAP-1b: the pipeline declares parameters and has values that follow them.
+    constexpr const char *kParametersFeature = "spec.parameters";
 
     // Everything this build has, sorted. Tools and mask sources are listed
     // at their current version.

@@ -137,17 +137,53 @@ namespace MediaDedup::Adjustments::PipelineSchema
         json signal_ids = json::array();
         for (const SignalSpec &spec : SceneSignals::catalogue())
             signal_ids.push_back(spec.id);
-        defs["driver"] = json{
+        const json points = json{{"type", "array"},
+                                 {"minItems", 1},
+                                 {"maxItems", Drivers::kMaxPoints},
+                                 {"items", refTo("point")}};
+        const json parameter_id = json{{"type", "string"}, {"pattern", "^[a-z][a-z0-9_]{0,31}$"}};
+        // CAP-1b: what a parameter is. In a pipeline file the pipeline's
+        // `parameters` list holds it, with its id; in a chain each driver
+        // that follows the parameter carries it as `declaration`.
+        const json declaration_properties = json{
+            {"label", json{{"type", "string"}, {"description", "The name shown to the user; the id when left out."}}},
+            {"min", json{{"type", "number"}}},
+            {"max", json{{"type", "number"}, {"description", "Above min."}}},
+            {"default", json{{"type", "number"}, {"description", "Within min and max."}}},
+            {"description", json{{"type", "string"}}}};
+        defs["parameter_declaration"] = json{{"type", "object"},
+                                             {"required", json::array({"min", "max", "default"})},
+                                             {"properties", declaration_properties},
+                                             {"additionalProperties", false}};
+        json parameter_properties = declaration_properties;
+        parameter_properties["id"] = parameter_id;
+        defs["parameter"] = json{
             {"type", "object"},
-            {"description", "The value follows a scene signal: linear between the points, held outside them."},
-            {"required", json::array({"signal", "points"})},
-            {"properties",
-             json{{"signal", json{{"enum", signal_ids}}},
-                  {"points", json{{"type", "array"},
-                                  {"minItems", 1},
-                                  {"maxItems", Drivers::kMaxPoints},
-                                  {"items", refTo("point")}}}}},
+            {"description", "A knob the recipe exposes. A step's value follows it through a driver that names its id."},
+            {"required", json::array({"id", "min", "max", "default"})},
+            {"properties", parameter_properties},
             {"additionalProperties", false}};
+        defs["driver"] = json{
+            {"description", "The value follows a scene signal or a recipe parameter: linear between the points, "
+                            "held outside them."},
+            {"oneOf",
+             json::array({json{{"type", "object"},
+                               {"title", "Follows a scene signal"},
+                               {"required", json::array({"signal", "points"})},
+                               {"properties", json{{"signal", json{{"enum", signal_ids}}}, {"points", points}}},
+                               {"additionalProperties", false}},
+                          json{{"type", "object"},
+                               {"title", "Follows a recipe parameter"},
+                               {"description",
+                                "In a pipeline file `param` names one of the pipeline's `parameters`. In a chain "
+                                "the driver carries the parameter's `declaration` and, on a photograph, the "
+                                "`value` the knob stands at (the default when left out)."},
+                               {"required", json::array({"param", "points"})},
+                               {"properties", json{{"param", parameter_id},
+                                                   {"points", points},
+                                                   {"declaration", refTo("parameter_declaration")},
+                                                   {"value", json{{"type", "number"}}}}},
+                               {"additionalProperties", false}}})}};
 
         json components = json::array();
         for (const MaskSource *source : MaskRegistry::instance().sources())
@@ -285,9 +321,16 @@ namespace MediaDedup::Adjustments::PipelineSchema
                                  json{{"type", "array"},
                                       {"description",
                                        "What the pipeline needs of the software reading it: tool.<id>@<params version>, "
-                                       "mask.<id>@<params version>, blend.<mode>, signal.<id>, field.<condition value>. "
+                                       "mask.<id>@<params version>, blend.<mode>, signal.<id>, field.<condition value>, "
+                                       "spec.parameters. "
                                        "A reader that lacks one refuses the pipeline and says which."},
                                       {"items", json{{"type", "string"}, {"minLength", 1}}}}},
+                                {"parameters",
+                                 json{{"type", "array"},
+                                      {"maxItems", Drivers::kMaxParameters},
+                                      {"description",
+                                       "The knobs the recipe exposes. Each must be followed by at least one driver."},
+                                      {"items", refTo("parameter")}}},
                                 {"nodes", json{{"type", "array"},
                                                {"items", json{{"allOf", json::array({json{{"required", json::array({"id"})}},
                                                                                      json{{"oneOf", node_kinds}}})}}}}},

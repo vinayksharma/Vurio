@@ -1677,6 +1677,93 @@ struct Vurio_Dedup_ExportResponse: Sendable {
   init() {}
 }
 
+/// A knob a recipe exposes: its steps' values follow it (CAP-1b).
+struct Vurio_Dedup_RecipeParameter: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The name the recipe's drivers use: lower-case letters, digits, "_".
+  var id: String = String()
+
+  /// The name shown to the user.
+  var label: String = String()
+
+  /// The lowest value.
+  var min: Double = 0
+
+  /// The highest value.
+  var max: Double = 0
+
+  /// The value the recipe is applied with unless another is given.
+  var defaultValue: Double = 0
+
+  /// Where the knob stands on this chain.
+  var value: Double = 0
+
+  /// What the knob does, in a sentence; may be empty.
+  var description_p: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// The knobs to move on a chain.
+struct Vurio_Dedup_SetChainParametersRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The chain.
+  /// @json urn:vurio:pipeline:v1#/$defs/chain
+  /// @json urn:vurio:pipeline:v1#/$defs/document
+  var chainJson: String = String()
+
+  /// Which applied recipe: the `group.id` its top-level steps share.
+  /// Empty: the steps that belong to no applied recipe.
+  var groupID: String = String()
+
+  /// The new values by parameter id, each held within its limits. A name
+  /// that is not a parameter of that recipe refuses the request.
+  var values: Dictionary<String,Double> = [:]
+
+  /// True: `group_id` is ignored and the whole chain is one recipe (a
+  /// recipe's own chain, before it is applied).
+  var wholeChain: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// The chain with the knobs moved.
+struct Vurio_Dedup_SetChainParametersResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// False: the request was refused; `error_message` says why.
+  var ok: Bool = false
+
+  /// Why the request was refused; "" otherwise.
+  var errorMessage: String = String()
+
+  /// The chain, as a node array.
+  /// @json urn:vurio:pipeline:v1#/$defs/chain
+  var chainJson: String = String()
+
+  /// How many values were written from the parameters.
+  var resolved: Int32 = 0
+
+  /// The recipe's parameters as they now stand.
+  var parameters: [Vurio_Dedup_RecipeParameter] = []
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 /// A measure of the scene or a camera value that a tool's value can follow.
 struct Vurio_Dedup_SceneSignal: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -2100,6 +2187,10 @@ struct Vurio_Dedup_ApplyRecipeRequest: Sendable {
 
   /// Where to insert, counted in top-level steps from 0.
   var index: Int32 = 0
+
+  /// CAP-1b: values for the recipe's parameters, by id; one left out takes
+  /// its default. A name the recipe does not have refuses the request.
+  var parameters: Dictionary<String,Double> = [:]
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -6319,6 +6410,161 @@ extension Vurio_Dedup_ExportResponse: SwiftProtobuf.Message, SwiftProtobuf._Mess
   }
 }
 
+extension Vurio_Dedup_RecipeParameter: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".RecipeParameter"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}label\0\u{1}min\0\u{1}max\0\u{3}default_value\0\u{1}value\0\u{1}description\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.label) }()
+      case 3: try { try decoder.decodeSingularDoubleField(value: &self.min) }()
+      case 4: try { try decoder.decodeSingularDoubleField(value: &self.max) }()
+      case 5: try { try decoder.decodeSingularDoubleField(value: &self.defaultValue) }()
+      case 6: try { try decoder.decodeSingularDoubleField(value: &self.value) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.description_p) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.id.isEmpty {
+      try visitor.visitSingularStringField(value: self.id, fieldNumber: 1)
+    }
+    if !self.label.isEmpty {
+      try visitor.visitSingularStringField(value: self.label, fieldNumber: 2)
+    }
+    if self.min.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.min, fieldNumber: 3)
+    }
+    if self.max.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.max, fieldNumber: 4)
+    }
+    if self.defaultValue.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.defaultValue, fieldNumber: 5)
+    }
+    if self.value.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.value, fieldNumber: 6)
+    }
+    if !self.description_p.isEmpty {
+      try visitor.visitSingularStringField(value: self.description_p, fieldNumber: 7)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_RecipeParameter, rhs: Vurio_Dedup_RecipeParameter) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.label != rhs.label {return false}
+    if lhs.min != rhs.min {return false}
+    if lhs.max != rhs.max {return false}
+    if lhs.defaultValue != rhs.defaultValue {return false}
+    if lhs.value != rhs.value {return false}
+    if lhs.description_p != rhs.description_p {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_SetChainParametersRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SetChainParametersRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}chain_json\0\u{3}group_id\0\u{1}values\0\u{3}whole_chain\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.chainJson) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.groupID) }()
+      case 3: try { try decoder.decodeMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufDouble>.self, value: &self.values) }()
+      case 4: try { try decoder.decodeSingularBoolField(value: &self.wholeChain) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.chainJson.isEmpty {
+      try visitor.visitSingularStringField(value: self.chainJson, fieldNumber: 1)
+    }
+    if !self.groupID.isEmpty {
+      try visitor.visitSingularStringField(value: self.groupID, fieldNumber: 2)
+    }
+    if !self.values.isEmpty {
+      try visitor.visitMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufDouble>.self, value: self.values, fieldNumber: 3)
+    }
+    if self.wholeChain != false {
+      try visitor.visitSingularBoolField(value: self.wholeChain, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_SetChainParametersRequest, rhs: Vurio_Dedup_SetChainParametersRequest) -> Bool {
+    if lhs.chainJson != rhs.chainJson {return false}
+    if lhs.groupID != rhs.groupID {return false}
+    if lhs.values != rhs.values {return false}
+    if lhs.wholeChain != rhs.wholeChain {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_SetChainParametersResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SetChainParametersResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ok\0\u{3}error_message\0\u{3}chain_json\0\u{1}resolved\0\u{1}parameters\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.ok) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.errorMessage) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.chainJson) }()
+      case 4: try { try decoder.decodeSingularInt32Field(value: &self.resolved) }()
+      case 5: try { try decoder.decodeRepeatedMessageField(value: &self.parameters) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.ok != false {
+      try visitor.visitSingularBoolField(value: self.ok, fieldNumber: 1)
+    }
+    if !self.errorMessage.isEmpty {
+      try visitor.visitSingularStringField(value: self.errorMessage, fieldNumber: 2)
+    }
+    if !self.chainJson.isEmpty {
+      try visitor.visitSingularStringField(value: self.chainJson, fieldNumber: 3)
+    }
+    if self.resolved != 0 {
+      try visitor.visitSingularInt32Field(value: self.resolved, fieldNumber: 4)
+    }
+    if !self.parameters.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.parameters, fieldNumber: 5)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_SetChainParametersResponse, rhs: Vurio_Dedup_SetChainParametersResponse) -> Bool {
+    if lhs.ok != rhs.ok {return false}
+    if lhs.errorMessage != rhs.errorMessage {return false}
+    if lhs.chainJson != rhs.chainJson {return false}
+    if lhs.resolved != rhs.resolved {return false}
+    if lhs.parameters != rhs.parameters {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
 extension Vurio_Dedup_SceneSignal: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".SceneSignal"
   static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}label\0\u{3}low_label\0\u{3}high_label\0\u{1}min\0\u{1}max\0\u{1}advanced\0\u{1}available\0\u{1}value\0")
@@ -7065,7 +7311,7 @@ extension Vurio_Dedup_CheckConditionResponse: SwiftProtobuf.Message, SwiftProtob
 
 extension Vurio_Dedup_ApplyRecipeRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ApplyRecipeRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{3}recipe_id\0\u{1}mode\0\u{1}index\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{3}recipe_id\0\u{1}mode\0\u{1}index\0\u{1}parameters\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -7077,6 +7323,7 @@ extension Vurio_Dedup_ApplyRecipeRequest: SwiftProtobuf.Message, SwiftProtobuf._
       case 2: try { try decoder.decodeSingularStringField(value: &self.recipeID) }()
       case 3: try { try decoder.decodeSingularStringField(value: &self.mode) }()
       case 4: try { try decoder.decodeSingularInt32Field(value: &self.index) }()
+      case 5: try { try decoder.decodeMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufDouble>.self, value: &self.parameters) }()
       default: break
       }
     }
@@ -7095,6 +7342,9 @@ extension Vurio_Dedup_ApplyRecipeRequest: SwiftProtobuf.Message, SwiftProtobuf._
     if self.index != 0 {
       try visitor.visitSingularInt32Field(value: self.index, fieldNumber: 4)
     }
+    if !self.parameters.isEmpty {
+      try visitor.visitMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufDouble>.self, value: self.parameters, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -7103,6 +7353,7 @@ extension Vurio_Dedup_ApplyRecipeRequest: SwiftProtobuf.Message, SwiftProtobuf._
     if lhs.recipeID != rhs.recipeID {return false}
     if lhs.mode != rhs.mode {return false}
     if lhs.index != rhs.index {return false}
+    if lhs.parameters != rhs.parameters {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

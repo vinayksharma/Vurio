@@ -6,9 +6,15 @@
     {
       "name": "Soft contrast",
       "description": "Gentle contrast, slightly less saturation.",
+      "parameters": [
+        {"id": "contrast", "label": "Contrast", "min": 0, "max": 1, "default": 0.5},
+        {"id": "colour", "label": "Colour", "min": -1, "max": 1, "default": 0, "description": "Less colour to the left, more to the right."}
+      ],
       "nodes": [
-        {"id": "bright_contrast", "tool": "bright_contrast", "params": {"version": 1, "brightness": 0.0, "contrast": 0.15}},
-        {"id": "saturation", "tool": "saturation", "params": {"version": 1, "amount": -0.1}}
+        {"id": "bright_contrast", "tool": "bright_contrast", "params": {"version": 1, "brightness": 0.0, "contrast": 0.15},
+         "drivers": {"contrast": {"param": "contrast", "points": [[0, 0], [1, 0.3]]}}},
+        {"id": "saturation", "tool": "saturation", "params": {"version": 1, "amount": -0.1},
+         "drivers": {"amount": {"param": "colour", "points": [[-1, -0.5], [0, -0.1], [1, 0.3]]}}}
       ],
       "edges": [
         {"from": "in", "to": "bright_contrast"},

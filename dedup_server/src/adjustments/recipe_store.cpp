@@ -253,6 +253,9 @@ namespace MediaDedup::Adjustments
             n.erase(kGroupKey);
             out.push_back(n);
         }
+        // CAP-1b: nor does where a knob stood on that photo; it becomes
+        // the parameter's default.
+        Drivers::valuesToDefaults(out);
         return out;
     }
 
@@ -347,6 +350,8 @@ namespace MediaDedup::Adjustments
             return r;
         }
         Validation v = validate(ready.dump());
+        if (v.ok)
+            v.ok = Drivers::validateParameters(ready, v.error);
         if (!v.ok)
         {
             r.outcome = Outcome::Invalid;
@@ -416,6 +421,8 @@ namespace MediaDedup::Adjustments
             }
             nlohmann::json ready = prepared(chain, true);
             Validation v = validate(ready.dump());
+            if (v.ok)
+                v.ok = Drivers::validateParameters(ready, v.error);
             if (!v.ok)
             {
                 r.outcome = Outcome::Invalid;
@@ -478,7 +485,8 @@ namespace MediaDedup::Adjustments
     }
 
     AdjustmentStore::CommitResult RecipeStore::apply(const std::string &file_path, const std::string &recipe_id,
-                                                     ApplyMode mode, int index)
+                                                     ApplyMode mode, int index,
+                                                     const std::map<std::string, double> &parameters)
     {
         AdjustmentStore::CommitResult result;
         auto d = db();
@@ -498,6 +506,15 @@ namespace MediaDedup::Adjustments
             return result;
         }
         nlohmann::json incoming = prepared(recipe_chain, true); // fresh ids on every apply
+        // CAP-1b: where the caller wants the recipe's knobs. The drivers
+        // that follow them are resolved with the others, below.
+        if (!parameters.empty() &&
+            !Drivers::setParameters(incoming, parameters, ToolRegistry::instance(), nullptr, error))
+        {
+            result.outcome = AdjustmentStore::Outcome::Invalid;
+            result.error = error;
+            return result;
+        }
         // SPEC-1: a step or branch whose condition says no for this photo
         // goes in switched off, its condition kept. Before the drivers, so
         // the order a file is read in is the order it is resolved in.
@@ -579,8 +596,13 @@ namespace MediaDedup::Adjustments
             std::string error;
             if (!parseChain(row.chain, chain, error))
                 chain = nlohmann::json::array();
-            const nlohmann::json graph = PipelineGraph::fromChain(chain);
             r["requires"] = PipelineRequirements::of(chain);
+            // CAP-1b: a file lists the recipe's parameters once; its
+            // drivers only name them.
+            const nlohmann::json declared = Drivers::hoistParameters(chain);
+            if (!declared.empty())
+                r[Drivers::kParameters] = declared;
+            const nlohmann::json graph = PipelineGraph::fromChain(chain);
             r["nodes"] = graph["nodes"];
             r["edges"] = graph["edges"];
             recipes.push_back(r);
@@ -720,6 +742,11 @@ namespace MediaDedup::Adjustments
                 entry.error = "entry has no chain";
             else
                 entry.chain = item["chain"];
+            // CAP-1b: the file's parameters go into the drivers that name them.
+            if (entry.error.empty())
+                Drivers::inlineParameters(entry.chain,
+                                          item.contains(Drivers::kParameters) ? item[Drivers::kParameters] : nlohmann::json(),
+                                          entry.error);
             // And what it uses, listed or not: an unknown tool would
             // otherwise be kept and do nothing (SPEC-3).
             if (entry.error.empty())
@@ -778,6 +805,8 @@ namespace MediaDedup::Adjustments
             }
             nlohmann::json ready = prepared(entry.chain, true);
             Validation v = validate(ready.dump());
+            if (v.ok)
+                v.ok = Drivers::validateParameters(ready, v.error);
             if (!v.ok)
             {
                 o.outcome = "error";

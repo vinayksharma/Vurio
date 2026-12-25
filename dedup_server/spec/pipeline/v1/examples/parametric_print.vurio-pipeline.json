@@ -1,0 +1,59 @@
+{
+  "format": "vurio-pipeline",
+  "version": 1,
+  "environment": "vurio.pipeline.v1",
+  "pipelines": [
+    {
+      "name": "Parametric print",
+      "description": "A print look with five knobs: warmth, colour, contrast, fade and grain. Denoising still follows the photograph, not a knob.",
+      "requires": [
+        "field.scene.noise",
+        "signal.noise",
+        "spec.parameters",
+        "tool.bright_contrast@1",
+        "tool.denoise@1",
+        "tool.grain@1",
+        "tool.levels@1",
+        "tool.saturation@1",
+        "tool.white_balance@2"
+      ],
+      "parameters": [
+        {"id": "warmth", "label": "Warmth", "min": -1, "max": 1, "default": 0.25,
+         "description": "Cooler to the left, warmer to the right."},
+        {"id": "colour", "label": "Colour", "min": -1, "max": 1, "default": 0,
+         "description": "From black and white at the far left to vivid at the right."},
+        {"id": "contrast", "label": "Contrast", "min": 0, "max": 1, "default": 0.4},
+        {"id": "fade", "label": "Fade", "min": 0, "max": 1, "default": 0.2,
+         "description": "Lifts the blacks, as a faded print has them."},
+        {"id": "grain", "label": "Grain", "min": 0, "max": 1, "default": 0.3}
+      ],
+      "nodes": [
+        {"id": "denoise", "tool": "denoise", "params": {"version": 1, "luminance": 0.2, "color": 0.3},
+         "when": "scene.noise > 0.3",
+         "drivers": {"luminance": {"signal": "noise", "points": [[0.3, 0.1], [0.8, 0.5]]}}},
+        {"id": "balance", "tool": "white_balance", "params": {"version": 2, "temperature": 0.075, "tint": 0.0},
+         "drivers": {"temperature": {"param": "warmth", "points": [[-1, -0.3], [0, 0], [1, 0.3]]}}},
+        {"id": "colour", "tool": "saturation", "params": {"version": 1, "amount": 0.0},
+         "drivers": {"amount": {"param": "colour", "points": [[-1, -1], [0, 0], [1, 0.6]]}}},
+        {"id": "contrast", "tool": "bright_contrast", "params": {"version": 1, "brightness": 0.0, "contrast": 0.2},
+         "drivers": {"contrast": {"param": "contrast", "points": [[0, 0], [1, 0.5]]}}},
+        {"id": "fade", "tool": "levels",
+         "params": {"version": 1, "in_black": 0.0, "in_white": 1.0, "gamma": 1.0, "out_black": 0.03, "out_white": 1.0},
+         "drivers": {"out_black": {"param": "fade", "points": [[0, 0], [1, 0.15]]},
+                     "out_white": {"param": "fade", "points": [[0, 1], [1, 0.94]]}}},
+        {"id": "grain", "tool": "grain", "params": {"version": 1, "amount": 0.105, "size": 0.00345, "color": 0.0, "seed": 1},
+         "drivers": {"amount": {"param": "grain", "points": [[0, 0], [1, 0.35]]},
+                     "size": {"param": "grain", "points": [[0, 0.003], [1, 0.0045]]}}}
+      ],
+      "edges": [
+        {"from": "in", "to": "denoise"},
+        {"from": "denoise", "to": "balance"},
+        {"from": "balance", "to": "colour"},
+        {"from": "colour", "to": "contrast"},
+        {"from": "contrast", "to": "fade"},
+        {"from": "fade", "to": "grain"},
+        {"from": "grain", "to": "out"}
+      ]
+    }
+  ]
+}

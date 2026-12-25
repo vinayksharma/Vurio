@@ -944,6 +944,62 @@ service RecipesService {
   // and branch with a condition is switched on or off by the condition's
   // answer. Nothing is saved.
   rpc ResolveDrivers(ResolveDriversRequest) returns (ResolveDriversResponse);
+  // CAP-1b: moves the knobs of one applied recipe. The values are written
+  // into the drivers that follow those parameters and the values the
+  // drivers give are written into their steps; nothing else in the chain
+  // changes and nothing is saved. The answer also lists the recipe's
+  // parameters as they now stand; with no `values` it only lists them.
+  rpc SetChainParameters(SetChainParametersRequest) returns (SetChainParametersResponse);
+}
+
+// A knob a recipe exposes: its steps' values follow it (CAP-1b).
+message RecipeParameter {
+  // The name the recipe's drivers use: lower-case letters, digits, "_".
+  string id = 1;
+  // The name shown to the user.
+  string label = 2;
+  // The lowest value.
+  double min = 3;
+  // The highest value.
+  double max = 4;
+  // The value the recipe is applied with unless another is given.
+  double default_value = 5;
+  // Where the knob stands on this chain.
+  double value = 6;
+  // What the knob does, in a sentence; may be empty.
+  string description = 7;
+}
+
+// The knobs to move on a chain.
+message SetChainParametersRequest {
+  // The chain.
+  // @json urn:vurio:pipeline:v1#/$defs/chain
+  // @json urn:vurio:pipeline:v1#/$defs/document
+  string chain_json = 1;
+  // Which applied recipe: the `group.id` its top-level steps share.
+  // Empty: the steps that belong to no applied recipe.
+  string group_id = 2;
+  // The new values by parameter id, each held within its limits. A name
+  // that is not a parameter of that recipe refuses the request.
+  map<string, double> values = 3;
+  // True: `group_id` is ignored and the whole chain is one recipe (a
+  // recipe's own chain, before it is applied).
+  bool whole_chain = 4;
+}
+
+// The chain with the knobs moved.
+message SetChainParametersResponse {
+  // False: the request was refused; `error_message` says why.
+  bool ok = 1;
+  // Why the request was refused; "" otherwise.
+  string error_message = 2;
+  // The chain, as a node array.
+  // @json urn:vurio:pipeline:v1#/$defs/chain
+  string chain_json = 3;
+  // How many values were written from the parameters.
+  int32 resolved = 4;
+  // The recipe's parameters as they now stand.
+  repeated RecipeParameter parameters = 5;
 }
 
 // A measure of the scene or a camera value that a tool's value can follow.
@@ -1171,6 +1227,9 @@ message ApplyRecipeRequest {
   string mode = 3;
   // Where to insert, counted in top-level steps from 0.
   int32 index = 4;
+  // CAP-1b: values for the recipe's parameters, by id; one left out takes
+  // its default. A name the recipe does not have refuses the request.
+  map<string, double> parameters = 5;
 }
 
 // Several recipes, by identifier.

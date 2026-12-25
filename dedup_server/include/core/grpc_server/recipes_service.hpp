@@ -164,9 +164,47 @@ public:
         using Mode = MediaDedup::Adjustments::RecipeStore::ApplyMode;
         using Outcome = MediaDedup::Adjustments::AdjustmentStore::Outcome;
         Mode mode = request->mode() == "append" ? Mode::Append : request->mode() == "insert" ? Mode::Insert : Mode::Replace;
+        const std::map<std::string, double> parameters(request->parameters().begin(), request->parameters().end());
         auto result = MediaDedup::Adjustments::RecipeStore::instance().apply(request->file_path(), request->recipe_id(),
-                                                                             mode, request->index());
+                                                                             mode, request->index(), parameters);
         return finishCommit(result, reply);
+    }
+
+    // CAP-1b: move the knobs of one applied recipe. Nothing is saved.
+    grpc::Status SetChainParameters(grpc::ServerContext*, const vurio::dedup::SetChainParametersRequest* request,
+                                    vurio::dedup::SetChainParametersResponse* reply) override {
+        using namespace MediaDedup::Adjustments;
+        nlohmann::json chain;
+        std::string error;
+        if (!RecipeStore::parseChain(request->chain_json(), chain, error) ||
+            !Drivers::validate(chain, ToolRegistry::instance(), error)) {
+            reply->set_ok(false);
+            reply->set_error_message(error);
+            return grpc::Status::OK;
+        }
+        const std::string group = request->group_id();
+        const std::string* scope = request->whole_chain() ? nullptr : &group;
+        const std::map<std::string, double> values(request->values().begin(), request->values().end());
+        int changed = 0;
+        if (!Drivers::setParameters(chain, values, ToolRegistry::instance(), scope, error, &changed)) {
+            reply->set_ok(false);
+            reply->set_error_message(error);
+            return grpc::Status::OK;
+        }
+        reply->set_ok(true);
+        reply->set_chain_json(chain.dump());
+        reply->set_resolved(changed);
+        for (const auto& p : Drivers::parameters(chain, scope)) {
+            auto* out = reply->add_parameters();
+            out->set_id(p.value("id", std::string()));
+            out->set_label(p.value("label", std::string()));
+            out->set_min(p.value("min", 0.0));
+            out->set_max(p.value("max", 1.0));
+            out->set_default_value(p.value("default", 0.0));
+            out->set_value(p.value("value", 0.0));
+            out->set_description(p.value("description", std::string()));
+        }
+        return grpc::Status::OK;
     }
 
     grpc::Status AutoEnhance(grpc::ServerContext*, const vurio::dedup::AdjustmentsFileRequest* request,

@@ -5,6 +5,16 @@
 
 #include <Poco/Data/Session.h>
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <iostream>
+#include <iomanip>
+#include <cstdlib>
+#include "adjustments/tool_registry.hpp"
+#include "adjustments/render_plan.hpp"
+#include "adjustments/export_renderer.hpp"
+#include "adjustments/chain_engine.hpp"
+#include <opencv2/imgproc.hpp>
+#include <opencv2/imgcodecs.hpp>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -16,6 +26,7 @@
 #include "adjustments/drivers.hpp"
 #include "adjustments/pipeline_requirements.hpp"
 #include "adjustments/recipe_store.hpp"
+#include "core/grpc_server/recipes_service.hpp"
 #include "adjustments/scene_signals.hpp"
 #include "adjustments/sidecar_store.hpp"
 #include "database/database_manager.hpp"
@@ -682,4 +693,504 @@ TEST_F(RecipeStoreTest, ALibraryFromBeforeTheListGetsOnlyTheNewStarters)
         film = film || row.name == "Cine Tungsten 800";
     EXPECT_TRUE(film);
     EXPECT_EQ(store.seedBuiltins(), 0);
+}
+
+// ---- CAP-1b: a recipe with parameters, end to end ----------------------
+
+namespace
+{
+    namespace Drivers = MediaDedup::Adjustments::Drivers;
+    namespace PipelineRequirements = MediaDedup::Adjustments::PipelineRequirements;
+    using MediaDedup::Adjustments::AdjustmentDocument;
+    using MediaDedup::Adjustments::ToolRegistry;
+    int revisionOf(const json &chain)
+    {
+        AdjustmentDocument doc;
+        doc.chain = chain;
+        return doc.revision();
+    }
+}
+
+TEST_F(RecipeStoreTest, AParametricRecipeImportsAppliesAtChosenValuesAndExportsAsItCame)
+{
+    auto &store = RecipeStore::instance();
+    const std::string path = std::string(VURIO_SPEC_DIR) + "/pipeline/v1/examples/parametric_print.vurio-pipeline.json";
+    std::ifstream in(path);
+    ASSERT_TRUE(in.good()) << path;
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const json file = json::parse(text);
+
+    auto imported = store.importJson(text, RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_TRUE(imported.ok) << imported.error;
+    ASSERT_EQ(imported.imported, 1) << (imported.outcomes.empty() ? "" : imported.outcomes[0].message);
+    const RecipeRow recipe = store.list().front();
+    const json stored = json::parse(recipe.chain);
+    // The example lists what it needs, as export would.
+    EXPECT_EQ(json(PipelineRequirements::of(stored)).dump(), file["pipelines"][0]["requires"].dump());
+    EXPECT_EQ(Drivers::parameters(stored).size(), 5u);
+
+    const auto valueOf = [](const json &chain, const std::string &tool, const std::string &param) {
+        for (const auto &n : chain)
+            if (n.value("tool", std::string()) == tool)
+                return n["params"][param].get<double>();
+        ADD_FAILURE() << "no " << tool;
+        return 0.0;
+    };
+
+    // Applied as it is: every knob at its default.
+    ASSERT_EQ(store.apply(asset_, recipe.id, RecipeStore::ApplyMode::Replace, 0).outcome, AdjustmentStore::Outcome::Ok);
+    json chain = json::parse(AdjustmentStore::instance().documentJsonFor(asset_))["chain"];
+    EXPECT_NEAR(valueOf(chain, "white_balance", "temperature"), 0.075, 1e-6); // warmth 0.25 of 0.3
+    EXPECT_NEAR(valueOf(chain, "bright_contrast", "contrast"), 0.2, 1e-6);    // contrast 0.4 of 0.5
+    EXPECT_NEAR(valueOf(chain, "grain", "amount"), 0.105, 1e-6);              // grain 0.3 of 0.35
+    EXPECT_NEAR(valueOf(chain, "levels", "out_black"), 0.03, 1e-6);           // fade 0.2 of 0.15
+    const int revision_default = revisionOf(chain);
+
+    // Applied with knobs moved: the values follow, and so does the render.
+    auto applied = store.apply(asset_, recipe.id, RecipeStore::ApplyMode::Replace, 0,
+                               {{"warmth", -1.0}, {"colour", -1.0}, {"grain", 0.0}});
+    ASSERT_EQ(applied.outcome, AdjustmentStore::Outcome::Ok) << applied.error;
+    chain = json::parse(AdjustmentStore::instance().documentJsonFor(asset_))["chain"];
+    EXPECT_NEAR(valueOf(chain, "white_balance", "temperature"), -0.3, 1e-6);
+    EXPECT_NEAR(valueOf(chain, "saturation", "amount"), -1.0, 1e-6);
+    EXPECT_NEAR(valueOf(chain, "grain", "amount"), 0.0, 1e-6);
+    EXPECT_NEAR(valueOf(chain, "bright_contrast", "contrast"), 0.2, 1e-6) << "a knob left alone keeps its default";
+    EXPECT_NE(revisionOf(chain), revision_default);
+    // The knobs are in the photograph's chain, under the recipe's group.
+    const std::string group = chain[0]["group"]["id"].get<std::string>();
+    json knobs = Drivers::parameters(chain, &group);
+    ASSERT_EQ(knobs.size(), 5u);
+    EXPECT_EQ(knobs[0]["id"], "warmth");
+    EXPECT_NEAR(knobs[0]["value"].get<double>(), -1.0, 1e-9);
+    EXPECT_NEAR(knobs[2]["value"].get<double>(), 0.4, 1e-9);
+
+    // A name the recipe does not have is refused and nothing is committed.
+    auto typo = store.apply(asset_, recipe.id, RecipeStore::ApplyMode::Replace, 0, {{"warmht", 0.5}});
+    EXPECT_EQ(typo.outcome, AdjustmentStore::Outcome::Invalid);
+    EXPECT_NE(typo.error.find("warmht"), std::string::npos);
+
+    // Moving a knob afterwards (what SetChainParameters does) and saving
+    // is an ordinary edit.
+    std::string error;
+    ASSERT_TRUE(Drivers::setParameters(chain, {{"fade", 1.0}}, ToolRegistry::instance(), &group, error)) << error;
+    EXPECT_NEAR(valueOf(chain, "levels", "out_black"), 0.15, 1e-6);
+    EXPECT_NEAR(valueOf(chain, "levels", "out_white"), 0.94, 1e-6);
+    json doc = {{"format", AdjustmentDocument::kFormat}, {"version", AdjustmentDocument::kVersion}, {"chain", chain}};
+    ASSERT_EQ(AdjustmentStore::instance().setDocument(asset_, doc.dump(), "Fade").outcome, AdjustmentStore::Outcome::Ok);
+
+    // Saved from that photograph as a new recipe, the knobs stay knobs and
+    // where they stood is where the new recipe starts.
+    auto saved = store.save("Cold mono print", "", "", asset_, false);
+    ASSERT_EQ(saved.outcome, RecipeStore::Outcome::Ok) << saved.error;
+    const json resaved = Drivers::parameters(json::parse(saved.recipe->chain));
+    ASSERT_EQ(resaved.size(), 5u);
+    EXPECT_NEAR(resaved[0]["default"].get<double>(), -1.0, 1e-9);
+    EXPECT_NEAR(resaved[3]["default"].get<double>(), 1.0, 1e-9);
+    EXPECT_NE(saved.recipe->content_hash, recipe.content_hash) << "other defaults, another recipe";
+
+    // Export writes the list once; importing that file gives the same recipe.
+    const json exported = json::parse(store.exportJson({recipe.id}));
+    const json &p = exported["pipelines"][0];
+    EXPECT_EQ(p["parameters"].dump(), file["pipelines"][0]["parameters"].dump());
+    for (const auto &node : p["nodes"])
+        if (node.contains("drivers"))
+            for (const auto &[target, driver] : node["drivers"].items())
+                EXPECT_FALSE(driver.contains("declaration") || driver.contains("value")) << node.dump();
+    EXPECT_NE(std::find(p["requires"].begin(), p["requires"].end(), "spec.parameters"), p["requires"].end());
+    auto again = store.importJson(exported.dump(), RecipeStore::ConflictPolicy::Skip);
+    ASSERT_TRUE(again.ok) << again.error;
+    EXPECT_EQ(again.skipped, 1) << "the same recipe: " << (again.outcomes.empty() ? "" : again.outcomes[0].message);
+
+    // A file whose step follows a parameter it does not declare is refused.
+    json broken = file;
+    broken["pipelines"][0]["parameters"].erase(0);
+    auto refused = store.importJson(broken.dump(), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_EQ(refused.outcomes.size(), 1u);
+    EXPECT_EQ(refused.outcomes[0].outcome, "error");
+    EXPECT_NE(refused.outcomes[0].message.find("warmth"), std::string::npos) << refused.outcomes[0].message;
+}
+
+// CAP-1b on real photographs. Set VURIO_PARAM_PHOTOS to a folder of COPIES
+// (the test registers them in its own database; each gets an edit sidecar
+// written beside it, the photograph itself is only read) and
+// VURIO_PARAM_OUT to a folder for the renders. Each photograph
+// gets the "Parametric print" example at its defaults and with one knob at
+// a time at each end; the renders must move the way the knob says.
+TEST_F(RecipeStoreTest, LiveAParametricRecipeMovesRealPhotographsTheWayItsKnobsSay)
+{
+    using namespace MediaDedup::Adjustments;
+    const char *photos_env = std::getenv("VURIO_PARAM_PHOTOS");
+    const char *out_env = std::getenv("VURIO_PARAM_OUT");
+    if (!photos_env || !out_env)
+        GTEST_SKIP() << "set VURIO_PARAM_PHOTOS to a folder of COPIES of photographs and VURIO_PARAM_OUT to a folder";
+    std::vector<fs::path> photos;
+    for (const auto &entry : fs::directory_iterator(photos_env))
+        if (entry.is_regular_file() && entry.path().filename().string()[0] != '.')
+            photos.push_back(entry.path());
+    std::sort(photos.begin(), photos.end());
+    ASSERT_FALSE(photos.empty());
+
+    FilesService files(*db_, nullptr);
+    ASSERT_TRUE(files.registerMediaLocation(photos_env));
+    const std::string key = FilesService::makeMediaLocationKey(photos_env);
+    SignalService::instance().configure(
+        [](const std::string &path, int max_side, Size &base_full) {
+            cv::Mat full = ChainEngine::decodeBgr8(path, 0);
+            base_full = Size{static_cast<double>(full.cols), static_cast<double>(full.rows)};
+            return ChainEngine::decodeBgr8(path, max_side);
+        },
+        [](const std::string &) { return SceneSignals::Exposure{}; });
+    Exporter::instance().configure(
+        Exporter::Defaults{"jpeg", 92}, [](const std::string &path) { return ChainEngine::decodeBgr8(path, 0); },
+        [](const std::string &, bool, const std::string &) {});
+
+    auto &store = RecipeStore::instance();
+    std::ifstream in(std::string(VURIO_SPEC_DIR) + "/pipeline/v1/examples/parametric_print.vurio-pipeline.json");
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto imported = store.importJson(text, RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_EQ(imported.imported, 1) << imported.error;
+    const RecipeRow recipe = store.list().front();
+
+    struct Measure
+    {
+        double warmth = 0, colour = 0, contrast = 0, blacks = 0, whites = 0, texture = 0;
+    };
+    const auto measure = [](const std::string &path) {
+        Measure m;
+        cv::Mat bgr = cv::imread(path, cv::IMREAD_COLOR);
+        if (bgr.empty())
+            return m;
+        const cv::Scalar mean = cv::mean(bgr);
+        m.warmth = mean[2] - mean[0]; // red over blue
+        cv::Mat hsv, grey, lap;
+        cv::cvtColor(bgr, hsv, cv::COLOR_BGR2HSV);
+        m.colour = cv::mean(hsv)[1] / 255.0;
+        cv::cvtColor(bgr, grey, cv::COLOR_BGR2GRAY);
+        cv::Scalar mu, sigma;
+        cv::meanStdDev(grey, mu, sigma);
+        m.contrast = sigma[0];
+        std::vector<uchar> sorted(grey.begin<uchar>(), grey.end<uchar>());
+        std::sort(sorted.begin(), sorted.end());
+        m.blacks = sorted[sorted.size() / 100];
+        m.whites = sorted[sorted.size() - 1 - sorted.size() / 100];
+        cv::Laplacian(grey, lap, CV_64F);
+        cv::meanStdDev(lap, mu, sigma);
+        m.texture = sigma[0];
+        return m;
+    };
+
+    struct Setting
+    {
+        std::string name;
+        std::map<std::string, double> values;
+    };
+    const std::vector<Setting> settings = {
+        {"default", {}},
+        {"warmth-lo", {{"warmth", -1}}}, {"warmth-hi", {{"warmth", 1}}},
+        {"colour-lo", {{"colour", -1}}}, {"colour-hi", {{"colour", 1}}},
+        {"contrast-lo", {{"contrast", 0}}}, {"contrast-hi", {{"contrast", 1}}},
+        {"fade-lo", {{"fade", 0}}}, {"fade-hi", {{"fade", 1}}},
+        {"grain-lo", {{"grain", 0}}}, {"grain-hi", {{"grain", 1}}},
+    };
+
+    std::cout << std::fixed << std::setprecision(2);
+    for (const auto &photo : photos)
+    {
+        ScannedFileRow row;
+        row.file_path = photo.string();
+        row.relative_path = photo.filename().string();
+        row.file_name = photo.filename().string();
+        row.file_metadata = R"({"sizeBytes":1,"createdAt":1,"modifiedAt":1})";
+        row.location_key = key;
+        row.processed = 2;
+        ASSERT_TRUE(ScannedFilesOps::upsert(*db_, row));
+        const auto before_bytes = fs::file_size(photo);
+        const auto before_time = fs::last_write_time(photo);
+
+        std::map<std::string, Measure> got;
+        got["source"] = measure(photo.string());
+        for (const auto &setting : settings)
+        {
+            auto applied = store.apply(photo.string(), recipe.id, RecipeStore::ApplyMode::Replace, 0, setting.values);
+            ASSERT_EQ(applied.outcome, AdjustmentStore::Outcome::Ok) << applied.error;
+            AdjustmentDocument doc;
+            std::string error;
+            ASSERT_TRUE(AdjustmentDocument::parse(AdjustmentStore::instance().documentJsonFor(photo.string()), doc, error)) << error;
+            RenderPlan plan;
+            ASSERT_TRUE(doc.compile(ToolRegistry::instance(), plan, error)) << error;
+            ExportRequest request;
+            request.file_path = photo.string();
+            request.folder = out_env;
+            request.format = "jpeg";
+            request.quality = 92;
+            request.max_side = 1200;
+            request.name_suffix = setting.name;
+            request.overwrite = true;
+            const ExportResult result = Exporter::instance().run(request, plan);
+            ASSERT_EQ(result.outcome, ExportResult::Outcome::Ok) << result.error;
+            got[setting.name] = measure(result.written_path);
+        }
+        std::cout << "PARAM " << photo.filename().string() << "\n";
+        for (const auto &name : std::vector<std::string>{"source", "default", "warmth-lo", "warmth-hi", "colour-lo", "colour-hi",
+                                                          "contrast-lo", "contrast-hi", "fade-lo", "fade-hi", "grain-lo", "grain-hi"})
+        {
+            const Measure &m = got[name];
+            std::cout << "PARAM   " << std::left << std::setw(12) << name << " warmth " << std::setw(8) << m.warmth
+                      << " colour " << std::setw(6) << m.colour << " contrast " << std::setw(7) << m.contrast << " blacks "
+                      << std::setw(7) << m.blacks << " whites " << std::setw(7) << m.whites << " texture " << m.texture << "\n";
+        }
+        const std::string who = photo.filename().string();
+        EXPECT_LT(got["warmth-lo"].warmth, got["default"].warmth) << who;
+        EXPECT_LT(got["default"].warmth, got["warmth-hi"].warmth) << who;
+        EXPECT_LT(got["colour-lo"].colour, 0.02) << who << ": far left is black and white";
+        EXPECT_LE(got["default"].colour, got["colour-hi"].colour) << who;
+        EXPECT_LT(got["contrast-lo"].contrast, got["contrast-hi"].contrast) << who;
+        EXPECT_LT(got["fade-lo"].blacks, got["fade-hi"].blacks) << who;
+        EXPECT_GE(got["fade-lo"].whites, got["fade-hi"].whites) << who;
+        EXPECT_LT(got["grain-lo"].texture, got["grain-hi"].texture) << who;
+        // The photograph itself was read, never written.
+        EXPECT_EQ(fs::file_size(photo), before_bytes) << who;
+        EXPECT_EQ(fs::last_write_time(photo), before_time) << who;
+    }
+    Exporter::instance().reset();
+    SignalService::instance().reset();
+}
+
+// CAP-1b: the call the app moves a knob with.
+TEST_F(RecipeStoreTest, SetChainParametersMovesOneRecipesKnobsAndListsThem)
+{
+    const std::string chain = R"([
+      {"id":"a","tool":"grain","params":{"version":1,"amount":0.1},"group":{"id":"g1","name":"One"},
+       "drivers":{"amount":{"param":"strength","points":[[0,0],[1,0.6]],
+                  "declaration":{"label":"Strength","min":0,"max":1,"default":0.5,"description":"How much."}}}},
+      {"id":"b","tool":"grain","params":{"version":1,"amount":0.1},"group":{"id":"g2","name":"Two"},
+       "drivers":{"amount":{"param":"strength","points":[[0,0],[1,0.6]],
+                  "declaration":{"min":0,"max":1,"default":0.5}}}}
+    ])";
+    MediaDedup::Core::RecipesServiceImpl service;
+    vurio::dedup::SetChainParametersRequest request;
+    request.set_chain_json(chain);
+    request.set_group_id("g1");
+    (*request.mutable_values())["strength"] = 1.0;
+    vurio::dedup::SetChainParametersResponse reply;
+    ASSERT_TRUE(service.SetChainParameters(nullptr, &request, &reply).ok());
+    ASSERT_TRUE(reply.ok()) << reply.error_message();
+    EXPECT_EQ(reply.resolved(), 1);
+    const json out = json::parse(reply.chain_json());
+    EXPECT_NEAR(out[0]["params"]["amount"].get<double>(), 0.6, 1e-9);
+    EXPECT_NEAR(out[1]["params"]["amount"].get<double>(), 0.1, 1e-9) << "the other recipe is untouched";
+    ASSERT_EQ(reply.parameters_size(), 1);
+    EXPECT_EQ(reply.parameters(0).id(), "strength");
+    EXPECT_EQ(reply.parameters(0).label(), "Strength");
+    EXPECT_EQ(reply.parameters(0).description(), "How much.");
+    EXPECT_NEAR(reply.parameters(0).value(), 1.0, 1e-9);
+    EXPECT_NEAR(reply.parameters(0).default_value(), 0.5, 1e-9);
+
+    // No values: only the list.
+    request.clear_values();
+    request.set_group_id("g2");
+    reply.Clear(); // a call gets an empty reply
+    ASSERT_TRUE(service.SetChainParameters(nullptr, &request, &reply).ok());
+    ASSERT_TRUE(reply.ok());
+    EXPECT_EQ(reply.resolved(), 0);
+    EXPECT_NEAR(reply.parameters(0).value(), 0.5, 1e-9);
+    EXPECT_EQ(reply.parameters(0).label(), "strength") << "no label: the id";
+
+    // A name that is no knob of that recipe, and a chain that is not one.
+    (*request.mutable_values())["warmth"] = 0.5;
+    reply.Clear();
+    ASSERT_TRUE(service.SetChainParameters(nullptr, &request, &reply).ok());
+    EXPECT_FALSE(reply.ok());
+    EXPECT_NE(reply.error_message().find("warmth"), std::string::npos);
+    request.set_chain_json("not json");
+    reply.Clear();
+    ASSERT_TRUE(service.SetChainParameters(nullptr, &request, &reply).ok());
+    EXPECT_FALSE(reply.ok());
+}
+
+// CAP-1b: the packaged recipes have knobs, and at their defaults each gives
+// exactly the values the recipe shipped with before it had any (the files
+// keep those values in `params` and `merge`).
+TEST_F(RecipeStoreTest, ThePackagedRecipesHaveKnobsWhoseDefaultsGiveTheShippedValues)
+{
+    using namespace MediaDedup::Adjustments;
+    std::map<std::string, std::vector<std::string>> expected = {
+        {"Mono, red filter", {"strength", "tone"}},
+        {"Soft contrast", {"contrast", "colour"}},
+        {"Warm vignette", {"warmth", "vignette"}},
+        {"Cine Tungsten 800", {"halation", "tint", "grain", "vignette"}},
+    };
+    int seen = 0;
+    for (const auto &file : fs::directory_iterator(VURIO_RECIPE_ASSETS_DIR))
+    {
+        if (file.path().extension() != ".json")
+            continue;
+        std::ifstream in(file.path());
+        const json parsed = json::parse(in);
+        std::vector<RecipeStore::FileEntry> entries;
+        std::string error;
+        ASSERT_TRUE(RecipeStore::fileEntries(parsed, entries, error)) << error;
+        for (const auto &entry : entries)
+        {
+            ASSERT_TRUE(entry.error.empty()) << entry.name << ": " << entry.error;
+            ASSERT_TRUE(expected.count(entry.name)) << entry.name;
+            ++seen;
+            std::vector<std::string> ids;
+            for (const auto &p : Drivers::parameters(entry.chain))
+                ids.push_back(p["id"].get<std::string>());
+            std::sort(ids.begin(), ids.end());
+            std::vector<std::string> want = expected[entry.name];
+            std::sort(want.begin(), want.end());
+            EXPECT_EQ(ids, want) << entry.name;
+            ASSERT_TRUE(Drivers::validateParameters(entry.chain, error)) << entry.name << ": " << error;
+
+            // Every knob at its default: nothing a knob drives moves.
+            std::map<std::string, double> defaults;
+            for (const auto &p : Drivers::parameters(entry.chain))
+                defaults[p["id"].get<std::string>()] = p["default"].get<double>();
+            json moved = entry.chain;
+            int changed = 0;
+            ASSERT_TRUE(Drivers::setParameters(moved, defaults, ToolRegistry::instance(), nullptr, error, &changed)) << error;
+            EXPECT_GT(changed, 0);
+            const auto same = [&](const json &before, const json &after, const std::string &where) {
+                if (!before.contains("drivers"))
+                    return;
+                for (const auto &[target, driver] : before["drivers"].items())
+                {
+                    if (!driver.contains("param"))
+                        continue;
+                    double was = 1.0, now = 1.0; // a strength left out is 1
+                    if (target == "strength")
+                    {
+                        const bool lane = before.contains("steps");
+                        const json &b = lane ? before.value("merge", json::object()) : before;
+                        const json &a = lane ? after.value("merge", json::object()) : after;
+                        was = b.value("strength", 1.0);
+                        now = a.value("strength", 1.0);
+                    }
+                    else
+                    {
+                        ASSERT_TRUE(before["params"].contains(target)) << where << ": the file does not say what " << target << " shipped as";
+                        was = before["params"][target].get<double>();
+                        now = after["params"][target].get<double>();
+                    }
+                    EXPECT_NEAR(now, was, 1e-6) << entry.name << " " << where << " " << target;
+                }
+            };
+            for (size_t i = 0; i < entry.chain.size(); ++i)
+            {
+                same(entry.chain[i], moved[i], entry.chain[i].value("tool", std::string("?")));
+                if (!entry.chain[i].contains("lanes"))
+                    continue;
+                for (size_t l = 0; l < entry.chain[i]["lanes"].size(); ++l)
+                {
+                    const json &lane = entry.chain[i]["lanes"][l];
+                    same(lane, moved[i]["lanes"][l], "branch " + lane.value("name", std::string("?")));
+                    for (size_t st = 0; st < lane["steps"].size(); ++st)
+                        same(lane["steps"][st], moved[i]["lanes"][l]["steps"][st], "branch step");
+                }
+            }
+        }
+    }
+    EXPECT_EQ(seen, 4);
+}
+
+// CAP-1b on real photographs, the packaged recipes: each knob at each end
+// must change the render. Same folders as the live test above.
+TEST_F(RecipeStoreTest, LiveEveryKnobOfEveryPackagedRecipeChangesTheRender)
+{
+    using namespace MediaDedup::Adjustments;
+    const char *photos_env = std::getenv("VURIO_PARAM_PHOTOS");
+    const char *out_env = std::getenv("VURIO_PARAM_OUT");
+    if (!photos_env || !out_env)
+        GTEST_SKIP() << "set VURIO_PARAM_PHOTOS to a folder of COPIES of photographs and VURIO_PARAM_OUT to a folder";
+    std::vector<fs::path> photos;
+    for (const auto &entry : fs::directory_iterator(photos_env))
+        if (entry.is_regular_file() && entry.path().extension() == ".jpg")
+            photos.push_back(entry.path());
+    std::sort(photos.begin(), photos.end());
+    if (photos.size() > 2)
+        photos = {photos.front(), photos.back()};
+    ASSERT_FALSE(photos.empty());
+
+    FilesService files(*db_, nullptr);
+    ASSERT_TRUE(files.registerMediaLocation(photos_env));
+    const std::string key = FilesService::makeMediaLocationKey(photos_env);
+    SignalService::instance().configure(
+        [](const std::string &path, int max_side, Size &base_full) {
+            cv::Mat full = ChainEngine::decodeBgr8(path, 0);
+            base_full = Size{static_cast<double>(full.cols), static_cast<double>(full.rows)};
+            return ChainEngine::decodeBgr8(path, max_side);
+        },
+        [](const std::string &) { return SceneSignals::Exposure{}; });
+    Exporter::instance().configure(
+        Exporter::Defaults{"jpeg", 92}, [](const std::string &path) { return ChainEngine::decodeBgr8(path, 0); },
+        [](const std::string &, bool, const std::string &) {});
+    auto &store = RecipeStore::instance();
+    ASSERT_EQ(store.seedBuiltins(), 4);
+
+    std::cout << std::fixed << std::setprecision(2);
+    for (const auto &photo : photos)
+    {
+        ScannedFileRow row;
+        row.file_path = photo.string();
+        row.relative_path = photo.filename().string();
+        row.file_name = photo.filename().string();
+        row.file_metadata = R"({"sizeBytes":1,"createdAt":1,"modifiedAt":1})";
+        row.location_key = key;
+        row.processed = 2;
+        ASSERT_TRUE(ScannedFilesOps::upsert(*db_, row));
+        const auto render = [&](const RecipeRow &recipe, const std::map<std::string, double> &values, const std::string &name) {
+            cv::Mat out;
+            auto applied = store.apply(photo.string(), recipe.id, RecipeStore::ApplyMode::Replace, 0, values);
+            EXPECT_EQ(applied.outcome, AdjustmentStore::Outcome::Ok) << applied.error;
+            AdjustmentDocument doc;
+            std::string error;
+            if (!AdjustmentDocument::parse(AdjustmentStore::instance().documentJsonFor(photo.string()), doc, error))
+                return out;
+            RenderPlan plan;
+            if (!doc.compile(ToolRegistry::instance(), plan, error))
+                return out;
+            ExportRequest request;
+            request.file_path = photo.string();
+            request.folder = out_env;
+            request.format = "jpeg";
+            request.max_side = 1200;
+            request.name_suffix = name;
+            request.overwrite = true;
+            const ExportResult result = Exporter::instance().run(request, plan);
+            EXPECT_EQ(result.outcome, ExportResult::Outcome::Ok) << result.error;
+            return cv::imread(result.written_path, cv::IMREAD_COLOR);
+        };
+        for (const RecipeRow &recipe : store.list())
+        {
+            std::string tag = recipe.name;
+            for (char &c : tag)
+                if (!std::isalnum(static_cast<unsigned char>(c)))
+                    c = '_';
+            const cv::Mat base = render(recipe, {}, tag + "-default");
+            ASSERT_FALSE(base.empty()) << recipe.name;
+            for (const auto &p : Drivers::parameters(json::parse(recipe.chain)))
+            {
+                const std::string id = p["id"].get<std::string>();
+                for (const char *end : {"min", "max"})
+                {
+                    const double v = p[end].get<double>();
+                    if (std::abs(v - p["default"].get<double>()) < 1e-9)
+                        continue; // the default is this end
+                    const cv::Mat moved = render(recipe, {{id, v}}, tag + "-" + id + "-" + end);
+                    ASSERT_EQ(moved.size(), base.size());
+                    cv::Mat diff;
+                    cv::absdiff(base, moved, diff);
+                    const cv::Scalar m = cv::mean(diff);
+                    const double change = (m[0] + m[1] + m[2]) / 3.0;
+                    std::cout << "KNOB " << photo.filename().string() << " | " << recipe.name << " | " << id << " " << end
+                              << " | mean change " << change << " of 255\n";
+                    EXPECT_GT(change, 0.3) << recipe.name << " " << id << " " << end << " on " << photo.filename().string();
+                }
+            }
+        }
+    }
+    Exporter::instance().reset();
+    SignalService::instance().reset();
 }

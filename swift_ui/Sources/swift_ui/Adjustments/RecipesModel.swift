@@ -262,6 +262,25 @@ final class RecipesModel: ObservableObject {
         }
     }
 
+    /// CAP-1b: the chain with the knobs of one applied recipe moved to
+    /// `values` and everything that follows them written. Nothing is saved.
+    func setChainParameters(chainJSON: String, groupID: String, values: [String: Double]) async
+        -> (chain: ChainDocument?, error: String) {
+        guard let client = VurioGrpcClient.shared.recipes else { return (nil, "Not connected") }
+        do {
+            let r = try await client.setChainParameters(Vurio_Dedup_SetChainParametersRequest.with {
+                $0.chainJson = chainJSON
+                $0.groupID = groupID
+                $0.values = values
+            })
+            guard r.ok else { return (nil, r.errorMessage) }
+            guard let chain = ChainDocument.parseChainText(r.chainJson) else { return (nil, "The server returned no chain") }
+            return (chain, "")
+        } catch {
+            return (nil, Self.message(error))
+        }
+    }
+
     /// Apply onto a photo; returns the commit response (revision, history).
     func apply(_ recipeID: String, to filePath: String, mode: String, index: Int) async -> Vurio_Dedup_SetAdjustmentsResponse? {
         guard let client = VurioGrpcClient.shared.recipes else { return nil }

@@ -4652,6 +4652,11 @@ internal protocol Vurio_Dedup_RecipesServiceClientProtocol: GRPCClient {
     _ request: Vurio_Dedup_ResolveDriversRequest,
     callOptions: CallOptions?
   ) -> UnaryCall<Vurio_Dedup_ResolveDriversRequest, Vurio_Dedup_ResolveDriversResponse>
+
+  func setChainParameters(
+    _ request: Vurio_Dedup_SetChainParametersRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_SetChainParametersRequest, Vurio_Dedup_SetChainParametersResponse>
 }
 
 extension Vurio_Dedup_RecipesServiceClientProtocol {
@@ -4908,6 +4913,28 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
       interceptors: self.interceptors?.makeResolveDriversInterceptors() ?? []
     )
   }
+
+  /// CAP-1b: moves the knobs of one applied recipe. The values are written
+  /// into the drivers that follow those parameters and the values the
+  /// drivers give are written into their steps; nothing else in the chain
+  /// changes and nothing is saved. The answer also lists the recipe's
+  /// parameters as they now stand; with no `values` it only lists them.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to SetChainParameters.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func setChainParameters(
+    _ request: Vurio_Dedup_SetChainParametersRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_SetChainParametersRequest, Vurio_Dedup_SetChainParametersResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.setChainParameters.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetChainParametersInterceptors() ?? []
+    )
+  }
 }
 
 @available(*, deprecated)
@@ -5042,6 +5069,11 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncClientProtocol: GRPCClient {
     _ request: Vurio_Dedup_ResolveDriversRequest,
     callOptions: CallOptions?
   ) -> GRPCAsyncUnaryCall<Vurio_Dedup_ResolveDriversRequest, Vurio_Dedup_ResolveDriversResponse>
+
+  func makeSetChainParametersCall(
+    _ request: Vurio_Dedup_SetChainParametersRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_SetChainParametersRequest, Vurio_Dedup_SetChainParametersResponse>
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -5209,6 +5241,18 @@ extension Vurio_Dedup_RecipesServiceAsyncClientProtocol {
       interceptors: self.interceptors?.makeResolveDriversInterceptors() ?? []
     )
   }
+
+  internal func makeSetChainParametersCall(
+    _ request: Vurio_Dedup_SetChainParametersRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_SetChainParametersRequest, Vurio_Dedup_SetChainParametersResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.setChainParameters.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetChainParametersInterceptors() ?? []
+    )
+  }
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -5368,6 +5412,18 @@ extension Vurio_Dedup_RecipesServiceAsyncClientProtocol {
       interceptors: self.interceptors?.makeResolveDriversInterceptors() ?? []
     )
   }
+
+  internal func setChainParameters(
+    _ request: Vurio_Dedup_SetChainParametersRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_SetChainParametersResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.setChainParameters.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetChainParametersInterceptors() ?? []
+    )
+  }
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -5427,6 +5483,9 @@ internal protocol Vurio_Dedup_RecipesServiceClientInterceptorFactoryProtocol: Se
 
   /// - Returns: Interceptors to use when invoking 'resolveDrivers'.
   func makeResolveDriversInterceptors() -> [ClientInterceptor<Vurio_Dedup_ResolveDriversRequest, Vurio_Dedup_ResolveDriversResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'setChainParameters'.
+  func makeSetChainParametersInterceptors() -> [ClientInterceptor<Vurio_Dedup_SetChainParametersRequest, Vurio_Dedup_SetChainParametersResponse>]
 }
 
 internal enum Vurio_Dedup_RecipesServiceClientMetadata {
@@ -5447,6 +5506,7 @@ internal enum Vurio_Dedup_RecipesServiceClientMetadata {
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.importRecipes,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.getSceneSignals,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.resolveDrivers,
+      Vurio_Dedup_RecipesServiceClientMetadata.Methods.setChainParameters,
     ]
   )
 
@@ -5526,6 +5586,12 @@ internal enum Vurio_Dedup_RecipesServiceClientMetadata {
     internal static let resolveDrivers = GRPCMethodDescriptor(
       name: "ResolveDrivers",
       path: "/vurio.dedup.RecipesService/ResolveDrivers",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setChainParameters = GRPCMethodDescriptor(
+      name: "SetChainParameters",
+      path: "/vurio.dedup.RecipesService/SetChainParameters",
       type: GRPCCallType.unary
     )
   }
@@ -9454,6 +9520,13 @@ internal protocol Vurio_Dedup_RecipesServiceProvider: CallHandlerProvider {
   /// and branch with a condition is switched on or off by the condition's
   /// answer. Nothing is saved.
   func resolveDrivers(request: Vurio_Dedup_ResolveDriversRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ResolveDriversResponse>
+
+  /// CAP-1b: moves the knobs of one applied recipe. The values are written
+  /// into the drivers that follow those parameters and the values the
+  /// drivers give are written into their steps; nothing else in the chain
+  /// changes and nothing is saved. The answer also lists the recipe's
+  /// parameters as they now stand; with no `values` it only lists them.
+  func setChainParameters(request: Vurio_Dedup_SetChainParametersRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetChainParametersResponse>
 }
 
 extension Vurio_Dedup_RecipesServiceProvider {
@@ -9585,6 +9658,15 @@ extension Vurio_Dedup_RecipesServiceProvider {
         userFunction: self.resolveDrivers(request:context:)
       )
 
+    case "SetChainParameters":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_SetChainParametersRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_SetChainParametersResponse>(),
+        interceptors: self.interceptors?.makeSetChainParametersInterceptors() ?? [],
+        userFunction: self.setChainParameters(request:context:)
+      )
+
     default:
       return nil
     }
@@ -9697,6 +9779,16 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncProvider: CallHandlerProvider, 
     request: Vurio_Dedup_ResolveDriversRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_ResolveDriversResponse
+
+  /// CAP-1b: moves the knobs of one applied recipe. The values are written
+  /// into the drivers that follow those parameters and the values the
+  /// drivers give are written into their steps; nothing else in the chain
+  /// changes and nothing is saved. The answer also lists the recipe's
+  /// parameters as they now stand; with no `values` it only lists them.
+  func setChainParameters(
+    request: Vurio_Dedup_SetChainParametersRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_SetChainParametersResponse
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -9835,6 +9927,15 @@ extension Vurio_Dedup_RecipesServiceAsyncProvider {
         wrapping: { try await self.resolveDrivers(request: $0, context: $1) }
       )
 
+    case "SetChainParameters":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_SetChainParametersRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_SetChainParametersResponse>(),
+        interceptors: self.interceptors?.makeSetChainParametersInterceptors() ?? [],
+        wrapping: { try await self.setChainParameters(request: $0, context: $1) }
+      )
+
     default:
       return nil
     }
@@ -9894,6 +9995,10 @@ internal protocol Vurio_Dedup_RecipesServiceServerInterceptorFactoryProtocol: Se
   /// - Returns: Interceptors to use when handling 'resolveDrivers'.
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeResolveDriversInterceptors() -> [ServerInterceptor<Vurio_Dedup_ResolveDriversRequest, Vurio_Dedup_ResolveDriversResponse>]
+
+  /// - Returns: Interceptors to use when handling 'setChainParameters'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeSetChainParametersInterceptors() -> [ServerInterceptor<Vurio_Dedup_SetChainParametersRequest, Vurio_Dedup_SetChainParametersResponse>]
 }
 
 internal enum Vurio_Dedup_RecipesServiceServerMetadata {
@@ -9914,6 +10019,7 @@ internal enum Vurio_Dedup_RecipesServiceServerMetadata {
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.importRecipes,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.getSceneSignals,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.resolveDrivers,
+      Vurio_Dedup_RecipesServiceServerMetadata.Methods.setChainParameters,
     ]
   )
 
@@ -9993,6 +10099,12 @@ internal enum Vurio_Dedup_RecipesServiceServerMetadata {
     internal static let resolveDrivers = GRPCMethodDescriptor(
       name: "ResolveDrivers",
       path: "/vurio.dedup.RecipesService/ResolveDrivers",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setChainParameters = GRPCMethodDescriptor(
+      name: "SetChainParameters",
+      path: "/vurio.dedup.RecipesService/SetChainParameters",
       type: GRPCCallType.unary
     )
   }

@@ -157,9 +157,33 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
     - *The app's condition list shows the new values; a time inserts as
       `source.capture_time.getHours()`.*
   - *CAP-1b, the language:*
-    - *Recipe parameters: a recipe exposes a few named knobs ("strength",
-      "warmth") that its steps read, making it a function, not a fixed
-      program.*
+    - *Recipe parameters, built 2026-12-25 (uncommitted; spec
+      `todo_pipeline_spec.md` §5d): a pipeline lists up to 8 parameters
+      (`id`, `label`, `min`, `max`, `default`) and a step's value follows
+      one through a driver (`{"param": id, "points": …}`), as it would a
+      scene signal. `ApplyRecipe` takes values; `SetChainParameters`
+      moves a knob of an applied recipe afterwards. The app shows an
+      applied recipe's knobs as sliders when its row is selected. A new
+      requirement name, `spec.parameters`, lets a build without them
+      refuse such a recipe. Example:
+      `spec/pipeline/v1/examples/parametric_print.vurio-pipeline.json`.*
+    - *Tried on six of the owner's exported photographs (copies), each
+      rendered at the defaults and with each of the five knobs at both
+      ends: every render moved the way its knob says (`VURIO_PARAM_PHOTOS`
+      live test in `test_recipes.cpp`). The sliders in the app have not
+      been run.*
+    - *The four packaged recipes have knobs (2026-12-25, uncommitted):
+      Mono (Strength, Tone), Soft contrast (Contrast, Colour), Warm
+      vignette (Warmth, Vignette), Cine Tungsten 800 (Halation, Tint,
+      Grain, Vignette). Their defaults give the values they shipped with.
+      Every knob at each end changed the render on two of the owner's
+      photographs (copies). The ranges and curves are a first guess, not
+      tuned by eye.*
+    - *Not built for parameters: a condition that reads one
+      (`params.warmth > 0`), making or editing parameters in the app
+      (they come from a pipeline file), setting knobs in the recipe
+      browser before applying, and a mark on a step's slider that says it
+      follows a knob.*
     - *Computed values: a parameter given as a CEL expression returning a
       number (deferred at SPEC-1 in favour of drivers; the driver editor
       cannot show an arbitrary expression).*

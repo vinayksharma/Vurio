@@ -255,3 +255,177 @@ TEST(DriversTest, ResolveWritesValuesAndLeavesTheRevisionToThem)
     EXPECT_NE(Drivers::canonical(night), "");
     EXPECT_EQ(Drivers::canonical(night), Drivers::canonical(day)) << "the same drivers whatever they resolved to";
 }
+
+// ---- CAP-1b: a driver that follows a recipe parameter -------------------
+
+namespace
+{
+    // A value of `tool` that follows parameter `id`, declared 0..1.
+    json follows(const std::string &id, double def, json points, json extra = json::object())
+    {
+        json d = {{"param", id}, {"points", points}, {"declaration", {{"label", "Knob"}, {"min", 0}, {"max", 1}, {"default", def}}}};
+        d.update(extra);
+        return d;
+    }
+    json grain(json driver, const std::string &group = "")
+    {
+        json n = {{"id", "g" + group}, {"tool", "grain"}, {"params", {{"version", 1}, {"amount", 0.1}}}, {"drivers", {{"amount", driver}}}};
+        if (!group.empty())
+            n["group"] = {{"id", group}, {"name", "Recipe"}};
+        return n;
+    }
+}
+
+TEST(RecipeParametersTest, ADriverFollowsItsParameterAtTheDefaultOrTheValue)
+{
+    const SceneSignals none;
+    double v = -1;
+    // The default until a value is set; linear between the points.
+    ASSERT_TRUE(Drivers::evaluate(follows("strength", 0.5, {{0, 0.0}, {1, 0.6}}), none, v));
+    EXPECT_NEAR(v, 0.3, 1e-9);
+    ASSERT_TRUE(Drivers::evaluate(follows("strength", 0.5, {{0, 0.0}, {1, 0.6}}, {{"value", 1.0}}), none, v));
+    EXPECT_NEAR(v, 0.6, 1e-9);
+    // Without its declaration it has nothing to read.
+    EXPECT_FALSE(Drivers::evaluate(json{{"param", "strength"}, {"points", {{0, 0.0}, {1, 0.6}}}}, none, v));
+
+    json chain = json::array({grain(follows("strength", 0.5, {{0, 0.0}, {1, 0.6}}))});
+    std::string error;
+    ASSERT_TRUE(Drivers::validate(chain, reg(), error)) << error;
+    EXPECT_EQ(Drivers::resolve(chain, none, reg()), 1);
+    EXPECT_NEAR(chain[0]["params"]["amount"].get<double>(), 0.3, 1e-9);
+}
+
+TEST(RecipeParametersTest, ValidationNamesWhatIsWrongWithAParameter)
+{
+    std::string error;
+    const auto refused = [&](json driver, const std::string &needle) {
+        error.clear();
+        const json chain = json::array({grain(driver)});
+        EXPECT_FALSE(Drivers::validate(chain, reg(), error)) << driver.dump();
+        EXPECT_NE(error.find(needle), std::string::npos) << error;
+    };
+    refused(json{{"param", "strength"}, {"points", {{0, 0.0}}}}, "not declared");
+    refused(follows("Strength", 0.5, {{0, 0.0}}), "lower-case");
+    refused(follows("strength", 0.5, {{0, 0.0}}, {{"signal", "noise"}}), "not both");
+    refused(follows("strength", 2.0, {{0, 0.0}}), "default is outside");
+    refused(follows("strength", 0.5, {{0, 0.0}}, {{"value", 3.0}}), "outside its limits");
+    refused(follows("strength", 0.5, {{0, 0.0}, {1, 7.0}}), "outside the limits of what it drives");
+    json flat = follows("strength", 0.5, {{0, 0.0}});
+    flat["declaration"]["max"] = 0;
+    flat["declaration"]["default"] = 0;
+    refused(flat, "min must be below max");
+}
+
+TEST(RecipeParametersTest, MovingAKnobWritesOnlyWhatFollowsItInItsOwnRecipe)
+{
+    // Two applications of recipes that both have "strength", and a step
+    // that follows a signal.
+    json chain = json::array({grain(follows("strength", 0.5, {{0, 0.0}, {1, 0.6}}), "aaa"),
+                              grain(follows("strength", 0.5, {{0, 0.0}, {1, 0.6}}), "bbb"),
+                              {{"id", "s"},
+                               {"tool", "grain"},
+                               {"params", {{"version", 1}, {"amount", 0.11}}},
+                               {"drivers", {{"amount", {{"signal", "noise"}, {"points", {{0, 0.0}, {1, 1.0}}}}}}}}});
+    std::string error;
+    int changed = 0;
+    const std::string a = "aaa";
+    ASSERT_TRUE(Drivers::setParameters(chain, {{"strength", 1.0}}, reg(), &a, error, &changed)) << error;
+    EXPECT_EQ(changed, 1);
+    EXPECT_NEAR(chain[0]["params"]["amount"].get<double>(), 0.6, 1e-9);
+    EXPECT_NEAR(chain[0]["drivers"]["amount"]["value"].get<double>(), 1.0, 1e-9);
+    EXPECT_NEAR(chain[1]["params"]["amount"].get<double>(), 0.1, 1e-9) << "the other recipe's knob did not move";
+    EXPECT_FALSE(chain[1]["drivers"]["amount"].contains("value"));
+    EXPECT_NEAR(chain[2]["params"]["amount"].get<double>(), 0.11, 1e-9) << "a signal's value is not touched";
+
+    // Held within the limits; a name that is no knob there is refused.
+    ASSERT_TRUE(Drivers::setParameters(chain, {{"strength", 9.0}}, reg(), &a, error, &changed)) << error;
+    EXPECT_NEAR(chain[0]["drivers"]["amount"]["value"].get<double>(), 1.0, 1e-9);
+    EXPECT_FALSE(Drivers::setParameters(chain, {{"warmth", 0.5}}, reg(), &a, error));
+    EXPECT_NE(error.find("warmth"), std::string::npos);
+    const std::string ungrouped;
+    EXPECT_FALSE(Drivers::setParameters(chain, {{"strength", 0.2}}, reg(), &ungrouped, error))
+        << "no step outside a recipe follows it";
+
+    // What each recipe's knobs are, and where they stand.
+    const json of_a = Drivers::parameters(chain, &a);
+    ASSERT_EQ(of_a.size(), 1u);
+    EXPECT_EQ(of_a[0]["id"], "strength");
+    EXPECT_EQ(of_a[0]["label"], "Knob");
+    EXPECT_NEAR(of_a[0]["value"].get<double>(), 1.0, 1e-9);
+    const std::string b = "bbb";
+    EXPECT_NEAR(Drivers::parameters(chain, &b)[0]["value"].get<double>(), 0.5, 1e-9);
+    EXPECT_EQ(Drivers::parameters(chain, nullptr).size(), 1u) << "one id is listed once";
+
+    // A knob inside a branch belongs to the recipe of the split it is in.
+    json split = {{"id", "sp"},
+                  {"tool", "split"},
+                  {"group", {{"id", "ccc"}, {"name", "R"}}},
+                  {"lanes", json::array({json{{"id", "l1"},
+                                              {"drivers", {{"strength", follows("mix", 1.0, {{0, 0.0}, {1, 1.0}})}}},
+                                              {"steps", json::array({grain(follows("mix", 1.0, {{0, 0.0}, {1, 0.4}}))})}}})}};
+    json nested = json::array({split});
+    const std::string c = "ccc";
+    ASSERT_TRUE(Drivers::setParameters(nested, {{"mix", 0.5}}, reg(), &c, error, &changed)) << error;
+    EXPECT_EQ(changed, 2);
+    EXPECT_NEAR(nested[0]["lanes"][0]["merge"]["strength"].get<double>(), 0.5, 1e-9);
+    EXPECT_NEAR(nested[0]["lanes"][0]["steps"][0]["params"]["amount"].get<double>(), 0.2, 1e-9);
+}
+
+TEST(RecipeParametersTest, AFileListsParametersOnceAndTheChainCarriesThem)
+{
+    const json declared = json::array({json{{"id", "strength"}, {"label", "Strength"}, {"min", 0}, {"max", 1}, {"default", 0.25}}});
+    const json named = {{"param", "strength"}, {"points", {{0, 0.0}, {1, 0.6}}}};
+    json chain = json::array({grain(named), grain(named)});
+    std::string error;
+    ASSERT_TRUE(Drivers::inlineParameters(chain, declared, error)) << error;
+    ASSERT_TRUE(Drivers::validate(chain, reg(), error)) << error;
+    ASSERT_TRUE(Drivers::validateParameters(chain, error)) << error;
+    EXPECT_EQ(chain[1]["drivers"]["amount"]["declaration"]["label"], "Strength");
+
+    // And back: the same list, the drivers only naming it.
+    json back = chain;
+    EXPECT_EQ(Drivers::hoistParameters(back).dump(), declared.dump());
+    EXPECT_EQ(back[0]["drivers"]["amount"].dump(), named.dump());
+    EXPECT_TRUE(Drivers::hoistParameters(back).empty()) << "nothing left to take out";
+
+    // Refused: a name the list does not have, a parameter nothing follows,
+    // one declared twice, a malformed one.
+    json undeclared = json::array({grain(json{{"param", "warmth"}, {"points", {{0, 0.0}}}})});
+    EXPECT_FALSE(Drivers::inlineParameters(undeclared, declared, error));
+    EXPECT_NE(error.find("warmth"), std::string::npos);
+    json none = json::array({json{{"tool", "grain"}, {"params", {{"version", 1}}}}});
+    EXPECT_FALSE(Drivers::inlineParameters(none, declared, error));
+    EXPECT_NE(error.find("not used"), std::string::npos);
+    json twice = declared;
+    twice.push_back(declared[0]);
+    json again = json::array({grain(named)});
+    EXPECT_FALSE(Drivers::inlineParameters(again, twice, error));
+    EXPECT_NE(error.find("twice"), std::string::npos);
+    EXPECT_FALSE(Drivers::inlineParameters(again, json::array({json{{"id", "strength"}, {"min", 0}}}), error));
+    // A chain with no parameters and a file with no list: nothing to do.
+    EXPECT_TRUE(Drivers::inlineParameters(none, json(), error)) << error;
+
+    // One id is one parameter throughout a recipe.
+    json clash = json::array({grain(follows("strength", 0.5, {{0, 0.0}})), grain(follows("strength", 0.7, {{0, 0.0}}))});
+    EXPECT_FALSE(Drivers::validateParameters(clash, error));
+    EXPECT_NE(error.find("two different default"), std::string::npos);
+}
+
+TEST(RecipeParametersTest, ARecipeIsItsKnobsAndTheirDefaultsNotWhereTheyStand)
+{
+    const json a = json::array({grain(follows("strength", 0.5, {{0, 0.0}, {1, 0.6}}))});
+    json moved = a;
+    moved[0]["drivers"]["amount"]["value"] = 0.9;
+    moved[0]["drivers"]["amount"]["declaration"]["label"] = "Other words";
+    EXPECT_EQ(Drivers::canonical(a), Drivers::canonical(moved));
+    json other_default = json::array({grain(follows("strength", 0.6, {{0, 0.0}, {1, 0.6}}))});
+    EXPECT_NE(Drivers::canonical(a), Drivers::canonical(other_default));
+    json other_name = json::array({grain(follows("power", 0.5, {{0, 0.0}, {1, 0.6}}))});
+    EXPECT_NE(Drivers::canonical(a), Drivers::canonical(other_name));
+    EXPECT_TRUE(Drivers::hasAny(a));
+
+    // Saved as a recipe, the value a knob was left at is its default.
+    Drivers::valuesToDefaults(moved);
+    EXPECT_FALSE(moved[0]["drivers"]["amount"].contains("value"));
+    EXPECT_NEAR(moved[0]["drivers"]["amount"]["declaration"]["default"].get<double>(), 0.9, 1e-9);
+}

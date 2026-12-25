@@ -966,6 +966,20 @@ private struct GroupInspector: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             VStack(alignment: .leading, spacing: 8) {
+                // CAP-1b: the recipe's own knobs. Each moves every value
+                // of its steps that follows it.
+                ForEach(model.knobs(for: group)) { knob in
+                    ParamSlider(label: knob.label,
+                                value: Binding(get: { model.knobValue(knob, in: group) },
+                                               set: { model.setKnob(knob, in: group, to: $0, interactive: true) }),
+                                range: knob.range, step: knob.step, defaultValue: knob.defaultValue,
+                                onEditing: { editing in
+                                    if !editing {
+                                        model.setKnob(knob, in: group, to: model.knobValue(knob, in: group), interactive: false)
+                                    }
+                                })
+                        .help(knob.description.isEmpty ? "Changes the recipe's steps that follow \(knob.label)" : knob.description)
+                }
                 Text(steps)
                     .font(.system(size: 11))
                     .foregroundColor(Theme.textSecondary)

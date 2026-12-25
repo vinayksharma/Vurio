@@ -1188,6 +1188,65 @@ final class AdjustmentsViewModel: ObservableObject {
         moveRow(at: from, before: destination)
     }
 
+    // MARK: - Recipe knobs (CAP-1b)
+
+    /// Where a knob is being dragged to, by "group/knob", until the server
+    /// has written the chain for it.
+    @Published private(set) var knobDrafts: [String: Double] = [:]
+    private var knobPending: (groupID: String, knobID: String, value: Double, commit: String?)?
+    private var knobBusy = false
+
+    /// The knobs of an applied recipe, each where it stands on this photo
+    /// (or where it is being dragged to).
+    func knobs(for group: ChainGroup) -> [RecipeKnob] { document.knobs(ofNodes: group.nodeIDs) }
+
+    func knobValue(_ knob: RecipeKnob, in group: ChainGroup) -> Double {
+        knobDrafts[group.id + "/" + knob.id] ?? knob.value
+    }
+
+    /// Move a recipe's knob. The server writes every value that follows it;
+    /// the newest position wins while one is on its way. `interactive`
+    /// (mid-drag) previews only; the end of the gesture commits.
+    func setKnob(_ knob: RecipeKnob, in group: ChainGroup, to value: Double, interactive: Bool) {
+        let clamped = min(max(value, knob.min), knob.max)
+        knobDrafts[group.id + "/" + knob.id] = clamped
+        knobPending = (group.id, knob.id, clamped, interactive ? nil : "\(group.name): \(knob.label)")
+        guard !knobBusy else { return }
+        knobBusy = true
+        Task { await sendKnobs() }
+    }
+
+    private func sendKnobs() async {
+        defer { knobBusy = false }
+        while let next = knobPending {
+            knobPending = nil
+            let path = filePath
+            let result = await RecipesModel.shared.setChainParameters(
+                chainJSON: currentDocument().serialize(), groupID: next.groupID, values: [next.knobID: next.value])
+            guard filePath == path else {
+                knobDrafts = [:]
+                knobPending = nil
+                return
+            }
+            guard let chain = result.chain, chain.nodes.count == document.nodes.count else {
+                knobDrafts = [:]
+                lastError = result.error
+                MessageCenter.shared.post("The recipe's \(next.knobID) could not be changed: \(result.error)")
+                continue
+            }
+            document.nodes = chain.nodes
+            rebuildTools()
+            // The server moved these values, not a hand: they keep following.
+            driverBaseline = editedDocument()
+            if knobPending == nil { knobDrafts = [:] }
+            requestPreview()
+            if let label = next.commit {
+                noteEdit()
+                scheduleCommit(label: label)
+            }
+        }
+    }
+
     // MARK: - Recipe groups
 
     /// The trunk index a drop before visible row `index` lands at: before

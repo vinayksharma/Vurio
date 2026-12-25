@@ -568,7 +568,10 @@ TEST(ApiSpecTest, WhatTheServerWritesConformsToTheSchemas)
         if (entry.path().extension() == ".json")
             files.push_back(entry.path().string());
     files.push_back(std::string(VURIO_SPEC_DIR) + "/pipeline/v1/examples/adaptive_develop.vurio-pipeline.json");
-    ASSERT_GE(files.size(), 5u);
+    // CAP-1b: a pipeline with parameters; its chain carries each
+    // parameter's declaration in the drivers that follow it.
+    files.push_back(std::string(VURIO_SPEC_DIR) + "/pipeline/v1/examples/parametric_print.vurio-pipeline.json");
+    ASSERT_GE(files.size(), 6u);
     for (const auto &path : files)
     {
         const ojson file = parseFile(path);

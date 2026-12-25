@@ -29,7 +29,8 @@
       "ExportRecipes": "RecipeIdsRequest -> RecipesFile",
       "ImportRecipes": "ImportRecipesRequest -> ImportRecipesResult",
       "GetSceneSignals": "SceneSignalsRequest -> SceneSignalsResponse",
-      "ResolveDrivers": "ResolveDriversRequest -> ResolveDriversResponse"
+      "ResolveDrivers": "ResolveDriversRequest -> ResolveDriversResponse",
+      "SetChainParameters": "SetChainParametersRequest -> SetChainParametersResponse"
     },
     "PreviewService": {
       "RenderPreview": "RenderPreviewRequest -> PreviewFrame",
@@ -86,6 +87,28 @@
       "4": "exif_copied: bool",
       "5": "warning: string",
       "6": "replaced: bool"
+    },
+    "RecipeParameter": {
+      "1": "id: string",
+      "2": "label: string",
+      "3": "min: double",
+      "4": "max: double",
+      "5": "default_value: double",
+      "6": "value: double",
+      "7": "description: string"
+    },
+    "SetChainParametersRequest": {
+      "1": "chain_json: string",
+      "2": "group_id: string",
+      "3": "values: map<string, double>",
+      "4": "whole_chain: bool"
+    },
+    "SetChainParametersResponse": {
+      "1": "ok: bool",
+      "2": "error_message: string",
+      "3": "chain_json: string",
+      "4": "resolved: int32",
+      "5": "parameters: list of RecipeParameter"
     },
     "SceneSignal": {
       "1": "id: string",
@@ -188,7 +211,8 @@
       "1": "file_path: string",
       "2": "recipe_id: string",
       "3": "mode: string",
-      "4": "index: int32"
+      "4": "index: int32",
+      "5": "parameters: map<string, double>"
     },
     "RecipeIdsRequest": {
       "1": "ids: list of string"

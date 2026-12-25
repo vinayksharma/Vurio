@@ -68,6 +68,7 @@ out of the user's folders.
 | `ImportRecipes` | [ImportRecipesRequest](#importrecipesrequest) | [ImportRecipesResult](#importrecipesresult) | Stores the recipes in a pipeline file's text and reports what became of each. |
 | `GetSceneSignals` | [SceneSignalsRequest](#scenesignalsrequest) | [SceneSignalsResponse](#scenesignalsresponse) | The scene signals a value may follow, with the photograph's readings. An empty `file_path` returns the list without readings. |
 | `ResolveDrivers` | [ResolveDriversRequest](#resolvedriversrequest) | [ResolveDriversResponse](#resolvedriversresponse) | Makes a chain that comes from another photograph this photograph's: every value that follows a signal is written for it, and every step and branch with a condition is switched on or off by the condition's answer. Nothing is saved. |
+| `SetChainParameters` | [SetChainParametersRequest](#setchainparametersrequest) | [SetChainParametersResponse](#setchainparametersresponse) | CAP-1b: moves the knobs of one applied recipe. The values are written into the drivers that follow those parameters and the values the drivers give are written into their steps; nothing else in the chain changes and nothing is saved. The answer also lists the recipe's parameters as they now stand; with no `values` it only lists them. |
 
 ### PreviewService
 
@@ -169,6 +170,43 @@ The file an export wrote.
 | 4 | `exif_copied` | `bool` | The source's EXIF data was copied into it. |
 | 5 | `warning` | `string` | Why EXIF was not copied, or not completely; "" otherwise. |
 | 6 | `replaced` | `bool` | An existing file of that name was replaced (ExportRequest.overwrite). |
+
+### RecipeParameter
+
+A knob a recipe exposes: its steps' values follow it (CAP-1b).
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `id` | `string` | The name the recipe's drivers use: lower-case letters, digits, "_". |
+| 2 | `label` | `string` | The name shown to the user. |
+| 3 | `min` | `double` | The lowest value. |
+| 4 | `max` | `double` | The highest value. |
+| 5 | `default_value` | `double` | The value the recipe is applied with unless another is given. |
+| 6 | `value` | `double` | Where the knob stands on this chain. |
+| 7 | `description` | `string` | What the knob does, in a sentence; may be empty. |
+
+### SetChainParametersRequest
+
+The knobs to move on a chain.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `chain_json` | `string` | The chain. JSON: [chain](../../pipeline/v1/pipeline.schema.json) (`$defs/chain`) or [document](../../pipeline/v1/pipeline.schema.json) (`$defs/document`). |
+| 2 | `group_id` | `string` | Which applied recipe: the `group.id` its top-level steps share. Empty: the steps that belong to no applied recipe. |
+| 3 | `values` | `map<string, double>` | The new values by parameter id, each held within its limits. A name that is not a parameter of that recipe refuses the request. |
+| 4 | `whole_chain` | `bool` | True: `group_id` is ignored and the whole chain is one recipe (a recipe's own chain, before it is applied). |
+
+### SetChainParametersResponse
+
+The chain with the knobs moved.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `ok` | `bool` | False: the request was refused; `error_message` says why. |
+| 2 | `error_message` | `string` | Why the request was refused; "" otherwise. |
+| 3 | `chain_json` | `string` | The chain, as a node array. JSON: [chain](../../pipeline/v1/pipeline.schema.json) (`$defs/chain`). |
+| 4 | `resolved` | `int32` | How many values were written from the parameters. |
+| 5 | `parameters` | list of [RecipeParameter](#recipeparameter) | The recipe's parameters as they now stand. |
 
 ### SceneSignal
 
@@ -362,6 +400,7 @@ A recipe to apply and where.
 | 2 | `recipe_id` | `string` | The recipe. |
 | 3 | `mode` | `string` | "replace" the photograph's chain, "append" to it, or "insert" into it at `index`. |
 | 4 | `index` | `int32` | Where to insert, counted in top-level steps from 0. |
+| 5 | `parameters` | `map<string, double>` | CAP-1b: values for the recipe's parameters, by id; one left out takes its default. A name the recipe does not have refuses the request. |
 
 ### RecipeIdsRequest
 
