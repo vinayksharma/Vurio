@@ -136,6 +136,55 @@ final class DuplicatesCoordinator: ObservableObject {
         }
     }
 
+    /// VU: eject (or restore) the photos at `paths`, any photo, not only a
+    /// duplicate. The loaded rows of both tabs follow at once.
+    func setEjected(_ isEjected: Bool, paths: [String]) {
+        guard !paths.isEmpty, !binned.isProcessing else { return }
+        Task {
+            guard let client = VurioGrpcClient.shared.duplicates else { return }
+            let verb = isEjected ? "Eject" : "Restore"
+            do {
+                let ok: Bool, failed: Int32, skipped: Int32, message: String
+                if isEjected {
+                    let res = try await client.ejectDuplicates(.with { $0.filePaths = paths })
+                    (ok, failed, skipped, message) = (res.success, res.failureCount, res.skippedUnavailable, res.errorMessage)
+                } else {
+                    let res = try await client.undoEjectDuplicates(.with { $0.filePaths = paths })
+                    (ok, failed, skipped, message) = (res.success, res.failureCount, res.skippedUnavailable, res.errorMessage)
+                }
+                guard ok else {
+                    MessageCenter.shared.post("\(verb) failed: \(message)")
+                    return
+                }
+                if failed > 0 || skipped > 0 {
+                    // Some did not move (a disconnected drive, a file in
+                    // the way): show what the server now holds.
+                    MessageCenter.shared.post("\(verb): \(failed + skipped) of \(paths.count) photos could not be moved\(message.isEmpty ? "" : " (\(message))")")
+                    await days.reloadLoadedPages()
+                    await binned.reloadLoadedPages()
+                } else {
+                    // Flip the tiles at once, then take the server's rows:
+                    // an ejected file has a new path.
+                    days.applyEjectionState(paths, isEjected: isEjected)
+                    for path in paths { markBinned(path, isEjected: isEjected) }
+                    await days.reloadLoadedPages()
+                }
+                NotificationCenter.default.post(name: .ejectedBinsChanged, object: nil)
+                await appState?.fetchStatus()
+            } catch {
+                MessageCenter.shared.post("\(verb) error: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func markBinned(_ filePath: String, isEjected: Bool) {
+        for groupIndex in binned.groups.indices {
+            if let fileIndex = binned.groups[groupIndex].group?.files.firstIndex(where: { $0.filePath == filePath }) {
+                binned.groups[groupIndex].group?.files[fileIndex].isEjected = isEjected
+            }
+        }
+    }
+
     /// Prompt for the file's new on-disk location, then ask the server to
     /// remap it. The server infers the registered media-location root from the
     /// chosen file, so the user only points at the moved file itself.
@@ -161,11 +210,7 @@ final class DuplicatesCoordinator: ObservableObject {
     /// calls; it broadcasts each change so the loaded rows here stay in sync
     /// without a reload.
     private func viewerChangedEjectState(filePath: String, isEjected: Bool) {
-        for groupIndex in binned.groups.indices {
-            if let fileIndex = binned.groups[groupIndex].group?.files.firstIndex(where: { $0.filePath == filePath }) {
-                binned.groups[groupIndex].group?.files[fileIndex].isEjected = isEjected
-            }
-        }
+        markBinned(filePath, isEjected: isEjected)
         days.applyEjectionState([filePath], isEjected: isEjected)
         // Bin rescan not needed here: the viewer's own eject path posts
         // .ejectedBinsChanged, which AppState observes.

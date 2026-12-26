@@ -129,7 +129,11 @@ final class ViewerViewModel: ObservableObject {
     /// retry instead. Cancellation (the viewer was closed mid-load) does not
     /// set it: nobody is left looking at that state.
     @Published private(set) var loadFailed = false
-    @Published private(set) var isEjectBusy = false
+    /// Photos being restored; their tiles show progress.
+    @Published private(set) var restoringIDs: Set<String> = []
+    /// Ejected here, not yet confirmed by the server.
+    private var pendingEjects: Set<String> = []
+    private var ejectChain: Task<Void, Never>?
     /// Consumed by the strip's ScrollViewReader, then cleared.
     @Published var scrollTarget: ScrollTarget?
 
@@ -322,37 +326,114 @@ final class ViewerViewModel: ObservableObject {
     func selectNext() { step(1) }
     func selectPrevious() { step(-1) }
 
+    /// Arrow keys pass over ejected photos: there is nothing to show for
+    /// one until it is restored.
     private func step(_ delta: Int) {
         let all = images
         guard !all.isEmpty else { return }
-        let current = all.firstIndex { $0.id == selectedID } ?? 0
-        let next = min(max(0, current + delta), all.count - 1)
-        guard all[next].id != selectedID else { return }
-        selectedID = all[next].id
-        scrollTarget = ScrollTarget(id: all[next].id, anchor: .center, animated: true)
+        var index = (all.firstIndex { $0.id == selectedID } ?? 0) + delta
+        while all.indices.contains(index), all[index].isEjected { index += delta }
+        guard all.indices.contains(index), all[index].id != selectedID else { return }
+        selectedID = all[index].id
+        scrollTarget = ScrollTarget(id: all[index].id, anchor: .center, animated: true)
     }
 
-    /// Eject or restore the selected image (group mode only, never the
-    /// representative) — same semantics the retired ImagePopupView had.
-    func toggleEjectSelected() async {
-        guard isGroupMode, let selected = selectedImage, !selected.isRepresentative, !isEjectBusy else { return }
-        isEjectBusy = true
-        defer { isEjectBusy = false }
-
-        do {
-            guard let client = VurioGrpcClient.shared.duplicates else { return }
-            if selected.isEjected {
-                let request = Vurio_Dedup_UndoEjectDuplicatesRequest.with { $0.filePaths = [selected.filePath] }
-                let response = try await client.undoEjectDuplicates(request)
-                if response.success { applyEjectionState(selected.id, isEjected: false) }
-            } else {
-                let request = Vurio_Dedup_EjectDuplicatesRequest.with { $0.filePaths = [selected.filePath] }
-                let response = try await client.ejectDuplicates(request)
-                if response.success { applyEjectionState(selected.id, isEjected: true) }
+    /// Eject the selected photo: any photo, opened from VU or from a
+    /// group, the representative included. It is marked ejected and the
+    /// viewer moves to the next photo that is not ejected (the one before
+    /// when nothing follows) at once; the server moves the file in the
+    /// background, which can take seconds on a network drive, and a
+    /// failure puts the mark back. Returns false when no photo that is not
+    /// ejected is left in the strip, so the caller can leave the viewer.
+    @discardableResult
+    func ejectSelected() -> Bool {
+        guard let selected = selectedImage, !selected.isEjected else { return true }
+        let id = selected.id, path = selected.filePath
+        pendingEjects.insert(id)
+        applyEjectionState(id, isEjected: true)
+        let someLeft = moveOffEjected(id)
+        enqueue { [self] in
+            var failure: String?
+            do {
+                if let client = VurioGrpcClient.shared.duplicates {
+                    let response = try await client.ejectDuplicates(.with { $0.filePaths = [path] })
+                    if !(response.success && response.successCount > 0) {
+                        failure = response.errorMessage.isEmpty ? "the photo could not be moved" : response.errorMessage
+                    }
+                } else {
+                    failure = "not connected to the server"
+                }
+            } catch {
+                failure = error.localizedDescription
             }
-        } catch {
-            MessageCenter.shared.post("Eject/restore failed: \(error.localizedDescription)")
+            pendingEjects.remove(id)
+            if let failure {
+                applyEjectionState(id, isEjected: false)
+                MessageCenter.shared.post("Eject failed: \(failure)")
+            }
         }
+        return someLeft
+    }
+
+    /// Restore an ejected photo, then show it: an ejected file is not at
+    /// its place, so there is nothing to show until it is back. Runs after
+    /// any eject still on its way.
+    func restoreAndSelect(_ id: String) {
+        guard let image = images.first(where: { $0.id == id }), image.isEjected, !restoringIDs.contains(id) else { return }
+        restoringIDs.insert(id)
+        enqueue { [self] in
+            defer { restoringIDs.remove(id) }
+            do {
+                guard let client = VurioGrpcClient.shared.duplicates else { return }
+                let response = try await client.undoEjectDuplicates(.with { $0.filePaths = [image.filePath] })
+                guard response.success, response.successCount > 0 else {
+                    MessageCenter.shared.post("Restore failed: \(response.errorMessage.isEmpty ? "the photo could not be moved back" : response.errorMessage)")
+                    return
+                }
+                applyEjectionState(id, isEjected: false)
+                // A photo that was already ejected when the strip was
+                // fetched is listed at its place in the bin; take the
+                // server's rows so it is shown from where it is now.
+                if !isGroupMode, !days.isEmpty,
+                   let fetched = await fetchDays(offset: Int32(windowStart), limit: Int32(days.count)), !fetched.isEmpty {
+                    days = fetched
+                    for pending in pendingEjects { markEjectedInDays(pending, isEjected: true) }
+                    rebuildItems()
+                }
+                guard images.contains(where: { $0.id == id }) else { return }
+                selection = []
+                selectedID = id
+                scrollTarget = ScrollTarget(id: id, anchor: .center, animated: true)
+            } catch {
+                MessageCenter.shared.post("Restore failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Server calls for eject and restore run one after another, in the
+    /// order they were asked for.
+    private func enqueue(_ work: @escaping @MainActor () async -> Void) {
+        let previous = ejectChain
+        ejectChain = Task { @MainActor in
+            await previous?.value
+            await work()
+        }
+    }
+
+    /// Select the nearest photo after `id` that is not ejected, else the
+    /// nearest before it. False when the strip holds none.
+    private func moveOffEjected(_ id: String) -> Bool {
+        let all = images
+        guard let current = all.firstIndex(where: { $0.id == id }) else { return all.contains { !$0.isEjected } }
+        let next = all[(current + 1)...].first { !$0.isEjected }
+            ?? all[..<current].last { !$0.isEjected }
+        guard let next else { return false }
+        if selectedID == id {
+            selection = []
+            selectedID = next.id
+            scrollTarget = ScrollTarget(id: next.id, anchor: .center, animated: true)
+        }
+        return true
     }
 
     /// ADJ-2: the file's edits changed (committed in this viewer or pushed
@@ -373,7 +454,17 @@ final class ViewerViewModel: ObservableObject {
         }
     }
 
+    /// The timeline's rows, which the strip is rebuilt from when it pages.
+    private func markEjectedInDays(_ id: String, isEjected: Bool) {
+        for di in days.indices {
+            if let fi = days[di].files.firstIndex(where: { $0.id == id }) {
+                days[di].files[fi].isEjected = isEjected
+            }
+        }
+    }
+
     private func applyEjectionState(_ id: String, isEjected: Bool) {
+        markEjectedInDays(id, isEjected: isEjected)
         for index in items.indices {
             guard case .image(var image) = items[index], image.id == id else { continue }
             image.isEjected = isEjected

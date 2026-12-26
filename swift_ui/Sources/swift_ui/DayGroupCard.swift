@@ -22,6 +22,11 @@ struct DayGroupCard: View {
     // EXPORT-1: every photo of this day as the view shows it (the pages not
     // loaded yet included). nil = no export button on the card.
     var exportPaths: (() async -> [String])? = nil
+    // Eject or restore photos from VU. A single tile acts at once; a
+    // collapsed group goes through onEjectGroup, which warns first. nil =
+    // no eject or restore on this card.
+    var onSetEjected: ((_ isEjected: Bool, _ paths: [String]) -> Void)? = nil
+    var onEjectGroup: ((_ paths: [String]) -> Void)? = nil
     // True while a search is active: render tiny ai/xf/fc badges under each
     // tile's bottom-left corner (advanced overlay only). Which badge lights
     // up is per-file — the server unions the CLIP and EXIF halves and tags
@@ -36,6 +41,8 @@ struct DayGroupCard: View {
 
     @State private var expandedGroupIDs: Set<String> = []
     @State private var isCardHovered = false
+    @State private var hoveredStackID: String? = nil
+    @State private var isStackEjectHovered = false
 
     /// THUMB-1: every VU tile is this tall (square, ThumbnailGeometry).
     /// STRIP-1: the height is VU's own user-dragged strip height; the row
@@ -204,15 +211,18 @@ struct DayGroupCard: View {
 
     @ViewBuilder
     private func memberView(_ file: Vurio_Dedup_DayFile, isRep: Bool) -> some View {
-        // VU is read-only for eject (allowEject: false) — no per-tile eject/restore
-        // and no ejected (red) border. Eject management lives on the BINNED tab.
-        DuplicateMemberView(file: asDuplicateFile(file), isRep: isRep, isEjecting: isEjecting, onThumbnailTapped: {
+        // A tile ejects or restores its own photo, as on BINNED.
+        DuplicateMemberView(file: asDuplicateFile(file), isRep: isRep, isEjecting: isEjecting, onRestore: {
+            onSetEjected?(false, [file.filePath])
+        }, onEject: {
+            onSetEjected?(true, [file.filePath])
+        }, onThumbnailTapped: {
             if !isEjecting { onThumbnailTapped(file) }
         }, onThumbnailDoubleTapped: {
             if !isEjecting { onThumbnailDoubleTapped(file) }
         }, onLocate: {
             onLocateSet(file.filePath)
-        }, isFocusedCandidate: file.filePath == selectedFilePath, allowEject: false, fixedSize: tileHeight, showMatchScore: false, panel: .vu)
+        }, isFocusedCandidate: file.filePath == selectedFilePath, allowEject: onSetEjected != nil, fixedSize: tileHeight, showMatchScore: false, panel: .vu)
         .overlay(alignment: .bottomLeading) { searchBadgeStrip(for: file) }
     }
 
@@ -313,11 +323,44 @@ struct DayGroupCard: View {
         .buttonStyle(.plain)
         .help("\(members.count) duplicates taken this day — click to expand")
         .opacity(top.isEjected ? 0.85 : 1.0)
+        // The whole group at once, after a warning. Outside the button
+        // above, so a click on the disk does not also expand the stack.
+        .overlay(alignment: .topTrailing) {
+            let remaining = members.filter { !$0.isEjected && $0.isAvailable }.map(\.filePath)
+            if let onEjectGroup, !remaining.isEmpty, !isEjecting {
+                let shown = hoveredStackID == groupID
+                Button(action: { onEjectGroup(remaining) }) {
+                    CustomEjectShape()
+                        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                        .frame(width: 10, height: 10)
+                        .frame(width: 20, height: 20)
+                        .foregroundColor(Theme.textPrimary)
+                        .background(
+                            Circle()
+                                .fill(isStackEjectHovered ? Theme.error : Theme.error.opacity(0.8))
+                                .shadow(color: .black.opacity(0.6), radius: 4, x: 0, y: 3)
+                        )
+                        .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .offset(x: 8, y: -8)
+                .opacity(shown ? 1 : 0)
+                .allowsHitTesting(shown)
+                .onHover { isStackEjectHovered = $0 }
+                .help("Eject this group's \(remaining.count) photos")
+            }
+        }
+        .onHover { hovering in
+            if hovering {
+                hoveredStackID = groupID
+            } else if hoveredStackID == groupID {
+                hoveredStackID = nil
+            }
+        }
     }
 
     /// Expanded duplicate group: this day's members side by side inside a green
-    /// bordered set. VU is read-only for eject, so there is no bracket action here —
-    /// eject/restore lives on the BINNED tab.
+    /// bordered set. Each member ejects or restores on its own tile.
     @ViewBuilder
     private func expandedStackView(groupID: String, members: [Vurio_Dedup_DayFile]) -> some View {
         let setFill: Color = Theme.success.opacity(0.06)

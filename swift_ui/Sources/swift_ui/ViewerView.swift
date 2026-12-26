@@ -720,7 +720,7 @@ struct ViewerView: View {
                          prepare: { await adjustments.flushPendingCommit() })
                 .disabled(!hasImage || isPlaceholderImage || !adjustments.isAvailable)
 
-            if model.isGroupMode, let selected = model.selectedImage, !selected.isRepresentative {
+            if let selected = model.selectedImage {
                 controlDivider
                 ejectRestoreDisk(isEjected: selected.isEjected)
                     .padding(.horizontal, 4)
@@ -778,12 +778,28 @@ struct ViewerView: View {
             .padding(.horizontal, 4)
     }
 
+    /// Eject or restore the photo on screen (the disk, Delete, forward
+    /// Delete). Edits still on their way are saved first, since an eject
+    /// moves the file. When an eject leaves nothing that is not ejected in
+    /// the strip, the viewer closes.
+    private func ejectOrRestoreSelected() {
+        guard let selected = model.selectedImage else { return }
+        if selected.isEjected {
+            model.restoreAndSelect(selected.id)
+            return
+        }
+        Task {
+            await adjustments.flushPendingCommit()
+            if model.ejectSelected() == false { onClose() }
+        }
+    }
+
     /// Eject (red) / restore (green) disk: the BINNED card's member-tile
     /// control at the same 24pt size, so one glyph means one thing app-wide.
     private func ejectRestoreDisk(isEjected: Bool) -> some View {
-        let busy = model.isEjectBusy
+        let busy = model.selectedID.map { model.restoringIDs.contains($0) } ?? false
         let tint = isEjected ? Theme.success : Theme.error
-        return Button(action: { Task { await model.toggleEjectSelected() } }) {
+        return Button(action: { ejectOrRestoreSelected() }) {
             Group {
                 if isEjected {
                     CustomRestoreShape()
@@ -1008,8 +1024,37 @@ struct ViewerView: View {
                     .stroke(Theme.success, lineWidth: 2)
             }
         }
+        // An ejected photo offers to come back: a click anywhere on its
+        // tile restores it and then shows it.
+        .overlay {
+            if image.isEjected {
+                Group {
+                    if model.restoringIDs.contains(image.id) {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        CustomRestoreShape()
+                            .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                            .frame(width: 12, height: 12)
+                            .foregroundColor(Theme.textPrimary)
+                    }
+                }
+                .frame(width: 26, height: 26)
+                .background(
+                    Circle()
+                        .fill(Theme.success.opacity(0.85))
+                        .shadow(color: .black.opacity(0.6), radius: 4, x: 0, y: 3)
+                )
+                .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 0.5))
+                .allowsHitTesting(false)
+            }
+        }
+        .help(image.isEjected ? "Ejected. Click to restore and show it" : "")
         .contentShape(Rectangle())
         .onTapGesture {
+            if image.isEjected {
+                model.restoreAndSelect(image.id)
+                return
+            }
             let mods = NSEvent.modifierFlags
             if mods.contains(.command) {
                 model.toggleSelection(image.id)
@@ -1106,11 +1151,11 @@ struct ViewerView: View {
                     Button("") { model.selectNext() }
                         .keyboardShortcut(.rightArrow, modifiers: [])
                         .hidden()
-                    if model.isGroupMode, model.selectedImage?.isRepresentative == false {
-                        Button("") { Task { await model.toggleEjectSelected() } }
+                    if model.selectedImage != nil {
+                        Button("") { ejectOrRestoreSelected() }
                             .keyboardShortcut(.delete, modifiers: [])
                             .hidden()
-                        Button("") { Task { await model.toggleEjectSelected() } }
+                        Button("") { ejectOrRestoreSelected() }
                             .keyboardShortcut(.deleteForward, modifiers: [])
                             .hidden()
                     }

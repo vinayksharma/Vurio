@@ -26,6 +26,9 @@ struct VurioDuplicatesView: View {
     @State private var vuAnchorHandle = ScrollAnchorHandle()
 
     @State private var showingBulkEjectConfirmation = false
+    // VU: the photos of a collapsed group waiting for the warning's answer.
+    @State private var groupEjectPaths: [String] = []
+    @State private var showingGroupEjectConfirmation = false
     @State private var isEjectButtonHovered = false
     @State private var isRestoreButtonHovered = false
     @State private var isFiltersCollapsed = true
@@ -342,6 +345,14 @@ struct VurioDuplicatesView: View {
             }
         } message: {
             Text("All images identified as duplicates will be ejected. Do you want to proceed?")
+        }
+        .alert("Eject \(groupEjectPaths.count) Photos", isPresented: $showingGroupEjectConfirmation) {
+            Button("Cancel", role: .cancel) { }
+            Button("Eject", role: .destructive) {
+                coordinator.setEjected(true, paths: groupEjectPaths)
+            }
+        } message: {
+            Text("Every photo of this group shown on this day will be ejected, the one kept as its representative included. Ejected photos can be restored.")
         }
         .task {
             await coordinator.initialLoad(appState: appState, isAllMode: showAllMode)
@@ -785,6 +796,13 @@ struct VurioDuplicatesView: View {
                             Task { await allViewModel.loadMoreFiles(day: dayGroup.day) }
                         },
                         exportPaths: { await allViewModel.exportPaths(day: dayGroup.day, tightness: viewModel.duplicateTightness) },
+                        onSetEjected: { isEjected, paths in
+                            coordinator.setEjected(isEjected, paths: paths)
+                        },
+                        onEjectGroup: { paths in
+                            groupEjectPaths = paths
+                            showingGroupEjectConfirmation = true
+                        },
                         showSearchBadges: allViewModel.isSearchActive,
                         rowIndex: index
                     )
