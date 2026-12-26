@@ -402,6 +402,45 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
   else is designed; the Apple-only parts today are the SwiftUI app, Vision
   (face detection, subject mask) and CoreML execution.*
 
+### Catchup
+
+What the image processing needs to stand beside Lightroom Classic and
+its alternatives (Capture One, DxO). *Listed 2026-12-25 from a comparison
+made from general knowledge of those products against the 24 tools in
+the build; raw decoding was not audited. None is scoped, designed or
+built. Most important first; 1 to 4 close most of the everyday gap.*
+
+- **CATCHUP-1 — local tone.** Shadows, highlights, whites and blacks
+  that recover detail locally, and texture. *Same item as CAP-1d "local
+  tone".*
+- **CATCHUP-2 — hand-drawn masks.** Brush, linear gradient and radial
+  gradient, with add, subtract and intersect. *Masks today come only
+  from the picture (luminance, sky, people). Needs drawing in the
+  viewer; HEAL-1 needs the same surface to mark a spot.*
+- **CATCHUP-3 — lens corrections.** Distortion, chromatic aberration,
+  lens vignetting and defringe from lens profiles. *Same item as CAP-1d
+  "lens"; the Lensfun database could supply the profiles.*
+- **CATCHUP-4 — retouching.** Spot healing and clone, generative
+  remove, red-eye. *HEAL-1 is the generative part.*
+- **CATCHUP-5 — raw development controls.** Camera colour profiles
+  (camera-matching looks), highlight reconstruction, raw-stage denoise
+  and sharpening with masking.
+- **CATCHUP-6 — colour management.** A wide working space, an ICC
+  profile embedded on export (none today, see EXPORT-1), soft proofing,
+  HDR display output.
+- **CATCHUP-7 — looks.** 3D LUT (already in CAP-1's order) and a
+  calibration panel.
+- **CATCHUP-8 — geometry extras.** Auto-upright, guided upright,
+  auto-straighten from the horizon.
+- **CATCHUP-9 — merges.** HDR bracket merge, panorama stitching, focus
+  stacking.
+- **CATCHUP-10 — editing many photos.** Sync settings across a
+  selection, auto-sync, virtual copies, before/after split view.
+- **CATCHUP-11 — output.** Print layout, watermarking, output
+  sharpening per medium, export presets.
+- **CATCHUP-12 — tethered capture.** *Least important outside a
+  studio.*
+
 ### Deferred by decision
 
 Discussed and deliberately left out. Listed so that they are not proposed
