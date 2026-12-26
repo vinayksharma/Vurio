@@ -600,7 +600,7 @@ resolution through the engine and writes a **new** file. Rules:
 
 ### 9.1 Panel
 
-Right panel, drag-resizable 280–440 pt (`StripResizeGrip`, persisted),
+Right panel, drag-resizable 440–640 pt (`StripResizeGrip`, persisted),
 three stacked regions:
 
 ```
@@ -1148,7 +1148,7 @@ work in the one place that is already a separate operation, §8):
 8. Export is in scope as a separate operation producing a new file, never
    breaking read-only, not auto-registered (§8).
 9. Undo **and redo**, over every edit operation in the viewer (§9.2).
-10. Panel 280–440 pt, collapsible catalogue plus `[+]` popover.
+10. Panel 440–640 pt, collapsible catalogue plus `[+]` popover.
 11. Any tool may appear any number of times, Rotate and Crop included.
 12. Working-size rendering: explanation requested; given in §5.3 and
     accepted in the second round (13).

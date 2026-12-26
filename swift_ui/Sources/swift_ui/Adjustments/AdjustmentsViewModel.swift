@@ -164,11 +164,14 @@ final class AdjustmentsViewModel: ObservableObject {
     static let collapsedKey = "adjustmentsPanelCollapsed"
     static let widthKey = "adjustmentsPanelWidth"
     static let catalogueKey = "adjustmentsCatalogueCollapsed"
-    static let minWidth: CGFloat = 280
-    static let maxWidth: CGFloat = 440
+    /// The narrowest the header's nine buttons fit in (about 414 pt, 436
+    /// with its progress mark). Narrower, the panel's content is wider
+    /// than the panel and spills over the photo.
+    static let minWidth: CGFloat = 440
+    static let maxWidth: CGFloat = 640
     /// Until the user drags the border: wide enough for a lane row to
     /// show its name, mask and merge without truncating.
-    static let defaultWidth: CGFloat = 436
+    static let defaultWidth: CGFloat = 440
     static let railWidth: CGFloat = 28
 
     /// Node id → its tool UI (known tools only), trunk and lane steps alike.

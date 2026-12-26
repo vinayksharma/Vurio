@@ -34,13 +34,15 @@ struct AdjustmentsPanel: View {
                 expanded
             }
         }
-        .frame(width: model.isCollapsed ? AdjustmentsViewModel.railWidth : model.panelWidth)
+        // Leading: content that is ever wider than the panel runs off the
+        // window's edge, not back over the photo.
+        .frame(width: model.isCollapsed ? AdjustmentsViewModel.railWidth : model.panelWidth, alignment: .leading)
         .frame(maxHeight: .infinity)
         .background(Theme.surface.opacity(0.5))
         .overlay(alignment: .leading) {
             Rectangle().fill(Theme.border).frame(width: 1)
         }
-        // CHAIN-1 (docs §9.1): drag the left edge to resize, 280–440 pt.
+        // CHAIN-1 (docs §9.1): drag the left edge to resize, 440–640 pt.
         .overlay(alignment: .leading) {
             if !model.isCollapsed {
                 PanelResizeGrip(width: { model.panelWidth }) { startWidth, travel in
@@ -631,7 +633,9 @@ private struct ChainListView<Inspector: View>: View {
                     }
                     .id(row.id)
                     .tag(row.id)
-                    .listRowInsets(EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6))
+                    // No side insets of our own: the list already keeps
+                    // about 8 pt between a row and the panel's edges.
+                    .listRowInsets(EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0))
                     .listRowBackground(Color.clear)
                 }
                 // Rows drag as "vurio-node:<id>" (the List's own reorder
