@@ -555,7 +555,7 @@ actor ServerImageLoader {
         }
 
         let ext = (filePath as NSString).pathExtension.lowercased()
-        if renderRevision == 0, !Self.rawExtensions.contains(ext), FileManager.default.fileExists(atPath: filePath) {
+        if renderRevision == 0, !Self.rawExtensions.contains(ext), await Self.fileExistsOffActor(filePath) {
             if let image = await decodeImageInBackground(filePath: filePath, priority: priority) {
                 knownFullRes.insert(filePath)
                 // Replace the preview slot with the better bitmap: revisits hit
@@ -698,7 +698,7 @@ actor ServerImageLoader {
         // rather than a q85 re-encode. Runs before the download gate: no
         // server round trip means no download slot.
         let ext = (filePath as NSString).pathExtension.lowercased()
-        if !Self.rawExtensions.contains(ext), FileManager.default.fileExists(atPath: filePath) {
+        if !Self.rawExtensions.contains(ext), await Self.fileExistsOffActor(filePath) {
             if let image = await decodeDownsampledImageInBackground(
                 filePath: filePath, maxPixelSize: Self.previewMaxPixelSize, priority: priority) {
                 // A result under the cap means the source itself was smaller,
@@ -810,20 +810,46 @@ actor ServerImageLoader {
         await decodeImageInBackground(filePath: path)
     }
 
+    /// Whether the file is on a disk this process can read. Off the actor:
+    /// on a network drive busy with another read this can take seconds,
+    /// and on the actor it held up every other load, the photo just
+    /// selected included.
+    private static func fileExistsOffActor(_ path: String) async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            FileManager.default.fileExists(atPath: path)
+        }.value
+    }
+
+    /// Runs `decode` off the actor. A load that was given up before its
+    /// decode began (the viewer moved to another photo) does not read the
+    /// file at all; one already decoding finishes, since ImageIO cannot be
+    /// stopped, but nobody waits for it.
+    private static func decodeOffActor(priority: TaskPriority?,
+                                       _ decode: @escaping @Sendable () -> NSImage?) async -> NSImage? {
+        let work = Task.detached(priority: priority ?? .userInitiated) { () -> NSImage? in
+            Task.isCancelled ? nil : decode()
+        }
+        return await withTaskCancellationHandler {
+            await work.value
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
     /// Scaled decode, off the actor. See `ImageDecoding.decodeDownsampled`.
     private func decodeDownsampledImageInBackground(filePath: String,
                                                     maxPixelSize: Int,
                                                     priority: TaskPriority? = nil) async -> NSImage? {
-        return await Task.detached(priority: priority ?? .userInitiated) {
+        await Self.decodeOffActor(priority: priority) {
             ImageDecoding.decodeDownsampled(path: filePath, maxPixelSize: maxPixelSize)
-        }.value
+        }
     }
 
     /// Full-resolution decode, off the actor. See `ImageDecoding.decodeFullSize`.
     private func decodeImageInBackground(filePath: String, priority: TaskPriority? = nil) async -> NSImage? {
-        return await Task.detached(priority: priority ?? .userInitiated) {
+        await Self.decodeOffActor(priority: priority) {
             ImageDecoding.decodeFullSize(path: filePath)
-        }.value
+        }
     }
     
     private func enqueue(id: UUID, priority: Int, continuation: CheckedContinuation<Void, Error>) {

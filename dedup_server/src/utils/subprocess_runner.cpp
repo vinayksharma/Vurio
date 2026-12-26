@@ -9,8 +9,10 @@
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <mutex>
 #include <thread>
 #include <unistd.h>
+#include <unordered_map>
 
 extern char **environ;
 
@@ -68,6 +70,61 @@ namespace MediaDedup
         }
     } // namespace
 
+    namespace
+    {
+        // The scope of the current thread, if any.
+        thread_local std::shared_ptr<std::atomic<bool>> t_cancel_flag;
+
+        std::mutex &scopesMutex()
+        {
+            static std::mutex m;
+            return m;
+        }
+        std::unordered_multimap<std::string, std::shared_ptr<std::atomic<bool>>> &scopes()
+        {
+            static std::unordered_multimap<std::string, std::shared_ptr<std::atomic<bool>>> s;
+            return s;
+        }
+    } // namespace
+
+    SubprocessCancelScope::SubprocessCancelScope(std::string key)
+        : key_(std::move(key)), flag_(std::make_shared<std::atomic<bool>>(false)), previous_(t_cancel_flag)
+    {
+        {
+            std::lock_guard<std::mutex> lock(scopesMutex());
+            scopes().emplace(key_, flag_);
+        }
+        t_cancel_flag = flag_;
+    }
+
+    SubprocessCancelScope::~SubprocessCancelScope()
+    {
+        t_cancel_flag = previous_;
+        std::lock_guard<std::mutex> lock(scopesMutex());
+        auto range = scopes().equal_range(key_);
+        for (auto it = range.first; it != range.second; ++it)
+        {
+            if (it->second == flag_)
+            {
+                scopes().erase(it);
+                break;
+            }
+        }
+    }
+
+    bool SubprocessCancelScope::cancel(const std::string &key)
+    {
+        std::lock_guard<std::mutex> lock(scopesMutex());
+        auto range = scopes().equal_range(key);
+        bool found = false;
+        for (auto it = range.first; it != range.second; ++it)
+        {
+            it->second->store(true);
+            found = true;
+        }
+        return found;
+    }
+
     SubprocessResult runProcessWithTimeout(const std::string &command,
                                            const std::vector<std::string> &args,
                                            int timeout_ms,
@@ -76,6 +133,16 @@ namespace MediaDedup
     {
         SubprocessResult result;
         Poco::Logger &logger = Poco::Logger::get("SubprocessRunner");
+
+        // Abandoned before it started: do not spawn at all.
+        const std::shared_ptr<std::atomic<bool>> cancel_flag = t_cancel_flag;
+        if (cancel_flag && cancel_flag->load())
+        {
+            if (capture_stdout)
+                capture_stdout->clear();
+            result.cancelled = true;
+            return result;
+        }
 
         // argv
         std::vector<std::string> argv_storage;
@@ -169,6 +236,19 @@ namespace MediaDedup
             if (rc < 0 && errno != EINTR)
             {
                 logger.error("waitpid failed for %s: %s", command, std::string(std::strerror(errno)));
+                break;
+            }
+
+            if (cancel_flag && cancel_flag->load())
+            {
+                logger.debug("Subprocess abandoned, killing group: %s", command);
+                if (::kill(-pid, SIGKILL) != 0 && errno != ESRCH)
+                    ::kill(pid, SIGKILL);
+                int status2 = 0;
+                while (::waitpid(pid, &status2, 0) < 0 && errno == EINTR)
+                {
+                }
+                result.cancelled = true;
                 break;
             }
 

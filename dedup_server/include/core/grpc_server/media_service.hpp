@@ -8,6 +8,7 @@
 #include "core/grpc_server/grpc_service_common.hpp"
 #include "core/grpc_server/full_res_cache_registry.hpp"
 #include "adjustments/adjustment_store.hpp"
+#include "utils/subprocess_runner.hpp"
 
 namespace MediaDedup {
 namespace Core {
@@ -326,7 +327,21 @@ public:
                     if (transcode_config.enabled) {
                         std::string temp_dir = std::filesystem::temp_directory_path().string();
                         std::string temp_path;
-                        if (TranscodingPipeline::TranscodeToFile(path_copy, temp_path, transcode_config, temp_dir)) {
+                        // The viewer moved to another photo: CancelMediaGeneration
+                        // stops this transcode and frees its slot.
+                        MediaDedup::SubprocessCancelScope abandon(previewCancelKey(path_copy));
+                        const bool transcoded = TranscodingPipeline::TranscodeToFile(path_copy, temp_path, transcode_config, temp_dir);
+                        if (abandon.cancelled()) {
+                            // Not a failure of the file, and nobody is waiting:
+                            // no failure recorded, nothing announced. A client
+                            // that wants it after all asks again.
+                            if (transcoded && !temp_path.empty()) {
+                                std::error_code ec;
+                                std::filesystem::remove(temp_path, ec);
+                            }
+                            return;
+                        }
+                        if (transcoded) {
                             std::string final_path;
                             if (xcache_copy && xcache_copy->moveToCache(temp_path, final_path)) {
                                 if (!PreviewCacheOps::upsertPreview(
@@ -361,6 +376,8 @@ public:
         }
     }
 
+    static std::string previewCancelKey(const std::string &file_path) { return "preview|" + file_path; }
+
     grpc::Status CancelMediaGeneration(grpc::ServerContext* context, const vurio::dedup::CancelMediaRequest* request,
                                        vurio::dedup::Empty* response) override {
         if (tpm_) {
@@ -376,6 +393,11 @@ public:
             if (request->type() == "fullres_generator")
                 key = MediaDedup::FullResLruCache::revisionKey(request->file_path(), request->size());
             tpm_->cancelTask(request->type(), key);
+            // A preview already being transcoded is stopped too; a queued
+            // one was dropped above. (A full-size render runs to its end
+            // and is cached, FULLRES-1.)
+            if (request->type() == "preview_generator")
+                MediaDedup::SubprocessCancelScope::cancel(previewCancelKey(request->file_path()));
         }
         return grpc::Status::OK;
     }

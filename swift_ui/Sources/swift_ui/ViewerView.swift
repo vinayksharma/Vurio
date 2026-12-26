@@ -275,8 +275,11 @@ struct ViewerView: View {
         }
         .task(id: model.selectedID) {
             // FULLRES-1: this photo's full size is served before the ones
-            // still loading for photos left behind.
-            await ServerImageLoader.shared.setFullResFocus(model.selectedImage?.filePath)
+            // still loading for photos left behind. Not awaited: the
+            // picture on screen changes to the new photo at once, whatever
+            // the loader is busy with for the one left behind.
+            let focus = model.selectedImage?.filePath
+            Task { await ServerImageLoader.shared.setFullResFocus(focus) }
             await loadPreview()
         }
         .onChange(of: fullResPending) { _, pending in adjustments.isFullResPending = pending }

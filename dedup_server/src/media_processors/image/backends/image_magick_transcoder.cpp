@@ -257,6 +257,12 @@ namespace MediaDedup
                 std::vector<std::string> args = buildPreviewMagickArgs(input, temp_out_path);
                 SubprocessResult run = runProcessWithTimeout(command, args, timeout_ms,
                                                              ToolPaths::magickResourceEnv());
+                if (run.cancelled)
+                {
+                    // The viewer moved on (SubprocessCancelScope): not an error.
+                    logger_.debug("magick abandoned for file: %s", file_path);
+                    return false;
+                }
                 if (run.timed_out)
                 {
                     logger_.error("magick timed out after %d ms for file: %s", timeout_ms, file_path);

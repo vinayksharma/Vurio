@@ -1,6 +1,8 @@
 #pragma once
 
 #include <map>
+#include <atomic>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -10,6 +12,9 @@ namespace MediaDedup
     {
         int exit_code = -1;
         bool timed_out = false;
+        /// Killed because its SubprocessCancelScope was cancelled: nobody
+        /// wants the result any more. Not a failure of the file.
+        bool cancelled = false;
 
         bool ok() const { return !timed_out && exit_code == 0; }
     };
@@ -41,5 +46,37 @@ namespace MediaDedup
                                            int timeout_ms,
                                            const std::map<std::string, std::string> &extra_env = {},
                                            std::string *capture_stdout = nullptr);
+
+    /**
+     * @brief Makes the work of the current thread abandonable by key.
+     *
+     * While a scope is alive on a thread, every runProcessWithTimeout call
+     * on that thread watches it: SubprocessCancelScope::cancel(key), from
+     * any thread, kills the running child (its whole group) within one
+     * poll, and any child started after it at once. The viewer uses it so
+     * a preview nobody is looking at any more gives its slot back instead
+     * of running a RAW decode to the end.
+     *
+     * Scopes do not nest: an inner scope replaces the outer one for its
+     * lifetime. A key with several live scopes cancels all of them.
+     */
+    class SubprocessCancelScope
+    {
+    public:
+        explicit SubprocessCancelScope(std::string key);
+        ~SubprocessCancelScope();
+        SubprocessCancelScope(const SubprocessCancelScope &) = delete;
+        SubprocessCancelScope &operator=(const SubprocessCancelScope &) = delete;
+
+        bool cancelled() const { return flag_->load(); }
+
+        /// True when a live scope had this key.
+        static bool cancel(const std::string &key);
+
+    private:
+        std::string key_;
+        std::shared_ptr<std::atomic<bool>> flag_;
+        std::shared_ptr<std::atomic<bool>> previous_;
+    };
 
 } // namespace MediaDedup

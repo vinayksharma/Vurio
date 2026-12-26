@@ -16,6 +16,7 @@
 #include "utils/subprocess_runner.hpp"
 
 using MediaDedup::runProcessWithTimeout;
+using MediaDedup::SubprocessCancelScope;
 using MediaDedup::SubprocessResult;
 
 TEST(SubprocessRunnerTest, CapturesStdoutAndExitCode)
@@ -84,4 +85,56 @@ TEST(SubprocessRunnerTest, NoTimeoutWaitsForExit)
                                                  0, {}, &out);
     EXPECT_TRUE(run.ok());
     EXPECT_EQ(out, "done");
+}
+
+// A preview the viewer moved away from: its transcode is stopped from
+// another thread and gives its slot back at once.
+TEST(SubprocessRunnerTest, CancelScopeKillsTheRunningChild)
+{
+    std::thread canceller([] {
+        // Wait for the scope to exist, then abandon it.
+        for (int i = 0; i < 200; ++i)
+        {
+            if (SubprocessCancelScope::cancel("test|abandon"))
+                return;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    });
+    const auto start = std::chrono::steady_clock::now();
+    SubprocessResult run;
+    bool scope_cancelled = false;
+    {
+        SubprocessCancelScope scope("test|abandon");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50)); // let the child start before the cancel lands
+        run = runProcessWithTimeout("/bin/sh", {"-c", "sleep 30"}, 60000);
+        scope_cancelled = scope.cancelled();
+    }
+    canceller.join();
+    const auto took = std::chrono::steady_clock::now() - start;
+    EXPECT_TRUE(run.cancelled);
+    EXPECT_FALSE(run.timed_out);
+    EXPECT_FALSE(run.ok());
+    EXPECT_TRUE(scope_cancelled);
+    EXPECT_LT(took, std::chrono::seconds(5));
+}
+
+TEST(SubprocessRunnerTest, CancelledScopeDoesNotSpawnAndOtherKeysAreUntouched)
+{
+    {
+        SubprocessCancelScope scope("test|a");
+        EXPECT_FALSE(SubprocessCancelScope::cancel("test|b")); // no such scope
+        EXPECT_TRUE(SubprocessCancelScope::cancel("test|a"));
+        std::string out = "stale";
+        SubprocessResult run = runProcessWithTimeout("/bin/sh", {"-c", "printf ran"}, 5000, {}, &out);
+        EXPECT_TRUE(run.cancelled);
+        EXPECT_TRUE(out.empty());
+    }
+    // The scope is gone: the thread runs processes as usual again, and the
+    // key no longer cancels anything.
+    EXPECT_FALSE(SubprocessCancelScope::cancel("test|a"));
+    std::string out;
+    SubprocessResult run = runProcessWithTimeout("/bin/sh", {"-c", "printf ran"}, 5000, {}, &out);
+    EXPECT_TRUE(run.ok());
+    EXPECT_FALSE(run.cancelled);
+    EXPECT_EQ(out, "ran");
 }
