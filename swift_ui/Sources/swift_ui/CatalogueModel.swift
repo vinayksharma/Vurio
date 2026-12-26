@@ -194,6 +194,30 @@ final class CatalogueModel: ObservableObject {
         }
     }
 
+    /// A catalogue whose folder is gone: it leaves the list. Nothing on
+    /// disk is deleted, wherever the folder is now.
+    func deleteMissingCatalogue(_ catalogue: Vurio_Dedup_Catalogue) {
+        guard !catalogue.current, !catalogue.available else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Delete catalogue “\(catalogue.name)” from the list?"
+        alert.informativeText = "Its folder is not at \(catalogue.path), so there is nothing to delete on disk: "
+            + "the catalogue only leaves this list. If the folder turns up again, its files are still in it."
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        alert.buttons.first?.hasDestructiveAction = true
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            guard let client = VurioGrpcClient.shared.catalogue else { return }
+            let reply = try? await client.deleteCatalogue(.with { $0.id = catalogue.id })
+            guard let reply, reply.success else {
+                Self.inform("The catalogue was not deleted", reply?.errorMessage ?? "The server did not answer.")
+                return
+            }
+            await self.refresh()
+        }
+    }
+
     private static let deletedNoticeKey = "VURIO_DELETED_CATALOGUE"
 
     private static func presentKept(name: String, files: Int, folder: String) {

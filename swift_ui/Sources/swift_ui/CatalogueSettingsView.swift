@@ -84,9 +84,16 @@ struct CatalogueSettingsView<Locations: View>: View {
                             model.locateCatalogue(catalogue)
                         }
                     }
-                    Text("Open this catalogue to see and change its media locations.")
+                    Text(catalogue.available ? "Open this catalogue to see and change its media locations."
+                                             : "Its folder is not where it was. Locate it, or delete it from this list.")
                         .font(.subheadline)
                         .foregroundColor(Theme.textSecondary)
+                    if !catalogue.available {
+                        Spacer()
+                        action("Delete", "Take this catalogue off the list. Nothing on disk is touched.", tint: Theme.error) {
+                            model.deleteMissingCatalogue(catalogue)
+                        }
+                    }
                 }
             }
         }
