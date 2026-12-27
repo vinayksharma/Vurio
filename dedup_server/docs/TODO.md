@@ -85,7 +85,7 @@ on which branch, and how a session that starts cold carries on.*
 | 1 | `run/verify-built` | Run in the trial app everything marked "built, not run": EJECT-FOLD-1, AUDIT-1's first part, EXPORT-1 (⇧⌘E, the two switches, real photographs and RAW files, the settings carry-over, the progress line), CAT-1..5's open points (drag and drop, delete confirmation, the "could not be opened" alert), CAP-1b's knob sliders, SPEC-1 1e. Fix what is found wrong; one commit per fix. | 0 |
 | 2 | `eject-fold-manual` | EJECT-FOLD-2. | 1 |
 | 3 | `audit-trail` | The rest of AUDIT-1: category ejects (errored, ignored) and purge, delete, export, edits, catalogue changes; a list in Settings to read the trail. Not the actor's identity (owner). | 2 |
-| 4 | `strip-fill-width` | STRIP-1 (the window-resize item under Open, not the drag-to-resize work of 2026-09-19). | 0 |
+| 4 | `strip-fill-width` | parked | #108 | Parked 2026-12-27, waiting for the owner's screen (as row 1): only the app check is left. No fault found in the code: the list was fixed on 2026-08-31 and 2026-09-19, after the report. Added: six tests that hold the rows to the list's width through a resize (all pass; three fail without the fix of 2026-09-19). App check to do, from a session where `scripts/trial.sh locked` exits 0: the trial window dragged wider and narrower on VU and on BINNED, the sidebar hidden and shown, screenshots; then merge, or fix what is seen. Worktree `../vurio-worktrees/strip-fill-width` (app built, server not built there: no server file changed). |
 | 5 | `offline-watcher` | OFFLINE-1 parts 1 and 2: the mount-table watcher that pushes changes, and the relink offer. Tested with a disk image mounted and unmounted. Not `web_ui`. | 0 |
 | 6 | `api-spec-services` | SPEC-2 for the seven services not yet described (library, duplicates, catalogues, settings, pairing, config, media). | 3 |
 | 7 | `pipe-fix-nested-lanes` | PIPE-FIX-1: reproduce, fix, tests, then the optimisation. | held, see below |
@@ -1053,7 +1053,22 @@ One row per container; the agent keeps it current (rule 3).
   Spec: [todo_place_search.md](todo_place_search.md) §7.
 
 - **STRIP-1 — film strips resize to fill the available width on window resize.**
-  *Reported 2026-08-24; not yet designed.*
+  *Reported 2026-08-24. Fixed in the list twice since, without this
+  entry being touched: 2026-08-31 (897993f2, the document follows the
+  list on a resize) and 2026-09-19 (62d1da7d, that code ran on scrolls
+  only: a window resize changes the clip view's frame, not its bounds).
+  2026-12-27, `strip-fill-width` (#108): read again, no fault found in
+  the code as it stands. Both lists are one `VurioScroller` and both
+  cards take the row's whole width; `StripFillWidthTests` (six tests on
+  a window that is never shown) holds that the rows and their content
+  take the list's width at first layout, wider, narrower, at every step
+  of a drag and for rows scrolled in afterwards; three fail when the
+  2026-09-19 observer is taken out. **Not checked in the running app**
+  (the hourly session cannot use the screen): a window dragged wider
+  and narrower on VU and on BINNED, and the sidebar hidden and shown.
+  If that looks right the entry moves to Done; if a gap or a cut-off
+  strip is still seen, a screenshot says where, since the report does
+  not. Not covered by the entry or the tests: the viewer's strip.*
   The horizontal film strips (VU day strips and BINNED group cards) keep the
   width they were laid out with, so growing or shrinking the window leaves a
   ragged right-hand gap or clips the strip instead of reflowing. They should
