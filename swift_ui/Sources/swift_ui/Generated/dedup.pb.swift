@@ -1332,6 +1332,84 @@ struct Vurio_Dedup_DuplicateGroupUpdate: Sendable {
   fileprivate var _group: Vurio_Dedup_DuplicateGroup? = nil
 }
 
+struct Vurio_Dedup_ListAuditEventsRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// false: the open catalogue's trail. true: the app's.
+  var app: Bool = false
+
+  /// Only this kind of event ("eject", "edit", "catalogue.rename", ...);
+  /// empty for every kind.
+  var event: String = String()
+
+  /// Continue below the row with this id (the last one of the page
+  /// before); 0 starts at the newest.
+  var beforeID: Int64 = 0
+
+  /// Rows wanted: 1 to 500, 100 when 0.
+  var limit: Int32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+struct Vurio_Dedup_AuditEventRecord: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var id: Int64 = 0
+
+  var event: String = String()
+
+  /// The file the event is about, as the catalogue numbered it then; 0
+  /// when the event is not about one file. Not a reference: the row
+  /// outlives the file.
+  var fileID: Int32 = 0
+
+  /// The path before the event (a file, a location, a catalogue's folder);
+  /// empty when there is none (a recipe).
+  var filePath: String = String()
+
+  /// A JSON object; its keys depend on `event`.
+  var detailJson: String = String()
+
+  /// Who asked: the client's address today; empty when the server acted on
+  /// its own.
+  var actor: String = String()
+
+  /// UTC, "YYYY-MM-DD HH:MM:SS".
+  var occurredAt: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+struct Vurio_Dedup_ListAuditEventsResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  var events: [Vurio_Dedup_AuditEventRecord] = []
+
+  /// Rows the trail holds for this filter, whatever the page.
+  var total: Int64 = 0
+
+  /// True when rows older than the last one here exist.
+  var hasMore_p: Bool = false
+
+  /// Every kind of event the trail holds, for a filter.
+  var kinds: [String] = []
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 /// Nothing: a call that takes or returns no data.
 struct Vurio_Dedup_Empty: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -5962,6 +6040,156 @@ extension Vurio_Dedup_DuplicateGroupUpdate: SwiftProtobuf.Message, SwiftProtobuf
 
 extension Vurio_Dedup_DuplicateGroupUpdate.UpdateType: SwiftProtobuf._ProtoNameProviding {
   static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{2}\0ADDED\0\u{1}UPDATED\0\u{1}DELETED\0\u{1}RELOAD\0")
+}
+
+extension Vurio_Dedup_ListAuditEventsRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ListAuditEventsRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}app\0\u{1}event\0\u{3}before_id\0\u{1}limit\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.app) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.event) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.beforeID) }()
+      case 4: try { try decoder.decodeSingularInt32Field(value: &self.limit) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.app != false {
+      try visitor.visitSingularBoolField(value: self.app, fieldNumber: 1)
+    }
+    if !self.event.isEmpty {
+      try visitor.visitSingularStringField(value: self.event, fieldNumber: 2)
+    }
+    if self.beforeID != 0 {
+      try visitor.visitSingularInt64Field(value: self.beforeID, fieldNumber: 3)
+    }
+    if self.limit != 0 {
+      try visitor.visitSingularInt32Field(value: self.limit, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_ListAuditEventsRequest, rhs: Vurio_Dedup_ListAuditEventsRequest) -> Bool {
+    if lhs.app != rhs.app {return false}
+    if lhs.event != rhs.event {return false}
+    if lhs.beforeID != rhs.beforeID {return false}
+    if lhs.limit != rhs.limit {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_AuditEventRecord: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".AuditEventRecord"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{1}event\0\u{3}file_id\0\u{3}file_path\0\u{3}detail_json\0\u{1}actor\0\u{3}occurred_at\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularInt64Field(value: &self.id) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.event) }()
+      case 3: try { try decoder.decodeSingularInt32Field(value: &self.fileID) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.filePath) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.detailJson) }()
+      case 6: try { try decoder.decodeSingularStringField(value: &self.actor) }()
+      case 7: try { try decoder.decodeSingularStringField(value: &self.occurredAt) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.id != 0 {
+      try visitor.visitSingularInt64Field(value: self.id, fieldNumber: 1)
+    }
+    if !self.event.isEmpty {
+      try visitor.visitSingularStringField(value: self.event, fieldNumber: 2)
+    }
+    if self.fileID != 0 {
+      try visitor.visitSingularInt32Field(value: self.fileID, fieldNumber: 3)
+    }
+    if !self.filePath.isEmpty {
+      try visitor.visitSingularStringField(value: self.filePath, fieldNumber: 4)
+    }
+    if !self.detailJson.isEmpty {
+      try visitor.visitSingularStringField(value: self.detailJson, fieldNumber: 5)
+    }
+    if !self.actor.isEmpty {
+      try visitor.visitSingularStringField(value: self.actor, fieldNumber: 6)
+    }
+    if !self.occurredAt.isEmpty {
+      try visitor.visitSingularStringField(value: self.occurredAt, fieldNumber: 7)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_AuditEventRecord, rhs: Vurio_Dedup_AuditEventRecord) -> Bool {
+    if lhs.id != rhs.id {return false}
+    if lhs.event != rhs.event {return false}
+    if lhs.fileID != rhs.fileID {return false}
+    if lhs.filePath != rhs.filePath {return false}
+    if lhs.detailJson != rhs.detailJson {return false}
+    if lhs.actor != rhs.actor {return false}
+    if lhs.occurredAt != rhs.occurredAt {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_ListAuditEventsResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".ListAuditEventsResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}events\0\u{1}total\0\u{3}has_more\0\u{1}kinds\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeRepeatedMessageField(value: &self.events) }()
+      case 2: try { try decoder.decodeSingularInt64Field(value: &self.total) }()
+      case 3: try { try decoder.decodeSingularBoolField(value: &self.hasMore_p) }()
+      case 4: try { try decoder.decodeRepeatedStringField(value: &self.kinds) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.events.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.events, fieldNumber: 1)
+    }
+    if self.total != 0 {
+      try visitor.visitSingularInt64Field(value: self.total, fieldNumber: 2)
+    }
+    if self.hasMore_p != false {
+      try visitor.visitSingularBoolField(value: self.hasMore_p, fieldNumber: 3)
+    }
+    if !self.kinds.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.kinds, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_ListAuditEventsResponse, rhs: Vurio_Dedup_ListAuditEventsResponse) -> Bool {
+    if lhs.events != rhs.events {return false}
+    if lhs.total != rhs.total {return false}
+    if lhs.hasMore_p != rhs.hasMore_p {return false}
+    if lhs.kinds != rhs.kinds {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
 }
 
 extension Vurio_Dedup_Empty: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {

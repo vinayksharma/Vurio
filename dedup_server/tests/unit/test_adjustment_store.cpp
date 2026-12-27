@@ -14,6 +14,7 @@
 
 #include "adjustments/adjustment_store.hpp"
 #include "core/grpc_server/adjustments_service.hpp"
+#include "core/grpc_server/advanced_settings_service.hpp"
 #include "adjustments/sidecar_store.hpp"
 #include "core/media_ready_bus.hpp"
 #include "database/audit_ops.hpp"
@@ -399,6 +400,72 @@ TEST_F(AdjustmentStoreTest, EditsAreAudited)
     EXPECT_EQ(detail.value("to", ""), edits);
     EXPECT_EQ(detail.value("moved", 0), 1);
     EXPECT_EQ(AuditOps::count(*db_, "edit"), 4) << "moving the edit files is not an edit";
+}
+
+// AUDIT-1: the call the app reads the trail with. Two trails, pages,
+// a filter, and the kinds of event for the filter's menu.
+TEST_F(AdjustmentStoreTest, TheTrailIsReadAPageAtATime)
+{
+    ASSERT_TRUE(AuditOps::ensureTable(*db_));
+    auto app_db = std::make_shared<DatabaseManager>((base_ / "data" / "app.db").string());
+    ASSERT_TRUE(app_db->initialize());
+    ASSERT_TRUE(AuditOps::ensureTable(*app_db));
+    for (int i = 0; i < 5; ++i)
+        ASSERT_TRUE(AuditOps::record(*db_, i == 2 ? Audit::kExport : Audit::kEdit, asset_,
+                                     nlohmann::json{{"n", i}}.dump(), 7));
+    {
+        Audit::ActorScope who("the menu");
+        ASSERT_TRUE(AuditOps::record(*app_db, Audit::kCatalogueCreate, "/somewhere/Trips", R"({"name":"Trips"})"));
+    }
+
+    MediaDedup::Core::AdvancedSettingsServiceImpl service(db_, nullptr, nullptr, nullptr, nullptr, nullptr);
+    vurio::dedup::ListAuditEventsRequest ask;
+    vurio::dedup::ListAuditEventsResponse page;
+    ask.set_limit(2);
+    ASSERT_TRUE(service.ListAuditEvents(nullptr, &ask, &page).ok());
+    ASSERT_EQ(page.events_size(), 2);
+    EXPECT_EQ(page.total(), 5);
+    EXPECT_TRUE(page.has_more());
+    EXPECT_EQ(page.kinds_size(), 2);
+    EXPECT_EQ(nlohmann::json::parse(page.events(0).detail_json()).value("n", -1), 4) << "newest first";
+    EXPECT_EQ(page.events(0).file_path(), asset_);
+    EXPECT_EQ(page.events(0).file_id(), 7);
+    EXPECT_FALSE(page.events(0).occurred_at().empty());
+
+    ask.set_before_id(page.events(1).id());
+    ask.set_limit(3);
+    vurio::dedup::ListAuditEventsResponse rest;
+    ASSERT_TRUE(service.ListAuditEvents(nullptr, &ask, &rest).ok());
+    ASSERT_EQ(rest.events_size(), 3);
+    EXPECT_FALSE(rest.has_more()) << "exactly the last three";
+    EXPECT_EQ(nlohmann::json::parse(rest.events(2).detail_json()).value("n", -1), 0);
+
+    vurio::dedup::ListAuditEventsRequest exports;
+    exports.set_event("export");
+    vurio::dedup::ListAuditEventsResponse only;
+    ASSERT_TRUE(service.ListAuditEvents(nullptr, &exports, &only).ok());
+    ASSERT_EQ(only.events_size(), 1);
+    EXPECT_EQ(only.total(), 1);
+    EXPECT_EQ(only.kinds_size(), 2) << "the menu lists every kind, whatever the filter";
+
+    // The app's trail: empty until the service has the app database.
+    vurio::dedup::ListAuditEventsRequest app;
+    app.set_app(true);
+    vurio::dedup::ListAuditEventsResponse apps;
+    ASSERT_TRUE(service.ListAuditEvents(nullptr, &app, &apps).ok());
+    EXPECT_EQ(apps.events_size(), 0);
+    service.setAppDatabase(app_db);
+    ASSERT_TRUE(service.ListAuditEvents(nullptr, &app, &apps).ok());
+    ASSERT_EQ(apps.events_size(), 1);
+    EXPECT_EQ(apps.events(0).event(), "catalogue.create");
+    EXPECT_EQ(apps.events(0).actor(), "the menu");
+    EXPECT_EQ(apps.events(0).file_id(), 0);
+
+    app.set_limit(501);
+    EXPECT_EQ(service.ListAuditEvents(nullptr, &app, &apps).error_code(), grpc::StatusCode::INVALID_ARGUMENT);
+    app.set_limit(0);
+    app.set_before_id(-1);
+    EXPECT_EQ(service.ListAuditEvents(nullptr, &app, &apps).error_code(), grpc::StatusCode::INVALID_ARGUMENT);
 }
 
 TEST_F(AdjustmentStoreTest, FormatOneRowsAreRekeyedOnStartup)
