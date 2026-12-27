@@ -189,6 +189,13 @@ ICC); 6 waits for 3, 14 for 13. Each still ends at an app check, which a
 session started by the hourly job cannot do (see "Needs the owner"), so
 it will park there as before.
 
+**2026-12-27, later still: nothing is free.** Rows 3, 11 and 13 are
+built and parked at their app checks (#114, #115, #116). The two rows
+left, 6 and 14, wait for 3 and 13 to be merged, so a session without
+the screen has nothing to start: it reads this and ends. A session
+with the screen does the three app checks (each pull request lists
+what to look at), merges, and 6 and 14 become free.
+
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
 | 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
