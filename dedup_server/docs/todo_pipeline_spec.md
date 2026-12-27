@@ -78,6 +78,72 @@ development library: contrast 0.35 to 0.91 (5th to 95th percentile,
 median 0.70), colourfulness 0.15 to 0.81 (median 0.40), shadows above
 zero on a third.
 
+Added by CAP-1a's second part (2026-12-27), all optional, and **measured
+only when a condition reads them** (below):
+
+| Value | What it is |
+|---|---|
+| `scene.sharpness` | 0..1: how sharp the sharpest part of the picture is. 1 = edges a pixel wide or less, 0 = four pixels or more, counted at 2048 px on the long side. Above about 0.7 the picture is sharp, under 0.5 soft. Absent for a picture with no edges to measure (a black frame) |
+| `content.sky` | 0..1: the share of the picture that is sky. 0 = looked for, none. `content.sky > 0.02` reads as "has sky" |
+| `content.people` | 0..1: the share that is people. `content.people > 0.02` reads as "has people" |
+| `content.subject` | 0..1: the share the subject covers (what stands out from its background). 0 = no subject found |
+
+*Sharpness* (`include/adjustments/picture_facts.hpp` has the formula in
+full). The luma at 2048 px is smoothed at two scales (σ 0.8 and σ 3) and
+the gradient taken of each. Where the coarse gradient is strongest (the
+top 1 % of each of 8 tiles along the long side: edges, not noise) the
+ratio of the two gradients gives the width of the blur that would turn a
+step into that edge. The picture's width is that of its sharpest tenth of
+tiles: what is in focus counts, not how much of the picture is. Sharpness
+is `(4 − width)/3`, clamped. Measured: an ideal step reads as 0.9 to 1.0
+px (the measuring adds about a pixel), a step blurred by σ as √(σ² + 1).
+Three trial photographs blurred by σ 1, 2, 3, 4 (at 2048 px) read about
+0.87, 0.60, 0.31, 0.02. Noise of σ 5 levels moved the width by 0.005 px
+on the test picture and by at most 0.2 px on 40 photographs (a prototype
+of the same measure).
+The 113 trial photographs with edges read 0.65 to 1.00, median 0.94
+(they are finished exports: all sharp). A picture smaller than 2048 px is
+measured in its own pixels and counted as if enlarged to 2048, so a small
+picture is less sharp than a large one of the same pixel-level detail.
+
+*Sky and people* are the prompt model's answer (CLIPSeg) to "the sky"
+and "a person" on a 512 px copy: the model's own response, not the mask
+(a mask is stretched to its peak and cannot say "none"). A pixel counts
+when the response is at or above 0.5 (sky) or 0.3 (people). *Subject* is
+the platform's subject detector alone (Vision on macOS); the prompt
+model's fallback used for the subject mask always answers with something,
+so without a platform detector `content.subject` is absent. Each is
+absent when its model is not installed.
+
+Tried on 2026-12-27 on copies of the 120 exports photographs (119 JPEG,
+one RAW) in a trial catalogue, the values read through `CheckCondition`
+and laid out as contact sheets in order of each value:
+
+- Sky at 0.5: 85 photographs read exactly 0 and none of them shows open
+  sky; 26 read 0.02 or more, each with visible sky (a
+  giraffe against the sky 0.48, the RAW with half its frame sky 0.49).
+  At 0.3 a nearly black frame read as 0.71 sky; at 0.7 open sky was
+  missed (the giraffe: 0.002).
+- People: the people mask's model (a selfie segmenter) is not used. It
+  marks whatever stands in front, a person or not: a cow read 0.61, a
+  hyena 0.56. "a person" at 0.3: 13 photographs above zero, all 13 with a
+  person in them (one is a hand alone), no animal. At 0.5 the same but
+  the hand, and smaller areas (a portrait 0.09 against 0.31); at 0.7 only
+  3. The area still reads low: three people filling about 40 % of the RAW
+  read 0.35.
+- Subject: 18 photographs read 0 (black frames, open water, enclosures
+  with nothing in them), the rest follow the animal's or person's size
+  (0.01 for a far bird to 0.62 for a cow's head).
+
+*Measured on demand.* These cost a decode of 2048 px or a model run each
+(0.3 s per photograph for all four on the development Mac), so a
+photograph's values no longer carry them: the pipeline's conditions are
+read first (`PipelineRequirements::fieldsRead`) and only the values they
+name are measured, once per photograph, and remembered while the server
+runs (`FactService`). `CheckCondition`, which lists every value for the
+editor, measures all four. As with the signals, nothing measured on a
+RAW's stand-in preview is kept.
+
 Added by CAP-1b (2026-12-27): `params`, a map from a recipe parameter's
 id to the number its knob stands at (§5d). `params.warmth > 0` reads one;
 `has(params.tone)` or `'tone' in params` asks whether it is there. It is
@@ -105,7 +171,7 @@ Rules every implementation follows:
 
 ### 4.2 Conformance cases
 
-`conformance.json` holds 51 cases (26 from SPEC-1, 16 added with CAP-1a, 9 with CAP-1b for `params`) as `{name, when, bindings, expect}`,
+`conformance.json` holds 63 cases (26 from SPEC-1, 16 added with CAP-1a, 9 with CAP-1b for `params`, 12 with CAP-1a's second part) as `{name, when, bindings, expect}`,
 where `expect` is `true`, `false`, or `"rejected"`. The server's unit test
 `ConditionTest.EveryConformanceCaseGivesThePublishedAnswer` runs them. An
 implementation in another stack runs the same file.
@@ -598,18 +664,8 @@ browser, that a recipe runs another.
 
 ## 7. Open
 
-- CAP-1a, the condition values not built yet, each with what stops it:
-  - `content.sky`, `content.people`, `content.subject` (the share of the
-    picture each covers). The detectors exist as mask sources, but a mask
-    is stretched to its own peak (`MaskDetectors::prompt`), so a
-    photograph with no sky still gives a sky mask. A condition needs the
-    detector's unstretched response and a threshold tried on real
-    photographs. They also cost a model run each, so they should be
-    computed only when a condition reads them
-    (`PipelineRequirements::fieldsRead` gives the list).
-  - A sharpness or blur estimate. The signals are measured on a 512 px
-    decode, where only gross blur shows; a useful estimate needs a decode
-    of about 2000 px, made only when a condition asks.
+- CAP-1a, the condition values not built yet, each with what stops it
+  (both wait for the owner, `docs/TODO.md` "Needs the owner"):
   - Daylight or night from capture time and location. The capture time is
     the camera's clock with no time zone, and the sun's height needs UTC.
     Meanwhile `scene.brightness` (the scene's exposure value) and
@@ -617,6 +673,17 @@ browser, that a recipe runs another.
   - Indoor or outdoor. Nothing classifies it today; the CLIP embedding
     the library already stores could, by comparison with two phrases,
     after a trial on real photographs.
+- CAP-1a's second part (§4.1), what is left of it:
+  - The thresholds come from 120 photographs of one kind (zoo, street,
+    two portraits). Not tried: snow, sea and mist against the sky,
+    statues and pictures of people, night.
+  - `content.people` reads the area low and misses nobody in the trial,
+    but a detector made for people (with a "none" answer) would give a
+    truer area. None is installed.
+  - A model that is missing when a value is first asked for leaves the
+    value absent until the server restarts.
+  - The editor's list measures all four values for the photograph it is
+    opened on, read by the condition or not.
 - `source.width` and `source.height` are absent for a file whose size the
   library did not record (about 5 % of the development library).
 - An authoring layer (CUE or Pkl) for templates and reuse: raised, not

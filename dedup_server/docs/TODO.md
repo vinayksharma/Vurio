@@ -203,7 +203,7 @@ it will park there as before.
 | 8a | `pipe-compile` | merged | #109 | Merged 2026-12-27 by the owner's interactive session. §11 steps 1 to 8 built; 954 unit tests pass. Measured against §12: first of six colour steps dragged 4.6 ms a tick at 2560 (was 7.4), no benchmark chain more than 10 % slower, export and preview within one level, packaged recipes within 3.6 levels of the old engine on 119 photographs. Checked on the trial catalogue: each packaged recipe on ten photographs and five RAW files (server renders, contact sheets), then in the trial app on a RAW file: a three-lane split, each of the four recipes clicked on, a recipe knob dragged, an export with ⇧⌘E written to the trial's export folder. One fault found there and fixed: an export with lanes and a size limit failed. Not done: formulas for the spatial tools in `rendering.md`. |
 | 9 | `auto-tune` | merged | #111 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 967 unit tests pass, the app builds. App check in the trial app, all six steps of #111, on copies of the photographs it names: the lawn, Auto twice, the dark-room DNG, Auto after each of two recipes, a strip selection with two unopened RAF files, a black frame. Seen and left: Auto's messages are behind the viewer (the status bar); an Adobe RGB JPEG changes colour as soon as any chain renders it (noted under CATCHUP-6); VU kept three JPEGs under the import day after the viewer showed their capture days. The question about Auto and a look stays under "Needs the owner". Rows that waited for none of this are unchanged. |
 | 10 | `cap-language` | merged | #112 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 973 unit tests pass, the app builds. App check in the trial app on copies of real photographs: the example file and a file needing a later Vurio imported together (the result names each file, the refused one marked "newer" with its reason in full); "Finish by light" applied, its steps shown (the called recipe's two steps, one branch of three chosen, the vignette off at 0.5); the Look knob dragged to 0.9 and back to 0.2 (the vignette on and off, the saturation following); the dial mark on the saturation slider names the knob and offers "Stop following"; the condition editor shows `params.look > 0.5`, its answer, and lists `params.look` with its value. Not seen: the "Dark scene" branch (no dark photograph in the set), a file from a later minor version. Row 11 is free to start. |
-| 11 | `cap-conditions` | in progress | #115 | Started 2026-12-27. |
+| 11 | `cap-conditions` | parked | #115 | Parked 2026-12-27 at its app check: the session was started by the hourly job and has no screen (see "Needs the owner"). Built: `scene.sharpness` (the width of the sharpest edges on a 2048 px decode), `content.sky`, `content.people`, `content.subject` (shares of the picture), measured only for a pipeline whose conditions read them and remembered. Thresholds tried on copies of the 120 exports photographs through a trial server, the values laid out as contact sheets and looked at: sky from 0.5 (85 read 0, 26 have sky), people from the prompt "a person" at 0.3 (13 of 120, all with a person; the people mask's model read a cow as 0.61 people and is not used), subject from Vision. A recipe conditioned on the values switched the right steps on the RAW and on a photograph with no sky. 980 unit tests pass (3 new), 12 conformance cases added (63), the app builds. Not built, as the row says: daylight or night, indoor or outdoor. To do with the screen: open the condition editor on a photograph in the trial app and see the four values listed with their numbers; apply a recipe with `content.sky > 0.02` to a photograph with sky and one without. |
 | 12 | `local-tone` | merged | #113 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in (the generated schema regenerated to settle a conflict with row 10): 977 unit tests pass, the app builds. App check in the trial app on copies of real photographs: both tools are in the catalogue, their sliders work and the picture follows a drag. One fault found and fixed before the merge: Texture at +0.8 left a pale halo around dark hair against a sky; what it adds is now also divided by how much of the band there is around the pixel, the formula in `rendering.md`, the two Texture vectors and the unit test follow, and the halo was seen gone in the app. Row 13 is free to start. |
 | 13 | `lut-and-icc` | to do | | after 12 |
 | 14 | `lens-corrections` | to do | | after 13 |
@@ -885,15 +885,23 @@ it will park there as before.
     - *File facts, built: `source.width`, `height`, `orientation`,
       `is_raw`, `capture_time` (a CEL timestamp on the camera's clock).
       Lens model was already there.*
-    - *Content facts: `content.faces` built (the face scan's count). Not
-      built: has sky, has people, subject area. The detectors' masks are
-      stretched to their own peak, so they cannot say "none"; needs the
-      unstretched response, a threshold tried on real photographs, and
-      computing only when a condition reads them.*
+    - *Content facts: `content.faces` built (the face scan's count).
+      Built 2026-12-27 (branch `cap-conditions`, not tried in the running
+      app): `content.sky`, `content.people`, `content.subject`, each the
+      share of the picture it covers, 0 when looked for and not found.
+      Sky and people are the prompt model's own response to "the sky"
+      (counted from 0.5) and "a person" (from 0.3); the people mask's
+      model is not used, it marks an animal as readily as a person. The
+      subject is the platform's detector alone. Thresholds tried on
+      copies of the 120 exports photographs (`todo_pipeline_spec.md`
+      §4.1 has the numbers, §7 what was not tried).*
     - *Histogram facts, built: `scene.shadows`, `scene.contrast`,
-      `scene.colourfulness` (highlight clipping was already there). Not
-      built: a sharpness or blur estimate; it needs a decode of about
-      2000 px, not the 512 px the signals use.*
+      `scene.colourfulness` (highlight clipping was already there).
+      Built 2026-12-27 (same branch): `scene.sharpness`, the width of
+      the picture's sharpest edges on a 2048 px decode.*
+    - *The four values of 2026-12-27 cost a decode or a model run each,
+      so they are measured only for a pipeline whose conditions read
+      them, once per photograph, and remembered while the server runs.*
     - *Place and time facts, not built: daylight or night needs UTC and
       the capture time has no time zone; indoor or outdoor needs a
       classifier (the stored CLIP embedding could serve).*

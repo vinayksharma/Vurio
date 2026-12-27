@@ -384,3 +384,35 @@ TEST(ConditionTest, CostlyValuesAreMeasuredOnlyWhenAConditionReadsThem)
     Conditions::valuesFor("/p/sharp.jpg", {PictureFacts::kSharpness});
     EXPECT_EQ(facts.decodes["/p/sharp.jpg@2048"], 2);
 }
+
+#include "adjustments/mask_detectors.hpp"
+
+// CAP-1a: content.subject is the platform's detector alone, which can say
+// "none"; with no such detector there is no value.
+TEST(ConditionTest, TheSubjectIsThePlatformsAnswerOrNone)
+{
+    namespace Detectors = MediaDedup::Adjustments::MaskDetectors;
+    const cv::Mat picture(120, 200, CV_8UC3, cv::Scalar(90, 90, 90));
+    cv::Mat coverage;
+    Detectors::setSubjectBackend(nullptr);
+    EXPECT_FALSE(Detectors::platformSubject(picture, coverage)) << "no detector: no answer";
+
+    // A detector that finds a subject: its coverage, at the picture's size.
+    Detectors::setSubjectBackend([](const cv::Mat &, cv::Mat &out) {
+        out = cv::Mat(60, 100, CV_32FC1, cv::Scalar(0.0f));
+        out(cv::Rect(0, 0, 50, 60)).setTo(1.0f);
+        return true;
+    });
+    ASSERT_TRUE(Detectors::platformSubject(picture, coverage));
+    EXPECT_EQ(coverage.size(), picture.size());
+    EXPECT_NEAR(PictureFacts::share(coverage, PictureFacts::kSubjectCoverage), 0.5, 0.02);
+
+    // One that finds none: an answer, and the answer is zero.
+    Detectors::setSubjectBackend([](const cv::Mat &, cv::Mat &) { return false; });
+    ASSERT_TRUE(Detectors::platformSubject(picture, coverage));
+    EXPECT_EQ(coverage.size(), picture.size());
+    EXPECT_NEAR(PictureFacts::share(coverage, PictureFacts::kSubjectCoverage), 0.0, 1e-12);
+
+    Detectors::setSubjectBackend(nullptr);
+    EXPECT_FALSE(Detectors::platformSubject(cv::Mat(), coverage));
+}
