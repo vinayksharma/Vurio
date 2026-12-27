@@ -401,6 +401,68 @@ TEST_F(EjectServiceTest, EjectRefusesWhatItCannotMoveAndSaysWhy)
     EXPECT_EQ(EjectedFilesOps::getAll(*db_).size(), 1u);
 }
 
+// API-FIX-1: a restore never replaces a file. Something else at the
+// original path stays, and so does the ejected file with its record.
+TEST_F(EjectServiceTest, ARestoreNeverReplacesAFileAtTheOriginalPath)
+{
+    const std::string path = addFile("a/photo.jpg", "the ejected one");
+    auto r = bulkEject(*db_, {path});
+    ASSERT_EQ(r.successCount, 1) << r.lastError;
+    const std::string ejected = EjectedFilesOps::getAll(*db_).at(0).ejected_path;
+    ASSERT_FALSE(fs::exists(path));
+    std::ofstream(path, std::ios::binary) << "a newer, different photograph";
+
+    r = bulkUndoEject(*db_, {ejected}, false);
+    EXPECT_EQ(r.successCount, 0);
+    EXPECT_EQ(r.failureCount, 1);
+    EXPECT_NE(r.lastError.find("already at"), std::string::npos) << r.lastError;
+    std::ifstream in(path, std::ios::binary);
+    std::string now_there((std::istreambuf_iterator<char>(in)), {});
+    EXPECT_EQ(now_there, "a newer, different photograph");
+    EXPECT_TRUE(fs::exists(ejected));
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_).size(), 1u);
+
+    // With the way clear the same restore works.
+    fs::remove(path);
+    r = bulkUndoEject(*db_, {ejected}, false);
+    EXPECT_EQ(r.successCount, 1) << r.lastError;
+    EXPECT_TRUE(fs::exists(path));
+}
+
+// API-FIX-1: "eject errors" takes files that failed, not files that are
+// only queued (-99) or held back (-2); and its undo replaces nothing.
+TEST_F(EjectServiceTest, EjectErrorsTakesOnlyFailuresAndItsUndoReplacesNothing)
+{
+    const std::string failed = addFile("e/failed.jpg", "failed", -1);
+    const std::string queued = addFile("e/queued.jpg", "queued", -99);
+    const std::string held = addFile("e/held.jpg", "held", -2);
+
+    auto r = ejectErrored(*db_);
+    EXPECT_EQ(r.successCount, 1) << r.lastError;
+    EXPECT_FALSE(fs::exists(failed));
+    EXPECT_TRUE(fs::exists(queued));
+    EXPECT_TRUE(fs::exists(held));
+    ASSERT_EQ(EjectedFilesOps::getAll(*db_).size(), 1u);
+    const std::string ejected = EjectedFilesOps::getAll(*db_).at(0).ejected_path;
+
+    std::ofstream(failed, std::ios::binary) << "something else";
+    r = undoEjectErrored(*db_);
+    EXPECT_EQ(r.successCount, 0);
+    EXPECT_EQ(r.failureCount, 1);
+    EXPECT_NE(r.lastError.find("already at"), std::string::npos) << r.lastError;
+    std::ifstream in(failed, std::ios::binary);
+    std::string now_there((std::istreambuf_iterator<char>(in)), {});
+    EXPECT_EQ(now_there, "something else");
+    EXPECT_TRUE(fs::exists(ejected));
+    EXPECT_EQ(EjectedFilesOps::getAll(*db_).size(), 1u);
+
+    fs::remove(failed);
+    r = undoEjectErrored(*db_);
+    EXPECT_EQ(r.successCount, 1) << r.lastError;
+    EXPECT_TRUE(fs::exists(failed));
+    EXPECT_TRUE(EjectedFilesOps::getAll(*db_).empty());
+}
+
 TEST_F(EjectServiceTest, FilesOnADisconnectedVolumeAreSkippedNotFailed)
 {
     const std::string offline = "/Volumes/vurio_test_volume_that_is_not_mounted/photo.jpg";

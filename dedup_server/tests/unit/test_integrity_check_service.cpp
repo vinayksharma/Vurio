@@ -27,6 +27,7 @@
 #include "database/processing_errors_ops.hpp"
 #include "database/scanned_files_ops.hpp"
 #include "database/thumbnail_cache_ops.hpp"
+#include "database/user_settings_ops.hpp"
 #include "orchestration/integrity_check_service.hpp"
 #include "orchestration/scheduler_service.hpp"
 #include "orchestration/thread_pool_manager.hpp"
@@ -226,6 +227,35 @@ TEST_F(IntegrityCheckServiceTest, FilesGoneFromDiskAreRemovedAndTheirGroupsRepai
 
     EXPECT_FALSE(DuplicateGroupsOps::getGroupById(*db_, g3).has_value());
     EXPECT_EQ(count("SELECT COUNT(*) FROM duplicate_members WHERE file_path LIKE '%_gone.jpg'"), 0);
+}
+
+// API-FIX-1: a drive that is unplugged, or a location whose folder cannot
+// be read, says nothing about its files. Their records stay.
+TEST_F(IntegrityCheckServiceTest, FilesThatCannotBeReachedAreLeftAlone)
+{
+    addFile("here.jpg", true);
+    addFile("gone.jpg", false);
+    // On a volume that is not mounted.
+    const std::string offline = "/Volumes/vurio_test_volume_that_is_not_mounted/photo.jpg";
+    ScannedFileRow row{0, offline, "photo.jpg", "share", "photo.jpg", "{}", 100, std::nullopt, "[]", false, "loc1", "", std::nullopt, std::nullopt, std::nullopt};
+    ASSERT_TRUE(ScannedFilesOps::upsert(*db_, row));
+    // In a location whose folder is gone (a network share that dropped).
+    const std::string lost = (dir_ / "lost_location" / "a.jpg").string();
+    ScannedFileRow lost_row{0, lost, "a.jpg", "share", "a.jpg", "{}", 100, std::nullopt, "[]", false, "loc_lost", "", std::nullopt, std::nullopt, std::nullopt};
+    ASSERT_TRUE(ScannedFilesOps::upsert(*db_, lost_row));
+    ASSERT_TRUE(UserSettingsOps::ensureTable(*db_));
+    ASSERT_TRUE(UserSettingsOps::upsert(*db_, "loc_lost", (dir_ / "lost_location").string()));
+
+    ASSERT_TRUE(runCheck());
+
+    auto s = IntegrityCheckService::status();
+    EXPECT_EQ(s.current_phase, "Complete");
+    EXPECT_EQ(s.files_removed, 1);
+    EXPECT_EQ(s.files_unreachable, 2);
+    EXPECT_FALSE(ScannedFilesOps::getByPath(*db_, pathOf("gone.jpg")).has_value());
+    EXPECT_TRUE(ScannedFilesOps::getByPath(*db_, pathOf("here.jpg")).has_value());
+    EXPECT_TRUE(ScannedFilesOps::getByPath(*db_, offline).has_value());
+    EXPECT_TRUE(ScannedFilesOps::getByPath(*db_, lost).has_value());
 }
 
 TEST_F(IntegrityCheckServiceTest, OrphanedThumbnailsAndErrorsAreCleanedAndLiveOnesKept)

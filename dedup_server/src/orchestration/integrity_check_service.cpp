@@ -1,3 +1,6 @@
+#include <map>
+#include "database/user_settings_ops.hpp"
+#include "filesmanager/media_availability.hpp"
 #include "orchestration/integrity_check_service.hpp"
 #include "database/places_ops.hpp"
 
@@ -45,6 +48,7 @@ namespace MediaDedup
                 state_.total_files = 0;
                 state_.processed_files = 0;
                 state_.files_removed = 0;
+                state_.files_unreachable = 0;
                 state_.groups_removed = 0;
                 state_.thumbnails_removed = 0;
                 state_.artifacts_removed = 0;
@@ -75,6 +79,7 @@ namespace MediaDedup
                 current_state.total_files = (int)state_.total_files;
                 current_state.processed_files = (int)state_.processed_files;
                 current_state.files_removed = (int)state_.files_removed;
+                current_state.files_unreachable = (int)state_.files_unreachable;
                 current_state.groups_removed = (int)state_.groups_removed;
                 current_state.thumbnails_removed = (int)state_.thumbnails_removed;
                 current_state.artifacts_removed = (int)state_.artifacts_removed;
@@ -134,10 +139,40 @@ namespace MediaDedup
 
                 std::string purity_str = cfg->getPropertyValue<std::string>("duplicates.purity.order", "CAMERA_RAW, EXIF_CAPTURE_DATE, FILE_SIZE");
 
+                // API-FIX-1: a file is gone only when the place it lived in
+                // can be read and the file is not there. A drive that is
+                // unplugged, or a location whose folder cannot be reached,
+                // says nothing about its files: they are left alone and
+                // counted.
+                const auto mounted_fs = MediaAvailability::mountedFilesystems();
+                std::map<std::string, bool> location_reachable;
+                auto reachable = [&](const ScannedFileRow &f) {
+                    if (!MediaAvailability::isPathAvailable(f.file_path, mounted_fs))
+                        return false;
+                    if (f.location_key.empty())
+                        return true;
+                    auto it = location_reachable.find(f.location_key);
+                    if (it == location_reachable.end())
+                    {
+                        std::string root;
+                        std::error_code ec;
+                        // A location with no stored folder is judged by the
+                        // mount table alone.
+                        bool ok = !UserSettingsOps::get(*db, f.location_key, root) || root.empty() ||
+                                  std::filesystem::is_directory(root, ec);
+                        it = location_reachable.emplace(f.location_key, ok).first;
+                    }
+                    return it->second;
+                };
+
                 for (size_t i = 0; i < all_files.size(); ++i) {
                     const auto& file = all_files[i];
 
-                    if (!std::filesystem::exists(file.file_path)) {
+                    std::error_code exists_ec;
+                    if (!reachable(file)) {
+                        std::lock_guard<std::mutex> lock(state_mutex_);
+                        state_.files_unreachable++;
+                    } else if (!std::filesystem::exists(file.file_path, exists_ec) && !exists_ec) {
                         logger.information("File physically missing, removing from DB: %s", file.file_path);
                         
                         // Promote if representative

@@ -1105,8 +1105,10 @@ namespace MediaDedup
             auto lease = db.acquireSessionLease();
             Session &sess = lease.get();
             Statement stmt(sess);
-            // Select all files where processed < 0
-            stmt << "SELECT id, file_path, relative_path, share_name, file_name, file_metadata, processed, links, is_network_file, location_key, created_at, exif_datetime, exif_camera, exif_resolution FROM scanned_files WHERE processed < 0";
+            // Files that failed. A file that is only held back (-2) or
+            // queued (-99) has not failed and is not taken, the same rule
+            // as the error count and ResetErrors (API-FIX-1).
+            stmt << "SELECT id, file_path, relative_path, share_name, file_name, file_metadata, processed, links, is_network_file, location_key, created_at, exif_datetime, exif_camera, exif_resolution FROM scanned_files WHERE processed < 0 AND processed != -2 AND processed != -99";
             stmt.execute();
             RecordSet rs(stmt);
             bool more = rs.moveFirst();

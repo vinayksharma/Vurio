@@ -22,6 +22,9 @@ namespace MediaDedup
             int total_files = 0;
             int processed_files = 0;
             int files_removed = 0;
+            // Files left alone because their drive or folder could not be
+            // reached, so nothing is known about them.
+            int files_unreachable = 0;
             int groups_removed = 0;
             int thumbnails_removed = 0;
             int artifacts_removed = 0;
@@ -65,6 +68,7 @@ namespace MediaDedup
                 std::atomic<int> total_files{0};
                 std::atomic<int> processed_files{0};
                 std::atomic<int> files_removed{0};
+                std::atomic<int> files_unreachable{0};
                 std::atomic<int> groups_removed{0};
                 std::atomic<int> thumbnails_removed{0};
                 std::atomic<int> artifacts_removed{0};

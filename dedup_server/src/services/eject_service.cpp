@@ -467,8 +467,22 @@ namespace MediaDedup
                 if (!std::filesystem::exists(src)) {
                     logger.warning("Ejected file does not exist on disk: %s", ejected_path);
                     MediaDedup::EjectedFilesOps::deleteByEjectedPath(db, ejected_path);
+                    last_error = "The ejected file is no longer on disk: " + ejected_path;
                     failure_count++;
                     continue;
+                }
+
+                // API-FIX-1: a restore never replaces a file. Whatever is
+                // at the original path now is not the file that left it;
+                // the ejected copy stays where it is, with its record.
+                {
+                    std::error_code occupied_ec;
+                    if (std::filesystem::exists(dest, occupied_ec)) {
+                        logger.warning("Restore refused, a file is already at %s", original_path);
+                        last_error = "A file is already at " + original_path + "; the ejected file was left where it is.";
+                        failure_count++;
+                        continue;
+                    }
                 }
 
                 VerifiedMoveResult mv = moveFileVerified(src, dest);
@@ -775,6 +789,7 @@ namespace MediaDedup
                                            bool clear_processing_errors)
             {
                 BulkOpResult r;
+                const auto mounted_fs = MediaDedup::MediaAvailability::mountedFilesystems();
                 auto all_histories = MediaDedup::EjectedFilesOps::getAll(db);
                 std::vector<MediaDedup::EjectedFileHistory> histories;
                 const std::string needle = "/" + spec.dir_prefix;
@@ -792,16 +807,39 @@ namespace MediaDedup
                     std::filesystem::path src(ejected_path);
                     std::filesystem::path dest(original_path);
 
+                    if (!MediaDedup::MediaAvailability::isPathAvailable(ejected_path, mounted_fs) ||
+                        !MediaDedup::MediaAvailability::isPathAvailable(original_path, mounted_fs))
+                    {
+                        // A drive that is not connected: nothing is known
+                        // about the file, and its record is kept.
+                        r.skippedUnavailable++;
+                        continue;
+                    }
+
                     if (!std::filesystem::exists(src))
                     {
                         MediaDedup::EjectedFilesOps::deleteByEjectedPath(db, ejected_path);
+                        r.lastError = "The ejected file is no longer on disk: " + ejected_path;
                         r.failureCount++;
                         continue;
                     }
 
+                    // API-FIX-1: a restore never replaces a file.
+                    {
+                        std::error_code occupied_ec;
+                        if (std::filesystem::exists(dest, occupied_ec))
+                        {
+                            r.lastError = "A file is already at " + original_path + "; the ejected file was left where it is.";
+                            r.failureCount++;
+                            continue;
+                        }
+                    }
+
                     try
                     {
-                        std::filesystem::copy_file(src, dest, std::filesystem::copy_options::overwrite_existing);
+                        if (dest.has_parent_path())
+                            std::filesystem::create_directories(dest.parent_path());
+                        std::filesystem::copy_file(src, dest, std::filesystem::copy_options::none);
                         try {
                             std::error_code ec;
                             std::filesystem::last_write_time(dest, std::filesystem::last_write_time(src, ec), ec);
@@ -898,8 +936,9 @@ namespace MediaDedup
                             r.failureCount++;
                         }
                     }
-                    catch (const std::exception&)
+                    catch (const std::exception& e)
                     {
+                        r.lastError = std::string("Could not restore ") + ejected_path + ": " + e.what();
                         r.failureCount++;
                     }
                 }

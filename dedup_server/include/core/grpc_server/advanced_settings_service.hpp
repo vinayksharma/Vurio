@@ -97,7 +97,10 @@ public:
         reply->set_success(r.successCount > 0 || r.failureCount == 0);
         reply->set_success_count(r.successCount);
         reply->set_failure_count(r.failureCount);
-        if (r.successCount == 0 && !r.lastError.empty()) {
+        reply->set_skipped_unavailable(r.skippedUnavailable);
+        // The last failure's reason, whenever a file failed (API-FIX-1: it
+        // used to be given only when nothing at all had worked).
+        if (r.failureCount > 0 && !r.lastError.empty()) {
             reply->set_error_message(r.lastError);
         }
     }
@@ -238,6 +241,7 @@ public:
         reply->set_total_files(state.total_files);
         reply->set_processed_files(state.processed_files);
         reply->set_files_removed(state.files_removed);
+        reply->set_files_unreachable(state.files_unreachable);
         reply->set_groups_removed(state.groups_removed);
         reply->set_thumbnails_removed(state.thumbnails_removed);
         reply->set_artifacts_removed(state.artifacts_removed);

@@ -654,7 +654,9 @@ service DuplicatesService {
   // trail. An eject folder left empty is removed.
   // A file is skipped when the volume of its eject folder or of its original
   // place is disconnected. An ejected file that is gone from the disk counts
-  // as failed and its eject record is dropped.
+  // as failed and its eject record is dropped. A restore never replaces a
+  // file: when something is already at the original place the ejected file
+  // stays where it is, with its record, and counts as failed.
   // Always answers OK; the reply carries the counts.
   rpc UndoEjectDuplicates(UndoEjectDuplicatesRequest) returns (UndoEjectDuplicatesResponse);
   // Restores every folded ejected photograph of one day of the day view, as
@@ -1164,9 +1166,8 @@ service AdvancedSettingsService {
   // new one goes into a subfolder `<name>_1`, `<name>_2`, ...
   // Each file moved leaves an `eject` row in the audit trail with `category`
   // "errored". UndoEjectErrors puts the files back.
-  // The files taken are all those with a negative processing state, which
-  // today includes files that are only queued or held back, not just the ones
-  // ResetErrors would retry.
+  // The files taken are those ResetErrors would retry: a file that is only
+  // queued or held back has not failed and stays.
   // `success_count` and `failure_count` count files. A file fails when its
   // location is not registered, the file is not on disk, or the copy did not
   // match.
@@ -1174,11 +1175,14 @@ service AdvancedSettingsService {
   // Moves every file that EjectErrors moved back to the path it came from,
   // verified the same way, and marks it as not yet processed with its
   // recorded
-  // errors cleared, so it is tried again. A file already at the original path
-  // is overwritten. The eject folder is removed once it is empty.
+  // errors cleared, so it is tried again. A restore never replaces a file:
+  // when something is already at the original path the ejected file stays in
+  // the eject folder, with its record, and counts as a failure. The eject
+  // folder is removed once it is empty.
   // Each file restored leaves a `restore` row in the audit trail. A file no
   // longer in the eject folder counts as a failure and its eject record is
-  // dropped.
+  // dropped. A file whose drive is not connected is counted in
+  // `skipped_unavailable` and keeps its record.
   rpc UndoEjectErrors(Empty) returns (AdvancedActionResponse);
   
   // Moves every file the server set aside as not worth processing (an ignored
@@ -1242,8 +1246,9 @@ service AdvancedSettingsService {
   // place names.
   // It never deletes a photograph or an edit's sidecar file; the only files
   // it
-  // deletes are orphaned thumbnails. A file on a drive that is not connected
-  // is not on disk and its records are removed like any other missing file's.
+  // deletes are orphaned thumbnails. A file whose drive is not connected, or
+  // whose location's folder cannot be read, is left alone and counted in
+  // `files_unreachable`: nothing is known about it.
   rpc StartDatabaseIntegrityCheck(Empty) returns (AdvancedActionResponse);
   // Where the integrity check is and what it has removed so far. After a
   // check
@@ -1367,9 +1372,13 @@ message AdvancedActionResponse {
   // the ejects, their undos and the purge; 0 from every other call.
   int32 failure_count = 3;
   // Why the action failed, in English, for a log or an alert. Empty on
-  // success. For an eject, set only when no file was done, and then it is the
-  // last file's error. Some failures give no message.
+  // success. For an eject, an undo and the purge: the reason the last failed
+  // file was left, whenever `failure_count` is not 0.
   string error_message = 4;
+  // Files left as they are because their drive is not connected. They are
+  // neither done nor failed; run the call again with the drive connected.
+  // Filled only by the undos of the bulk ejects.
+  int32 skipped_unavailable = 5;
 }
 
 // The progress of the integrity check that is running, or the result of the
@@ -1409,6 +1418,10 @@ message IntegrityCheckStatusResponse {
   // change. "Complete" when it ended well, "Failed: " and the reason when it
   // did not, empty when none has run.
   string current_phase = 10;
+  // Files left as they are because their drive is not connected or their
+  // location's folder could not be read. Run the check again with the drive
+  // connected to have them looked at.
+  int32 files_unreachable = 11;
 }
 
 // The outcome of ClearAllCaches.
