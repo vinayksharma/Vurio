@@ -185,6 +185,33 @@ TEST_F(ExifSearchE2ETest, CameraMakeQuery)
     EXPECT_EQ(idsOf(r), std::vector<int>{canon_id_});
 }
 
+TEST_F(ExifSearchE2ETest, ARowReadByPathCarriesTheCameraAndExposure)
+{
+    // What scene signals and pipeline conditions read about one photo.
+    insert("/lib/by_path.arw", [](ExifInfo &e) {
+        e.make = "Sony";
+        e.model = "DSC-RX100M6";
+        e.lens_model = "24-200mm F2.8-4.5";
+        e.iso = 250;
+        e.exposure_time = 1.0f / 160.0f;
+        e.f_number = 11.0f;
+        e.focal_length = 9.0f;
+    });
+    auto row = ScannedFilesOps::getByPath(*db_, "/lib/by_path.arw");
+    ASSERT_TRUE(row.has_value());
+    ASSERT_TRUE(row->exif_iso.has_value());
+    EXPECT_EQ(*row->exif_iso, 250u);
+    ASSERT_TRUE(row->exif_exposure_time.has_value());
+    EXPECT_NEAR(*row->exif_exposure_time, 1.0 / 160.0, 1e-6);
+    ASSERT_TRUE(row->exif_f_number.has_value());
+    EXPECT_NEAR(*row->exif_f_number, 11.0, 1e-6);
+    ASSERT_TRUE(row->exif_focal_length.has_value());
+    EXPECT_NEAR(*row->exif_focal_length, 9.0, 1e-6);
+    EXPECT_EQ(row->exif_make.value_or(""), "Sony");
+    EXPECT_EQ(row->exif_model.value_or(""), "DSC-RX100M6");
+    EXPECT_EQ(row->exif_lens_model.value_or(""), "24-200mm F2.8-4.5");
+}
+
 TEST_F(ExifSearchE2ETest, IsoComparisonQuery)
 {
     auto r = engine_->search("photos iso above 1600");
