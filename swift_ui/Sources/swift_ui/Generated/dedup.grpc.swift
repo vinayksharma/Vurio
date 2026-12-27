@@ -2508,6 +2508,11 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceClientProtocol: GRPCClient 
     _ request: Vurio_Dedup_SetUserThemeRequest,
     callOptions: CallOptions?
   ) -> UnaryCall<Vurio_Dedup_SetUserThemeRequest, Vurio_Dedup_AdvancedActionResponse>
+
+  func listAuditEvents(
+    _ request: Vurio_Dedup_ListAuditEventsRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_ListAuditEventsRequest, Vurio_Dedup_ListAuditEventsResponse>
 }
 
 extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
@@ -2804,6 +2809,28 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
       interceptors: self.interceptors?.makeSetUserThemeInterceptors() ?? []
     )
   }
+
+  /// AUDIT-1: read the audit trail, newest first, a page at a time. There
+  /// are two trails: the open catalogue's own (ejects, restores, purges,
+  /// exports, edits, photographs added, locations, recipes) and the app's
+  /// (what was done to a catalogue as a whole), which outlives a catalogue.
+  /// Rows are only ever added; nothing here changes or removes one.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to ListAuditEvents.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func listAuditEvents(
+    _ request: Vurio_Dedup_ListAuditEventsRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_ListAuditEventsRequest, Vurio_Dedup_ListAuditEventsResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_AdvancedSettingsServiceClientMetadata.Methods.listAuditEvents.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListAuditEventsInterceptors() ?? []
+    )
+  }
 }
 
 @available(*, deprecated)
@@ -2950,6 +2977,11 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceAsyncClientProtocol: GRPCCl
     _ request: Vurio_Dedup_SetUserThemeRequest,
     callOptions: CallOptions?
   ) -> GRPCAsyncUnaryCall<Vurio_Dedup_SetUserThemeRequest, Vurio_Dedup_AdvancedActionResponse>
+
+  func makeListAuditEventsCall(
+    _ request: Vurio_Dedup_ListAuditEventsRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_ListAuditEventsRequest, Vurio_Dedup_ListAuditEventsResponse>
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -3153,6 +3185,18 @@ extension Vurio_Dedup_AdvancedSettingsServiceAsyncClientProtocol {
       interceptors: self.interceptors?.makeSetUserThemeInterceptors() ?? []
     )
   }
+
+  internal func makeListAuditEventsCall(
+    _ request: Vurio_Dedup_ListAuditEventsRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_ListAuditEventsRequest, Vurio_Dedup_ListAuditEventsResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_AdvancedSettingsServiceClientMetadata.Methods.listAuditEvents.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListAuditEventsInterceptors() ?? []
+    )
+  }
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -3348,6 +3392,18 @@ extension Vurio_Dedup_AdvancedSettingsServiceAsyncClientProtocol {
       interceptors: self.interceptors?.makeSetUserThemeInterceptors() ?? []
     )
   }
+
+  internal func listAuditEvents(
+    _ request: Vurio_Dedup_ListAuditEventsRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_ListAuditEventsResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_AdvancedSettingsServiceClientMetadata.Methods.listAuditEvents.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListAuditEventsInterceptors() ?? []
+    )
+  }
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -3416,6 +3472,9 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceClientInterceptorFactoryPro
 
   /// - Returns: Interceptors to use when invoking 'setUserTheme'.
   func makeSetUserThemeInterceptors() -> [ClientInterceptor<Vurio_Dedup_SetUserThemeRequest, Vurio_Dedup_AdvancedActionResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'listAuditEvents'.
+  func makeListAuditEventsInterceptors() -> [ClientInterceptor<Vurio_Dedup_ListAuditEventsRequest, Vurio_Dedup_ListAuditEventsResponse>]
 }
 
 internal enum Vurio_Dedup_AdvancedSettingsServiceClientMetadata {
@@ -3439,6 +3498,7 @@ internal enum Vurio_Dedup_AdvancedSettingsServiceClientMetadata {
       Vurio_Dedup_AdvancedSettingsServiceClientMetadata.Methods.configurePurityOrder,
       Vurio_Dedup_AdvancedSettingsServiceClientMetadata.Methods.getUserTheme,
       Vurio_Dedup_AdvancedSettingsServiceClientMetadata.Methods.setUserTheme,
+      Vurio_Dedup_AdvancedSettingsServiceClientMetadata.Methods.listAuditEvents,
     ]
   )
 
@@ -3536,6 +3596,12 @@ internal enum Vurio_Dedup_AdvancedSettingsServiceClientMetadata {
     internal static let setUserTheme = GRPCMethodDescriptor(
       name: "SetUserTheme",
       path: "/vurio.dedup.AdvancedSettingsService/SetUserTheme",
+      type: GRPCCallType.unary
+    )
+
+    internal static let listAuditEvents = GRPCMethodDescriptor(
+      name: "ListAuditEvents",
+      path: "/vurio.dedup.AdvancedSettingsService/ListAuditEvents",
       type: GRPCCallType.unary
     )
   }
@@ -8442,6 +8508,13 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceProvider: CallHandlerProvid
   func getUserTheme(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_GetUserThemeResponse>
 
   func setUserTheme(request: Vurio_Dedup_SetUserThemeRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
+
+  /// AUDIT-1: read the audit trail, newest first, a page at a time. There
+  /// are two trails: the open catalogue's own (ejects, restores, purges,
+  /// exports, edits, photographs added, locations, recipes) and the app's
+  /// (what was done to a catalogue as a whole), which outlives a catalogue.
+  /// Rows are only ever added; nothing here changes or removes one.
+  func listAuditEvents(request: Vurio_Dedup_ListAuditEventsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ListAuditEventsResponse>
 }
 
 extension Vurio_Dedup_AdvancedSettingsServiceProvider {
@@ -8600,6 +8673,15 @@ extension Vurio_Dedup_AdvancedSettingsServiceProvider {
         userFunction: self.setUserTheme(request:context:)
       )
 
+    case "ListAuditEvents":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_ListAuditEventsRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_ListAuditEventsResponse>(),
+        interceptors: self.interceptors?.makeListAuditEventsInterceptors() ?? [],
+        userFunction: self.listAuditEvents(request:context:)
+      )
+
     default:
       return nil
     }
@@ -8698,6 +8780,16 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceAsyncProvider: CallHandlerP
     request: Vurio_Dedup_SetUserThemeRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
+
+  /// AUDIT-1: read the audit trail, newest first, a page at a time. There
+  /// are two trails: the open catalogue's own (ejects, restores, purges,
+  /// exports, edits, photographs added, locations, recipes) and the app's
+  /// (what was done to a catalogue as a whole), which outlives a catalogue.
+  /// Rows are only ever added; nothing here changes or removes one.
+  func listAuditEvents(
+    request: Vurio_Dedup_ListAuditEventsRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_ListAuditEventsResponse
 }
 
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -8863,6 +8955,15 @@ extension Vurio_Dedup_AdvancedSettingsServiceAsyncProvider {
         wrapping: { try await self.setUserTheme(request: $0, context: $1) }
       )
 
+    case "ListAuditEvents":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_ListAuditEventsRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_ListAuditEventsResponse>(),
+        interceptors: self.interceptors?.makeListAuditEventsInterceptors() ?? [],
+        wrapping: { try await self.listAuditEvents(request: $0, context: $1) }
+      )
+
     default:
       return nil
     }
@@ -8934,6 +9035,10 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceServerInterceptorFactoryPro
   /// - Returns: Interceptors to use when handling 'setUserTheme'.
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeSetUserThemeInterceptors() -> [ServerInterceptor<Vurio_Dedup_SetUserThemeRequest, Vurio_Dedup_AdvancedActionResponse>]
+
+  /// - Returns: Interceptors to use when handling 'listAuditEvents'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeListAuditEventsInterceptors() -> [ServerInterceptor<Vurio_Dedup_ListAuditEventsRequest, Vurio_Dedup_ListAuditEventsResponse>]
 }
 
 internal enum Vurio_Dedup_AdvancedSettingsServiceServerMetadata {
@@ -8957,6 +9062,7 @@ internal enum Vurio_Dedup_AdvancedSettingsServiceServerMetadata {
       Vurio_Dedup_AdvancedSettingsServiceServerMetadata.Methods.configurePurityOrder,
       Vurio_Dedup_AdvancedSettingsServiceServerMetadata.Methods.getUserTheme,
       Vurio_Dedup_AdvancedSettingsServiceServerMetadata.Methods.setUserTheme,
+      Vurio_Dedup_AdvancedSettingsServiceServerMetadata.Methods.listAuditEvents,
     ]
   )
 
@@ -9054,6 +9160,12 @@ internal enum Vurio_Dedup_AdvancedSettingsServiceServerMetadata {
     internal static let setUserTheme = GRPCMethodDescriptor(
       name: "SetUserTheme",
       path: "/vurio.dedup.AdvancedSettingsService/SetUserTheme",
+      type: GRPCCallType.unary
+    )
+
+    internal static let listAuditEvents = GRPCMethodDescriptor(
+      name: "ListAuditEvents",
+      path: "/vurio.dedup.AdvancedSettingsService/ListAuditEvents",
       type: GRPCCallType.unary
     )
   }

@@ -1,4 +1,5 @@
 #include "catalogue/catalogue_manager.hpp"
+#include "database/audit_ops.hpp"
 #include "database/database_manager.hpp"
 #include "database/user_settings_ops.hpp"
 #include <Poco/Data/Session.h>
@@ -66,6 +67,18 @@ namespace MediaDedup::Catalogue
         return "none";
     }
 
+    namespace
+    {
+        // AUDIT-1: one row in the app's trail about a catalogue as a whole.
+        // file_path is its folder before the change.
+        void audit(DatabaseManager &app_db, const char *event, const CatalogueRow &row, nlohmann::json detail = nlohmann::json::object())
+        {
+            detail["id"] = row.id;
+            detail["name"] = row.name;
+            AuditOps::record(app_db, event, row.path, detail.dump());
+        }
+    }
+
     Manager &Manager::instance()
     {
         static Manager manager;
@@ -122,6 +135,7 @@ namespace MediaDedup::Catalogue
             return result;
         }
         log().information("Catalogue '%s' created at %s", row.name, row.path);
+        audit(*db, Audit::kCatalogueCreate, row);
         result.ok = true;
         result.catalogue = row;
         return result;
@@ -239,6 +253,9 @@ namespace MediaDedup::Catalogue
         DatabaseManager &db = *app_db;
         CataloguesOps::ensureTable(db);
         UserSettingsOps::ensureTable(db);
+        // AUDIT-1: what is done to a catalogue as a whole is kept here, in
+        // the app's database, so the record outlives the catalogue.
+        AuditOps::ensureTable(db);
         sweepScratch();
         // What was asked of the catalogue that was open: now nobody has it.
         const std::string notice = applyPending(db);
@@ -507,6 +524,7 @@ namespace MediaDedup::Catalogue
             return r;
         UserSettingsOps::upsert(*db, kNextKey, id);
         r.restart = true;
+        audit(*db, Audit::kCatalogueOpen, *row);
         return r;
     }
 
@@ -521,9 +539,13 @@ namespace MediaDedup::Catalogue
             return r;
         }
         r.catalogue = *row;
+        std::string was;
+        UserSettingsOps::get(*db, kDefaultKey, was);
         r.ok = UserSettingsOps::upsert(*db, kDefaultKey, id);
         if (!r.ok)
             r.error = "Could not record the default catalogue.";
+        else if (was != id)
+            audit(*db, Audit::kCatalogueDefault, *row);
         return r;
     }
 
@@ -578,8 +600,11 @@ namespace MediaDedup::Catalogue
         manifest.name = name;
         std::string ignored;
         Folder::writeManifest(to, manifest, ignored);
+        const CatalogueRow before = row;
         row.name = name;
         row.path = normalized(to);
+        // The folder has moved, whatever becomes of the list.
+        audit(db, Audit::kCatalogueRename, before, {{"to_name", row.name}, {"to", row.path}});
         if (!CataloguesOps::upsert(db, row))
         {
             r.error = "The folder was renamed but the list could not be updated.";
@@ -632,7 +657,9 @@ namespace MediaDedup::Catalogue
         lock.release();
         if (!moveFolder(from, to, r.error))
             return r;
+        const CatalogueRow before = row;
         row.path = normalized(to);
+        audit(db, Audit::kCatalogueMove, before, {{"to", row.path}});
         if (!CataloguesOps::upsert(db, row))
         {
             r.error = "The folder was moved but the list could not be updated.";
@@ -685,6 +712,7 @@ namespace MediaDedup::Catalogue
             UserSettingsOps::remove(db, kDefaultKey);
         log().information("Catalogue '%s' deleted (%d imported photos kept%s%s)", row.name, r.kept_files,
                           std::string(r.kept_files ? " in " : ""), r.kept_folder);
+        audit(db, Audit::kCatalogueDelete, row, {{"kept_files", r.kept_files}, {"kept_folder", r.kept_folder}});
         r.ok = true;
         return r;
     }
@@ -713,7 +741,7 @@ namespace MediaDedup::Catalogue
             r.error = to.string() + " already exists.";
         if (!r.error.empty())
             return r;
-        UserSettingsOps::upsert(*db, kPendingKey, nlohmann::json{{"op", "rename"}, {"id", id}, {"name", name}}.dump());
+        UserSettingsOps::upsert(*db, kPendingKey, nlohmann::json{{"op", "rename"}, {"id", id}, {"name", name}, {"actor", Audit::ActorScope::current()}}.dump());
         UserSettingsOps::upsert(*db, kNextKey, id); // and come back to it
         r.ok = r.restart = true;
         return r;
@@ -749,7 +777,7 @@ namespace MediaDedup::Catalogue
             r.error = parent + " is not a folder.";
         if (!r.error.empty())
             return r;
-        UserSettingsOps::upsert(*db, kPendingKey, nlohmann::json{{"op", "move"}, {"id", id}, {"parent", parent}}.dump());
+        UserSettingsOps::upsert(*db, kPendingKey, nlohmann::json{{"op", "move"}, {"id", id}, {"parent", parent}, {"actor", Audit::ActorScope::current()}}.dump());
         UserSettingsOps::upsert(*db, kNextKey, id); // and come back to it
         r.ok = r.restart = true;
         return r;
@@ -775,7 +803,7 @@ namespace MediaDedup::Catalogue
         r.kept_files = fs::is_directory(paths.imports(), ec) ? countFiles(paths.imports()) : 0;
         if (r.kept_files > 0)
             r.kept_folder = paths.imports().string();
-        UserSettingsOps::upsert(*db, kPendingKey, nlohmann::json{{"op", "delete"}, {"id", id}}.dump());
+        UserSettingsOps::upsert(*db, kPendingKey, nlohmann::json{{"op", "delete"}, {"id", id}, {"actor", Audit::ActorScope::current()}}.dump());
         r.ok = r.restart = true;
         return r;
     }
@@ -807,6 +835,7 @@ namespace MediaDedup::Catalogue
             r.error = folder + " holds another catalogue (\"" + manifest->name + "\"), not \"" + row->name + "\".";
             return r;
         }
+        const CatalogueRow before = *row;
         row->path = normalized(folder);
         // The name is the folder's name: follow a folder renamed in Finder
         // when that name is free, otherwise keep the one in the list.
@@ -829,6 +858,7 @@ namespace MediaDedup::Catalogue
             return r;
         }
         log().information("Catalogue '%s' located at %s", row->name, row->path);
+        audit(*db, Audit::kCatalogueLocate, before, {{"to", row->path}, {"to_name", row->name}});
         r.catalogue = *row;
         r.ok = true;
         // The one this server was meant to open: open it now.
@@ -854,6 +884,8 @@ namespace MediaDedup::Catalogue
         auto row = CataloguesOps::get(db, id);
         if (!row)
             return "";
+        // Done now, asked for before the restart: the trail names who asked.
+        Audit::ActorScope who(j.value("actor", std::string()));
         ActionResult r;
         if (op == "rename")
             r = applyRename(db, *row, j.value("name", std::string()));

@@ -32,6 +32,7 @@
 #include "database/day_groups_ops.hpp"
 #include "database/user_settings_ops.hpp"
 #include "database/ejected_files_ops.hpp"
+#include "database/audit_ops.hpp"
 #include "orchestration/thread_pool_manager.hpp"
 #include <Poco/SHA1Engine.h>
 #include <Poco/DigestEngine.h>
@@ -63,3 +64,16 @@
 #include <random>
 #include <fstream>
 #include <cstdlib>
+
+namespace MediaDedup {
+namespace Core {
+
+// AUDIT-1: who a request is from, as the audit trail names them. The
+// client's address today; a device or user identity is the owner's to
+// decide.
+inline std::string actorOf(const grpc::ServerContext* context) {
+    return context ? context->peer() : std::string();
+}
+
+} // namespace Core
+} // namespace MediaDedup

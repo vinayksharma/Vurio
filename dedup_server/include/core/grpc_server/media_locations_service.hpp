@@ -25,6 +25,15 @@ class MediaLocationsServiceImpl final : public vurio::dedup::MediaLocationsServi
     // the 2 s status poll. Optional: null in tests and if the finder is disabled.
     std::shared_ptr<MediaDedup::Orchestration::DuplicateFinder> duplicate_finder_;
     bool face_scan_enabled_ = false;
+
+    bool locationIsRegistered(const std::string& folder) const {
+        std::error_code ec;
+        const auto target = std::filesystem::weakly_canonical(folder, ec);
+        for (const auto& kv : files_->listMediaLocations())
+            if (std::filesystem::weakly_canonical(kv.second, ec) == target)
+                return true;
+        return false;
+    }
 public:
     explicit MediaLocationsServiceImpl(std::shared_ptr<FilesService> f, std::shared_ptr<ThreadPoolManager> tpm, DatabaseManager* db, std::shared_ptr<MediaDedup::Orchestration::SchedulerService> scheduler,
                                        std::shared_ptr<MediaDedup::Orchestration::DuplicateFinder> duplicate_finder = nullptr,
@@ -107,12 +116,18 @@ public:
                 return grpc::Status::OK;
             }
         }
+        MediaDedup::Audit::ActorScope who(actorOf(context));
+        const bool known = locationIsRegistered(request->path());
         bool success = files_->registerMediaLocation(request->path());
         reply->set_success(success);
         if (!success) {
             reply->set_error_message("Failed to register location.");
             return grpc::Status::OK;
         }
+        // AUDIT-1: registering a location that is there already only scans it again.
+        if (!known && db_)
+            MediaDedup::AuditOps::record(*db_, MediaDedup::Audit::kLocationAdd, request->path(),
+                                         nlohmann::json{{"edits_root", request->edits_root()}}.dump());
         if (!request->edits_root().empty() && store.isInitialized()) {
             auto result = store.setEditsRoot(request->path(), request->edits_root());
             if (!result.ok) {
@@ -146,6 +161,13 @@ public:
         reply->set_success(success);
         if (!success) {
             reply->set_error_message("Failed to deregister location.");
+        } else if (db_) {
+            // AUDIT-1: the photographs stay on disk; the catalogue forgets them.
+            MediaDedup::Audit::ActorScope who(actorOf(context));
+            MediaDedup::AuditOps::record(
+                *db_, MediaDedup::Audit::kLocationRemove, request->path(),
+                nlohmann::json{{"edit_files_deleted", reply->adjustment_files_deleted()},
+                               {"delete_edit_files", request->delete_adjustment_files()}}.dump());
         }
         return grpc::Status::OK;
     }
@@ -156,6 +178,11 @@ public:
         reply->set_success(result.success);
         reply->set_error_message(result.error_message);
         reply->set_files_updated(result.files_updated);
+        if (result.success && db_) {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
+            MediaDedup::AuditOps::record(*db_, MediaDedup::Audit::kLocationMove, request->old_path(),
+                                         nlohmann::json{{"to", request->new_path()}, {"files", result.files_updated}}.dump());
+        }
         return grpc::Status::OK;
     }
 
@@ -167,6 +194,13 @@ public:
         reply->set_files_updated(result.files_updated);
         reply->set_old_path(result.old_path);
         reply->set_new_path(result.new_path);
+        if (result.success && db_) {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
+            MediaDedup::AuditOps::record(
+                *db_, MediaDedup::Audit::kFileRelink, request->member_path(),
+                nlohmann::json{{"to", request->located_path()}, {"location", result.old_path},
+                               {"location_to", result.new_path}, {"files", result.files_updated}}.dump());
+        }
         return grpc::Status::OK;
     }
 };

@@ -69,7 +69,7 @@ public:
     }
 
     // CHAIN-6 (docs §8): a new file in the user's folder, nothing else.
-    grpc::Status ExportRendered(grpc::ServerContext*, const vurio::dedup::ExportRequest* request,
+    grpc::Status ExportRendered(grpc::ServerContext* context, const vurio::dedup::ExportRequest* request,
                                 vurio::dedup::ExportResponse* reply) override {
         using MediaDedup::Adjustments::ExportResult;
         if (request->file_path().empty())
@@ -102,6 +102,14 @@ public:
         reply->set_exif_copied(result.exif_copied);
         reply->set_warning(result.warning);
         reply->set_replaced(result.replaced);
+        if (result.outcome == ExportResult::Outcome::Ok) {
+            // AUDIT-1: what was written and where. The source is not touched.
+            MediaDedup::Audit::ActorScope who(actorOf(context));
+            MediaDedup::AuditOps::record(
+                *db(), MediaDedup::Audit::kExport, request->file_path(),
+                nlohmann::json{{"to", result.written_path}, {"width", result.width}, {"height", result.height},
+                               {"source_file", r.original}, {"replaced", result.replaced}}.dump());
+        }
         switch (result.outcome) {
             case ExportResult::Outcome::Ok: return grpc::Status::OK;
             case ExportResult::Outcome::Invalid: return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, result.error);
@@ -299,9 +307,10 @@ public:
         return grpc::Status::OK;
     }
 
-    grpc::Status SetAdjustments(grpc::ServerContext*, const vurio::dedup::SetAdjustmentsRequest* request,
+    grpc::Status SetAdjustments(grpc::ServerContext* context, const vurio::dedup::SetAdjustmentsRequest* request,
                                 vurio::dedup::SetAdjustmentsResponse* reply) override {
         using Outcome = MediaDedup::Adjustments::AdjustmentStore::Outcome;
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         auto result = MediaDedup::Adjustments::AdjustmentStore::instance().setDocument(
             request->file_path(), request->document_json(), request->step_label());
         reply->set_success(result.outcome == Outcome::Ok);
@@ -355,16 +364,18 @@ public:
         return grpc::Status::OK;
     }
 
-    grpc::Status StepHistory(grpc::ServerContext*, const vurio::dedup::StepHistoryRequest* request,
+    grpc::Status StepHistory(grpc::ServerContext* context, const vurio::dedup::StepHistoryRequest* request,
                              vurio::dedup::AdjustmentDocumentResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         auto result = MediaDedup::Adjustments::AdjustmentStore::instance().stepHistory(
             request->file_path(), request->delta(), request->use_index(), request->index());
         return fillCommit(result, reply);
     }
 
     // CHAIN-7e
-    grpc::Status SnapshotHistory(grpc::ServerContext*, const vurio::dedup::SnapshotRequest* request,
+    grpc::Status SnapshotHistory(grpc::ServerContext* context, const vurio::dedup::SnapshotRequest* request,
                                  vurio::dedup::AdjustmentDocumentResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         auto result = MediaDedup::Adjustments::AdjustmentStore::instance().snapshotHistory(
             request->file_path(), request->action(), request->name(), request->snapshot_id());
         return fillCommit(result, reply);
@@ -403,10 +414,16 @@ public:
         return grpc::Status::OK;
     }
 
-    grpc::Status SetEditsRoot(grpc::ServerContext*, const vurio::dedup::SetEditsRootRequest* request,
+    grpc::Status SetEditsRoot(grpc::ServerContext* context, const vurio::dedup::SetEditsRootRequest* request,
                               vurio::dedup::SetEditsRootResponse* reply) override {
         auto result = MediaDedup::Adjustments::AdjustmentStore::instance().setEditsRoot(
             request->location_path(), request->edits_root());
+        if (result.ok && db()) {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
+            MediaDedup::AuditOps::record(
+                *db(), MediaDedup::Audit::kEditsRoot, request->location_path(),
+                nlohmann::json{{"to", request->edits_root()}, {"moved", result.moved}, {"failed", result.failed}}.dump());
+        }
         reply->set_success(result.ok);
         reply->set_error_message(result.error);
         reply->set_moved(result.moved);

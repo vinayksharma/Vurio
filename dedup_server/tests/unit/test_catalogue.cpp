@@ -14,7 +14,9 @@
 #include <Poco/Data/RecordSet.h>
 #include <Poco/Data/Session.h>
 #include <Poco/Data/Statement.h>
+#include "database/audit_ops.hpp"
 #include "database/database_manager.hpp"
+#include <nlohmann/json.hpp>
 #include "database/user_settings_ops.hpp"
 
 namespace fs = std::filesystem;
@@ -397,6 +399,82 @@ TEST_F(CatalogueTest, RenamingRenamesTheFolder)
     EXPECT_EQ(Manager::instance().paths().root, home_ / "catalogues" / "Main");
     EXPECT_FALSE(fs::exists(home_ / "catalogues" / "default"));
     EXPECT_TRUE(after.notice.empty());
+}
+
+// AUDIT-1: what is done to a catalogue as a whole is in the app's trail,
+// which outlives the catalogue. What the open catalogue is asked to do is
+// done after the restart, and still names who asked.
+TEST_F(CatalogueTest, WhatIsDoneToACatalogueIsInTheAppsTrail)
+{
+    Status st = launch();
+    ASSERT_TRUE(st.open);
+    // The first launch made `default` itself: nobody asked.
+    auto events = AuditOps::list(*app_db_);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].event, "catalogue.create");
+    EXPECT_EQ(events[0].actor, "");
+
+    CreateResult trips;
+    {
+        Audit::ActorScope who("the menu");
+        trips = Manager::instance().create("Trips", "");
+        ASSERT_TRUE(trips.ok);
+        EXPECT_FALSE(Manager::instance().create("trips", "").ok) << "refused: no row";
+        ASSERT_TRUE(Manager::instance().setDefault(trips.catalogue.id).ok);
+        ASSERT_TRUE(Manager::instance().setDefault(trips.catalogue.id).ok); // already: no row
+        ASSERT_TRUE(Manager::instance().rename(trips.catalogue.id, "Journeys").ok);
+        ASSERT_TRUE(Manager::instance().select(st.catalogue.id).ok); // open already: no row
+    }
+    events = AuditOps::list(*app_db_);
+    ASSERT_EQ(events.size(), 4u);
+    EXPECT_EQ(events[0].event, "catalogue.rename");
+    EXPECT_EQ(fs::path(events[0].file_path), home_ / "catalogues" / "Trips") << "where it was";
+    auto detail = nlohmann::json::parse(events[0].detail);
+    EXPECT_EQ(detail.value("id", ""), trips.catalogue.id);
+    EXPECT_EQ(detail.value("name", ""), "Trips");
+    EXPECT_EQ(detail.value("to_name", ""), "Journeys");
+    EXPECT_EQ(fs::path(detail.value("to", "")), home_ / "catalogues" / "Journeys");
+    EXPECT_EQ(events[1].event, "catalogue.default");
+    EXPECT_EQ(events[2].event, "catalogue.create");
+    EXPECT_EQ(events[2].actor, "the menu");
+
+    // The open one: nothing is recorded until it has happened.
+    fs::path elsewhere = home_ / "elsewhere";
+    fs::create_directories(elsewhere);
+    {
+        Audit::ActorScope who("the window");
+        ASSERT_TRUE(Manager::instance().move(st.catalogue.id, elsewhere.string()).restart);
+    }
+    EXPECT_EQ(AuditOps::count(*app_db_), 4);
+    quit();
+    openAppDb();
+    ASSERT_TRUE(launch(st.catalogue.id).open);
+    auto moves = AuditOps::list(*app_db_, "catalogue.move");
+    ASSERT_EQ(moves.size(), 1u);
+    EXPECT_EQ(moves[0].actor, "the window") << "who asked before the restart";
+    EXPECT_EQ(fs::path(nlohmann::json::parse(moves[0].detail).value("to", "")), elsewhere / "default");
+
+    // Opening another one, and deleting one: the row is still there when
+    // the catalogue is not.
+    {
+        Audit::ActorScope who("the menu");
+        ASSERT_TRUE(Manager::instance().select(trips.catalogue.id).restart);
+        touch(home_ / "catalogues" / "Journeys" / "vurio" / "2026-12-19" / "a.jpg");
+    }
+    EXPECT_EQ(AuditOps::list(*app_db_, "catalogue.open").size(), 1u);
+    quit();
+    openAppDb();
+    ASSERT_TRUE(launch(st.catalogue.id).open);
+    ASSERT_TRUE(Manager::instance().remove(trips.catalogue.id).ok);
+    auto deletes = AuditOps::list(*app_db_, "catalogue.delete");
+    ASSERT_EQ(deletes.size(), 1u);
+    detail = nlohmann::json::parse(deletes[0].detail);
+    EXPECT_EQ(detail.value("name", ""), "Journeys");
+    EXPECT_EQ(detail.value("kept_files", 0), 1);
+    EXPECT_FALSE(detail.value("kept_folder", "").empty());
+    EXPECT_EQ(AuditOps::kinds(*app_db_),
+              (std::vector<std::string>{"catalogue.create", "catalogue.default", "catalogue.delete", "catalogue.move",
+                                        "catalogue.open", "catalogue.rename"}));
 }
 
 TEST_F(CatalogueTest, MovingTakesTheFolderAlong)
