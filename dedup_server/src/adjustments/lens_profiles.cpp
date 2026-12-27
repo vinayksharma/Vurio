@@ -232,7 +232,31 @@ namespace MediaDedup::Adjustments
             return out;
         }
         out.lens = lens->model;
-        fill(*lens, *camera, q, out);
+        // The lens as calibrated on other sensors supplies what the
+        // nearest calibration lacks, nearest first.
+        std::vector<const Lens *> same;
+        for (const Lens *l : fitting)
+            if (l->model == lens->model)
+                same.push_back(l);
+        std::stable_sort(same.begin(), same.end(), [&](const Lens *a, const Lens *b) {
+            return std::fabs(a->crop - camera->crop) < std::fabs(b->crop - camera->crop);
+        });
+        for (const Lens *l : same)
+            fill(*l, *camera, q, out);
+        out.found = out.distortion || out.colour || out.vignetting;
+        if (!out.found)
+            out.message = "The profile for \"" + lens->model + "\" has nothing for this photograph.";
+        else
+        {
+            std::string missing;
+            for (const auto &[have, what] : {std::pair<bool, const char *>{out.distortion, "distortion"},
+                                             {out.colour, "colour fringes"},
+                                             {out.vignetting, "vignetting"}})
+                if (!have)
+                    missing += std::string(missing.empty() ? "" : " or ") + what;
+            if (!missing.empty())
+                out.message = "The profile has no " + missing + ".";
+        }
         return out;
     }
 
@@ -264,7 +288,7 @@ namespace MediaDedup::Adjustments
         };
 
         nlohmann::json &p = out.params;
-        if (!lens.d.empty())
+        if (!lens.d.empty() && !out.distortion)
         {
             const auto row = at(lens.d);
             const double d = 1 - row[1] - row[2] - row[3];
@@ -276,7 +300,7 @@ namespace MediaDedup::Adjustments
                 out.distortion = true;
             }
         }
-        if (!lens.t.empty())
+        if (!lens.t.empty() && !out.colour)
         {
             const auto row = at(lens.t);
             p["ca_red"] = r6(row[1] - 1);
@@ -285,7 +309,7 @@ namespace MediaDedup::Adjustments
             p["ca_blue_edge"] = r6(row[4] * s * s);
             out.colour = true;
         }
-        if (!lens.v.empty() && q.aperture > 0)
+        if (!lens.v.empty() && q.aperture > 0 && !out.vignetting)
         {
             const double lo = lens.minFocal(), span = lens.maxFocal() - lo;
             const double distance = q.distance > 0 ? q.distance : 1000.0;
@@ -327,20 +351,6 @@ namespace MediaDedup::Adjustments
                 p["vignetting_r6"] = r6(-k[2] * q2 * q2 * q2);
                 out.vignetting = true;
             }
-        }
-        out.found = out.distortion || out.colour || out.vignetting;
-        if (!out.found)
-            out.message = "The profile for \"" + lens.model + "\" has nothing for this photograph.";
-        else
-        {
-            std::string missing;
-            for (const auto &[have, what] : {std::pair<bool, const char *>{out.distortion, "distortion"},
-                                             {out.colour, "colour fringes"},
-                                             {out.vignetting, "vignetting"}})
-                if (!have)
-                    missing += std::string(missing.empty() ? "" : " or ") + what;
-            if (!missing.empty())
-                out.message = "The profile has no " + missing + ".";
         }
     }
 }

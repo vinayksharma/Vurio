@@ -614,9 +614,9 @@ namespace
         {"maker": "Acme", "model": "Acme 85mm f/2", "mounts": ["M"], "crop": 1.0, "aspect": 1.5, "type": "rectilinear",
          "d": [[85, 0, 0.09, 0]]},
         {"maker": "Acme", "model": "Acme 85mm f/2", "mounts": ["M"], "crop": 1.5, "aspect": 1.5, "type": "rectilinear",
-         "d": [[85, 0, 0.03, 0]], "t": [[85, 1.0001, 1.0, 0, 0]]},
+         "d": [[85, 0, 0.03, 0]]},
         {"maker": "Acme", "model": "Acme 85mm f/2", "mounts": ["M"], "crop": 1.2, "aspect": 1.5, "type": "rectilinear",
-         "d": [[85, 0, 0.06, 0]]},
+         "d": [[85, 0, 0.06, 0]], "t": [[85, 1.0001, 1.0, 0, 0]]},
         {"maker": "Acme", "model": "Fixed 7 & compatibles", "mounts": ["acmeFixed7"], "crop": 2.0, "aspect": 1.5, "type": "rectilinear",
          "d": [[10, 0, -0.03, 0]]}
       ]})";
@@ -706,6 +706,9 @@ TEST(LensProfilesTest, TheLensIsFoundByNameByMountOrOffered)
     ASSERT_TRUE(m.found) << m.message;
     EXPECT_NEAR(m.params["distortion"].get<double>(), 0.03 / 0.97, 1e-6);
     EXPECT_EQ(m.message, "The profile has no vignetting.");
+    // What the nearest lacks comes from the next nearest that has it:
+    // colour from the crop 1.2 calibration; none has vignetting.
+    EXPECT_NEAR(m.params["ca_red"].get<double>(), 0.0001, 1e-9);
     m = profiles.match(tele, "Acme 85mm f/2");
     EXPECT_NEAR(m.params["distortion"].get<double>(), 0.03 / 0.97, 1e-6);
     tele.lens.clear();

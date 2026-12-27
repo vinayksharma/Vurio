@@ -31,6 +31,10 @@
 // interpolated linearly and held at the ends. Vignetting is Lensfun's
 // inverse-distance weighting over focal length, aperture and distance
 // (power 3.5), and is left out when no calibration is within distance 1.
+//
+// A lens can be in the data more than once, calibrated on sensors of
+// different sizes. Each of the three corrections is taken from the
+// calibration nearest the camera's sensor size that has it.
 
 #include <map>
 #include <nlohmann/json.hpp>
@@ -94,6 +98,7 @@ namespace MediaDedup::Adjustments
         };
         const Camera *findCamera(const LensQuery &q) const;
         bool fits(const Lens &lens, const Camera &camera) const;
+        // Adds to `out` what this calibration has and `out` still lacks.
         void fill(const Lens &lens, const Camera &camera, const LensQuery &q, LensMatch &out) const;
 
         std::string source_;
