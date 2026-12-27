@@ -5,6 +5,8 @@
 // media tier (AR-7): NOT_FOUND when the file cannot be decoded for preview,
 // INVALID_ARGUMENT for a document the engine refuses.
 
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 #include "core/grpc_server/grpc_service_common.hpp"
 #include "adjustments/preview_session.hpp"
 
@@ -27,6 +29,9 @@ public:
         req.solo_lane_id = request->solo_lane_id();
         req.overlay_lane_id = request->overlay_lane_id();
         req.focus_lane_id = request->focus_lane_id();
+        // PIPE-OPT-1: a client on this machine takes the frame as raw
+        // pixels in shared memory: no JPEG is encoded, sent or decoded.
+        req.raw_pixels = request->accept_shared_frame();
         auto response = MediaDedup::Adjustments::PreviewSessionManager::instance().render(request->file_path(), req);
         reply->set_seq(request->seq());
         switch (response.outcome) {
@@ -36,7 +41,25 @@ public:
             case Outcome::Internal: return grpc::Status(grpc::StatusCode::INTERNAL, response.error);
         }
         const auto& r = response.result;
-        reply->set_jpeg(r.jpeg.data(), r.jpeg.size());
+        if (!r.bgrx8.empty()) {
+            std::string name;
+            if (MediaDedup::Adjustments::SharedFrames::instance().publish(r.bgrx8, name)) {
+                auto* shared = reply->mutable_shared();
+                shared->set_name(name);
+                shared->set_bytes_per_row(r.bgrx8.cols * 4);
+                shared->set_byte_count(static_cast<int64_t>(r.bgrx8.cols) * 4 * r.bgrx8.rows);
+                shared->set_pixel_format("bgrx8");
+            } else {
+                // Shared memory is not to be had: the JPEG after all.
+                std::vector<uint8_t> jpeg;
+                cv::Mat bgr;
+                cv::cvtColor(r.bgrx8, bgr, cv::COLOR_BGRA2BGR);
+                cv::imencode(".jpg", bgr, jpeg, {cv::IMWRITE_JPEG_QUALITY, req.quality > 0 ? req.quality : 85});
+                reply->set_jpeg(jpeg.data(), jpeg.size());
+            }
+        } else {
+            reply->set_jpeg(r.jpeg.data(), r.jpeg.size());
+        }
         reply->set_width(r.width);
         reply->set_height(r.height);
         reply->set_render_ms(r.render_ms);

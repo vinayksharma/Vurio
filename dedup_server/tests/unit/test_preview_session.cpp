@@ -405,7 +405,18 @@ namespace
             std::map<std::string, std::vector<double>> stages;
             for (int i = 1; i <= 9; ++i)
             {
-                ASSERT_TRUE(session.render(compile(chain.build(0.10 + 0.01 * i)), side, 85, out, error)) << error;
+                // VURIO_BENCH_RAW=1: the frame as raw pixels, published to
+                // shared memory as the server does for a local client.
+                const bool raw = std::getenv("VURIO_BENCH_RAW") != nullptr;
+                ASSERT_TRUE(session.render(compile(chain.build(0.10 + 0.01 * i)), side, 85, out, error,
+                                           RenderPlan::RenderOptions(), raw))
+                    << error;
+                if (raw)
+                {
+                    StageTimer timer(&out.timings, "share");
+                    std::string name;
+                    ASSERT_TRUE(SharedFrames::instance().publish(out.bgrx8, name));
+                }
                 totals.push_back(out.timings.total());
                 for (const auto &[name, ms] : byStage(out.timings))
                     stages[name].push_back(ms);
@@ -562,3 +573,56 @@ TEST(PreviewSessionTest, CachedLanesRenderWhatAFreshSessionRenders)
     EXPECT_EQ(masks, 0) << out.timings.summary();
     EXPECT_EQ(steps, 1) << out.timings.summary();
 }
+
+// PIPE-OPT-1, step 4: a frame as raw pixels in shared memory, for a
+// client on the server's machine.
+#if defined(__APPLE__) || defined(__linux__)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+TEST(PreviewSessionTest, ARawFrameIsThePictureTheJpegShowsAndTravelsInSharedMemory)
+{
+    PreviewSession session("/x/raw.jpg", base(), Size{2000, 1500}, 256ull * 1024 * 1024);
+    PreviewResult jpeg_out, raw_out;
+    std::string error;
+    RenderPlan plan = compile(json::array({tool("r1", "exposure", {{"ev", 0.4}})}));
+    ASSERT_TRUE(session.render(plan, 800, 100, jpeg_out, error)) << error;
+    ASSERT_TRUE(session.render(plan, 800, 100, raw_out, error, RenderPlan::RenderOptions(), true)) << error;
+    EXPECT_TRUE(raw_out.jpeg.empty());
+    ASSERT_EQ(raw_out.bgrx8.type(), CV_8UC4);
+    EXPECT_EQ(raw_out.bgrx8.cols, jpeg_out.width);
+    EXPECT_EQ(raw_out.bgrx8.rows, jpeg_out.height);
+    cv::Mat bgr;
+    cv::cvtColor(raw_out.bgrx8, bgr, cv::COLOR_BGRA2BGR);
+    EXPECT_LE(meanDiff(bgr, decode(jpeg_out)), 0.5) << "the same picture, without JPEG's loss";
+
+    auto &frames = SharedFrames::instance();
+    std::string name;
+    ASSERT_TRUE(frames.publish(raw_out.bgrx8, name));
+    EXPECT_LE(name.size(), 31u) << "macOS allows no longer a name";
+    const size_t bytes = raw_out.bgrx8.total() * 4;
+    int fd = ::shm_open(name.c_str(), O_RDONLY, 0);
+    ASSERT_GE(fd, 0);
+    void *memory = ::mmap(nullptr, bytes, PROT_READ, MAP_SHARED, fd, 0);
+    ::close(fd);
+    ASSERT_NE(memory, MAP_FAILED);
+    // What the client does: the name goes, the memory stays until unmapped.
+    EXPECT_EQ(::shm_unlink(name.c_str()), 0);
+    cv::Mat seen(raw_out.bgrx8.rows, raw_out.bgrx8.cols, CV_8UC4, memory);
+    EXPECT_EQ(maxDiff(seen, raw_out.bgrx8), 0.0);
+    ::munmap(memory, bytes);
+
+    // Frames nobody collects do not pile up: the oldest names are unlinked.
+    std::string first, last;
+    ASSERT_TRUE(frames.publish(raw_out.bgrx8, first));
+    for (size_t i = 0; i < SharedFrames::kKeep + 2; ++i)
+        ASSERT_TRUE(frames.publish(raw_out.bgrx8, last));
+    EXPECT_LE(frames.pending(), SharedFrames::kKeep);
+    EXPECT_LT(::shm_open(first.c_str(), O_RDONLY, 0), 0) << "the uncollected frame was unlinked";
+    fd = ::shm_open(last.c_str(), O_RDONLY, 0);
+    EXPECT_GE(fd, 0);
+    if (fd >= 0)
+        ::close(fd);
+}
+#endif

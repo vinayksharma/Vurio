@@ -430,6 +430,28 @@ final class VurioGrpcClient {
     /// "unix:/path" (macOS/Linux) or "ipv4:host:port" / "host:port"
     /// (Windows, later). The broker treats the string as opaque; only the
     /// two ends need to agree.
+    /// PIPE-OPT-1: the paired server runs on this machine (a unix socket or
+    /// a loopback address), so it can hand over frames in shared memory.
+    var isServerLocal: Bool {
+        guard let endpoint = pairedInstance?.endpoint else { return false }
+        return Self.isLocal(endpoint: endpoint)
+    }
+
+    static func isLocal(endpoint: String) -> Bool {
+        if endpoint.hasPrefix("unix:") { return true }
+        var host = endpoint
+        for prefix in ["ipv4:", "ipv6:", "dns:///", "dns:"] where host.hasPrefix(prefix) {
+            host = String(host.dropFirst(prefix.count))
+            break
+        }
+        if host.hasPrefix("[") {
+            host = String(host.dropFirst().prefix { $0 != "]" })
+        } else if host.filter({ $0 == ":" }).count == 1, let colon = host.lastIndex(of: ":") {
+            host = String(host[..<colon])
+        }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1"
+    }
+
     private static func connectionTarget(for endpoint: String) -> ConnectionTarget? {
         if endpoint.hasPrefix("unix:") {
             return .unixDomainSocket(String(endpoint.dropFirst("unix:".count)))

@@ -1,5 +1,13 @@
 #include <set>
 #include "adjustments/preview_session.hpp"
+#include <opencv2/imgproc.hpp>
+#include <cstring>
+#if defined(__APPLE__) || defined(__linux__)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include "adjustments/chain_engine.hpp"
 #include "adjustments/tool_registry.hpp"
 #include <Poco/Logger.h>
@@ -9,6 +17,79 @@
 
 namespace MediaDedup::Adjustments
 {
+    // ---- PIPE-OPT-1: frames in shared memory ---------------------------
+
+    SharedFrames &SharedFrames::instance()
+    {
+        static SharedFrames frames;
+        return frames;
+    }
+
+    size_t SharedFrames::pending() const
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return names_.size();
+    }
+
+#if defined(__APPLE__) || defined(__linux__)
+    SharedFrames::~SharedFrames()
+    {
+        for (const std::string &name : names_)
+            ::shm_unlink(name.c_str());
+    }
+
+    bool SharedFrames::publish(const cv::Mat &bgrx8, std::string &name_out)
+    {
+        if (bgrx8.empty() || bgrx8.type() != CV_8UC4)
+            return false;
+        const size_t row = static_cast<size_t>(bgrx8.cols) * 4;
+        const size_t bytes = row * static_cast<size_t>(bgrx8.rows);
+        std::string name;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            // macOS allows 31 characters: "/vurio." + pid + "." + count.
+            name = "/vurio." + std::to_string(static_cast<long>(::getpid())) + "." + std::to_string(++counter_ % 100000000ull);
+        }
+        ::shm_unlink(name.c_str()); // a leftover of an earlier process with this pid
+        int fd = ::shm_open(name.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
+        if (fd < 0)
+            return false;
+        bool ok = ::ftruncate(fd, static_cast<off_t>(bytes)) == 0;
+        void *memory = ok ? ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+        ok = ok && memory != MAP_FAILED;
+        if (ok)
+        {
+            auto *dst = static_cast<uint8_t *>(memory);
+            if (bgrx8.isContinuous())
+                std::memcpy(dst, bgrx8.data, bytes);
+            else
+                for (int y = 0; y < bgrx8.rows; ++y)
+                    std::memcpy(dst + static_cast<size_t>(y) * row, bgrx8.ptr(y), row);
+            ::munmap(memory, bytes);
+        }
+        ::close(fd);
+        if (!ok)
+        {
+            ::shm_unlink(name.c_str());
+            return false;
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        names_.push_back(name);
+        // The client unlinks what it collects, so these usually fail with
+        // "no such name"; they matter for a frame nobody came for.
+        while (names_.size() > kKeep)
+        {
+            ::shm_unlink(names_.front().c_str());
+            names_.pop_front();
+        }
+        name_out = name;
+        return true;
+    }
+#else
+    SharedFrames::~SharedFrames() = default;
+    bool SharedFrames::publish(const cv::Mat &, std::string &) { return false; }
+#endif
+
     namespace
     {
         Poco::Logger &log() { return Poco::Logger::get("PreviewSession"); }
@@ -70,7 +151,7 @@ namespace MediaDedup::Adjustments
     }
 
     bool PreviewSession::render(const RenderPlan &plan, int max_side, int quality, PreviewResult &out, std::string &error,
-                                const RenderPlan::RenderOptions &options)
+                                const RenderPlan::RenderOptions &options, bool raw_pixels)
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto t0 = std::chrono::steady_clock::now();
@@ -196,12 +277,23 @@ namespace MediaDedup::Adjustments
             ChainEngine::fitFrame(frame, max_side);
         }
         out.base_to_canvas = frame.base_to_canvas;
+        out.jpeg.clear();
+        out.bgrx8 = cv::Mat();
+        if (raw_pixels)
+        {
+            // Four bytes a pixel: what the client's screen takes as it is.
+            StageTimer timer(timings.get(), "pack");
+            cv::Mat bgr8 = ChainEngine::toBgr8(frame);
+            if (!bgr8.empty())
+                cv::cvtColor(bgr8, out.bgrx8, cv::COLOR_BGR2BGRA);
+        }
+        else
         {
             StageTimer timer(timings.get(), "encode");
             out.jpeg = ChainEngine::encodeJpeg(frame, quality);
         }
         out.timings = *timings;
-        if (out.jpeg.empty())
+        if (out.jpeg.empty() && out.bgrx8.empty())
         {
             error = "preview frame could not be encoded";
             return false;
@@ -467,7 +559,8 @@ namespace MediaDedup::Adjustments
         options.overlay_lane_id = request.overlay_lane_id;
         options.focus_lane_id = request.focus_lane_id;
         if (!session->render(plan, request.max_side > 0 ? request.max_side : 2560,
-                             request.quality > 0 ? request.quality : 85, response.result, error, options))
+                             request.quality > 0 ? request.quality : 85, response.result, error, options,
+                             request.raw_pixels))
         {
             response.outcome = Outcome::Internal;
             response.error = error;

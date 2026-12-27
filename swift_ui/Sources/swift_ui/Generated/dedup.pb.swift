@@ -2427,6 +2427,11 @@ struct Vurio_Dedup_RenderPreviewRequest: Sendable {
   /// Darken and drain of colour wherever this branch's mask does not reach.
   var focusLaneID: String = String()
 
+  /// PIPE-OPT-1: the client runs on the server's machine and can take the
+  /// frame as raw pixels in shared memory (PreviewFrame.shared) in place
+  /// of a JPEG. A server that cannot do so answers with the JPEG.
+  var acceptSharedFrame: Bool = false
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -2475,6 +2480,45 @@ struct Vurio_Dedup_PreviewFrame: Sendable {
   /// Branches whose detected mask is still being computed. They were
   /// rendered as if absent; a MediaReadyEvent "mask" follows.
   var pendingLaneIds: [String] = []
+
+  /// PIPE-OPT-1: set in place of `jpeg` when the request accepted it.
+  var shared: Vurio_Dedup_SharedFrame {
+    get {_shared ?? Vurio_Dedup_SharedFrame()}
+    set {_shared = newValue}
+  }
+  /// Returns true if `shared` has been explicitly set.
+  var hasShared: Bool {self._shared != nil}
+  /// Clears the value of `shared`. Subsequent reads from it will return its default value.
+  mutating func clearShared() {self._shared = nil}
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+
+  fileprivate var _shared: Vurio_Dedup_SharedFrame? = nil
+}
+
+/// PIPE-OPT-1: a frame as raw pixels in a POSIX shared memory object, for
+/// a client on the server's machine: nothing is encoded, sent or decoded.
+/// The client opens `name`, maps `byte_count` bytes and unlinks the name;
+/// the memory lives until it unmaps. A frame nobody collects is unlinked
+/// by the server a few frames later.
+struct Vurio_Dedup_SharedFrame: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The object's name, for shm_open.
+  var name: String = String()
+
+  /// Bytes in each row of pixels.
+  var bytesPerRow: Int32 = 0
+
+  /// bytes_per_row x the frame's height.
+  var byteCount: Int64 = 0
+
+  /// "bgrx8": four bytes a pixel, blue, green, red and one unused, sRGB.
+  var pixelFormat: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -7765,7 +7809,7 @@ extension Vurio_Dedup_PickParamsResponse: SwiftProtobuf.Message, SwiftProtobuf._
 
 extension Vurio_Dedup_RenderPreviewRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".RenderPreviewRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{3}document_json\0\u{3}max_side\0\u{1}quality\0\u{1}seq\0\u{3}truncate_at_node_id\0\u{1}before\0\u{3}solo_lane_id\0\u{3}overlay_lane_id\0\u{3}focus_lane_id\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{3}document_json\0\u{3}max_side\0\u{1}quality\0\u{1}seq\0\u{3}truncate_at_node_id\0\u{1}before\0\u{3}solo_lane_id\0\u{3}overlay_lane_id\0\u{3}focus_lane_id\0\u{3}accept_shared_frame\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -7783,6 +7827,7 @@ extension Vurio_Dedup_RenderPreviewRequest: SwiftProtobuf.Message, SwiftProtobuf
       case 8: try { try decoder.decodeSingularStringField(value: &self.soloLaneID) }()
       case 9: try { try decoder.decodeSingularStringField(value: &self.overlayLaneID) }()
       case 10: try { try decoder.decodeSingularStringField(value: &self.focusLaneID) }()
+      case 11: try { try decoder.decodeSingularBoolField(value: &self.acceptSharedFrame) }()
       default: break
       }
     }
@@ -7819,6 +7864,9 @@ extension Vurio_Dedup_RenderPreviewRequest: SwiftProtobuf.Message, SwiftProtobuf
     if !self.focusLaneID.isEmpty {
       try visitor.visitSingularStringField(value: self.focusLaneID, fieldNumber: 10)
     }
+    if self.acceptSharedFrame != false {
+      try visitor.visitSingularBoolField(value: self.acceptSharedFrame, fieldNumber: 11)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -7833,6 +7881,7 @@ extension Vurio_Dedup_RenderPreviewRequest: SwiftProtobuf.Message, SwiftProtobuf
     if lhs.soloLaneID != rhs.soloLaneID {return false}
     if lhs.overlayLaneID != rhs.overlayLaneID {return false}
     if lhs.focusLaneID != rhs.focusLaneID {return false}
+    if lhs.acceptSharedFrame != rhs.acceptSharedFrame {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -7840,7 +7889,7 @@ extension Vurio_Dedup_RenderPreviewRequest: SwiftProtobuf.Message, SwiftProtobuf
 
 extension Vurio_Dedup_PreviewFrame: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".PreviewFrame"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}jpeg\0\u{1}width\0\u{1}height\0\u{1}seq\0\u{3}render_ms\0\u{3}base_width\0\u{3}base_height\0\u{3}display_width\0\u{3}display_height\0\u{3}base_to_canvas\0\u{3}pending_lane_ids\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}jpeg\0\u{1}width\0\u{1}height\0\u{1}seq\0\u{3}render_ms\0\u{3}base_width\0\u{3}base_height\0\u{3}display_width\0\u{3}display_height\0\u{3}base_to_canvas\0\u{3}pending_lane_ids\0\u{1}shared\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -7859,12 +7908,17 @@ extension Vurio_Dedup_PreviewFrame: SwiftProtobuf.Message, SwiftProtobuf._Messag
       case 9: try { try decoder.decodeSingularInt32Field(value: &self.displayHeight) }()
       case 10: try { try decoder.decodeRepeatedDoubleField(value: &self.baseToCanvas) }()
       case 11: try { try decoder.decodeRepeatedStringField(value: &self.pendingLaneIds) }()
+      case 12: try { try decoder.decodeSingularMessageField(value: &self._shared) }()
       default: break
       }
     }
   }
 
   func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    // The use of inline closures is to circumvent an issue where the compiler
+    // allocates stack space for every if/case branch local when no optimizations
+    // are enabled. https://github.com/apple/swift-protobuf/issues/1034 and
+    // https://github.com/apple/swift-protobuf/issues/1182
     if !self.jpeg.isEmpty {
       try visitor.visitSingularBytesField(value: self.jpeg, fieldNumber: 1)
     }
@@ -7898,6 +7952,9 @@ extension Vurio_Dedup_PreviewFrame: SwiftProtobuf.Message, SwiftProtobuf._Messag
     if !self.pendingLaneIds.isEmpty {
       try visitor.visitRepeatedStringField(value: self.pendingLaneIds, fieldNumber: 11)
     }
+    try { if let v = self._shared {
+      try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
+    } }()
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -7913,6 +7970,52 @@ extension Vurio_Dedup_PreviewFrame: SwiftProtobuf.Message, SwiftProtobuf._Messag
     if lhs.displayHeight != rhs.displayHeight {return false}
     if lhs.baseToCanvas != rhs.baseToCanvas {return false}
     if lhs.pendingLaneIds != rhs.pendingLaneIds {return false}
+    if lhs._shared != rhs._shared {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_SharedFrame: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".SharedFrame"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{3}bytes_per_row\0\u{3}byte_count\0\u{3}pixel_format\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 2: try { try decoder.decodeSingularInt32Field(value: &self.bytesPerRow) }()
+      case 3: try { try decoder.decodeSingularInt64Field(value: &self.byteCount) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.pixelFormat) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 1)
+    }
+    if self.bytesPerRow != 0 {
+      try visitor.visitSingularInt32Field(value: self.bytesPerRow, fieldNumber: 2)
+    }
+    if self.byteCount != 0 {
+      try visitor.visitSingularInt64Field(value: self.byteCount, fieldNumber: 3)
+    }
+    if !self.pixelFormat.isEmpty {
+      try visitor.visitSingularStringField(value: self.pixelFormat, fieldNumber: 4)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_SharedFrame, rhs: Vurio_Dedup_SharedFrame) -> Bool {
+    if lhs.name != rhs.name {return false}
+    if lhs.bytesPerRow != rhs.bytesPerRow {return false}
+    if lhs.byteCount != rhs.byteCount {return false}
+    if lhs.pixelFormat != rhs.pixelFormat {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

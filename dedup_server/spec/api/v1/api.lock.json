@@ -258,7 +258,8 @@
       "7": "before: bool",
       "8": "solo_lane_id: string",
       "9": "overlay_lane_id: string",
-      "10": "focus_lane_id: string"
+      "10": "focus_lane_id: string",
+      "11": "accept_shared_frame: bool"
     },
     "PreviewFrame": {
       "1": "jpeg: bytes",
@@ -271,7 +272,14 @@
       "8": "display_width: int32",
       "9": "display_height: int32",
       "10": "base_to_canvas: list of double",
-      "11": "pending_lane_ids: list of string"
+      "11": "pending_lane_ids: list of string",
+      "12": "shared: SharedFrame"
+    },
+    "SharedFrame": {
+      "1": "name: string",
+      "2": "bytes_per_row: int32",
+      "3": "byte_count: int64",
+      "4": "pixel_format: string"
     },
     "MaskSourceStatus": {
       "1": "id: string",

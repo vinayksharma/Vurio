@@ -13,9 +13,12 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-protobuf.git", from: "1.25.2")
     ],
     targets: [
+        // PIPE-OPT-1: shm_open is variadic, which Swift cannot call.
+        .target(name: "CVurioShm", path: "Sources/CVurioShm"),
         .executableTarget(
             name: "VURIO",
             dependencies: [
+                "CVurioShm",
                 .product(name: "GRPC", package: "grpc-swift"),
                 .product(name: "SwiftProtobuf", package: "swift-protobuf")
             ],

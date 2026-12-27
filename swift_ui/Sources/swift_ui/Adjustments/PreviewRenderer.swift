@@ -1,4 +1,5 @@
 import AppKit
+import CVurioShm
 import Foundation
 import GRPC
 
@@ -163,6 +164,33 @@ final class PreviewRenderer: ObservableObject {
     private var lastSolo = ""
     private var lastOverlay = ""
 
+    /// PIPE-OPT-1: a server on this machine hands the frame over as raw
+    /// pixels in shared memory, so no JPEG is encoded there or decoded
+    /// here. Off once a shared frame could not be taken, and for a server
+    /// elsewhere; VURIO_PREVIEW_JPEG=1 forces the JPEG.
+    private var sharedFramesBroken = ProcessInfo.processInfo.environment["VURIO_PREVIEW_JPEG"] == "1"
+
+    /// The picture in a shared frame, or nil when it could not be taken
+    /// (the server already let it go, or the reply makes no sense). The
+    /// memory is unmapped when the image is released.
+    nonisolated static func image(shared: Vurio_Dedup_SharedFrame, width: Int, height: Int) -> NSImage? {
+        let row = Int(shared.bytesPerRow), count = Int(shared.byteCount)
+        guard shared.pixelFormat == "bgrx8", width > 0, height > 0, row >= width * 4, count >= row * height,
+              let memory = vurio_shm_take(shared.name, count) else { return nil }
+        let data = Data(bytesNoCopy: memory, count: count, deallocator: .custom { pointer, size in
+            vurio_shm_release(pointer, size)
+        })
+        // Blue, green, red, unused: a little-endian 32-bit pixel with its
+        // first (high) byte skipped. sRGB, as an untagged JPEG is read.
+        let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        guard let provider = CGDataProvider(data: data as CFData),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let cg = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: row,
+                               space: space, bitmapInfo: info, provider: provider, decode: nil,
+                               shouldInterpolate: true, intent: .defaultIntent) else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: width, height: height))
+    }
+
     private func send(_ r: PreviewFrameRequest) {
         guard let client = VurioGrpcClient.shared.preview else {
             queue.reset()
@@ -171,11 +199,12 @@ final class PreviewRenderer: ObservableObject {
         seq += 1
         let mySeq = seq
         isRendering = true
+        let wantShared = !sharedFramesBroken && VurioGrpcClient.shared.isServerLocal
         task = Task { [weak self] in
             var decoded: PreviewFrame?
             var failure: String?
             do {
-                let request = Vurio_Dedup_RenderPreviewRequest.with {
+                var request = Vurio_Dedup_RenderPreviewRequest.with {
                     $0.filePath = r.filePath
                     $0.documentJson = r.documentJSON
                     $0.maxSide = Int32(r.maxSide)
@@ -186,9 +215,25 @@ final class PreviewRenderer: ObservableObject {
                     $0.soloLaneID = r.soloLaneID
                     $0.overlayLaneID = r.overlayLaneID
                 }
-                let response = try await client.renderPreview(request)
-                let data = response.jpeg
-                let image = await Task.detached(priority: .userInitiated) { NSImage(data: data) }.value
+                request.acceptSharedFrame = wantShared
+                var response = try await client.renderPreview(request)
+                var image: NSImage?
+                if response.hasShared {
+                    let shared = response.shared
+                    image = Self.image(shared: shared, width: Int(response.width), height: Int(response.height))
+                    if image == nil {
+                        // The shared frame was gone: ask once more for a
+                        // JPEG, and stay with JPEGs from here on.
+                        await MainActor.run { self?.sharedFramesBroken = true }
+                        logDebug("RenderPreview: shared frame \(shared.name) could not be taken; using JPEG")
+                        request.acceptSharedFrame = false
+                        response = try await client.renderPreview(request)
+                    }
+                }
+                if image == nil {
+                    let data = response.jpeg
+                    image = await Task.detached(priority: .userInitiated) { NSImage(data: data) }.value
+                }
                 if let image {
                     decoded = PreviewFrame(
                         image: image, filePath: r.filePath,

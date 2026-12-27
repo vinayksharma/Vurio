@@ -93,6 +93,23 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
   4. **A cheaper round trip.** The JPEG encode on the server and decode
      in the app on every tick is fixed overhead: a faster encoding for
      the local case, or shared memory.
+     *Built 2026-12-26, not yet run in the app.* A client on the
+     server's machine sets `accept_shared_frame`; the server then leaves
+     the frame as 8-bit BGRX pixels in a POSIX shared memory object
+     (`SharedFrames`, `PreviewFrame.shared`) and the app maps it and
+     draws from it: no JPEG is encoded, sent or decoded. The app
+     unlinks the name on taking it; the server unlinks any frame not
+     collected within four newer ones, and all of them on exit. A server
+     elsewhere, or a frame that could not be taken, falls back to the
+     JPEG (and stays there for the session); `VURIO_PREVIEW_JPEG=1`
+     forces it. Measured on an M4 Pro, per tick: server encode 8 to
+     12 ms at 2560 (2 ms at 1280) becomes pack + share 2.3 ms (0.6 ms);
+     app decode 16 ms at 2560 (7.5 ms at 1280) becomes about 1 ms. A
+     short colour chain at 2560: 14 ms to 7 ms on the server. The frame
+     is also free of JPEG loss. Still JPEG: lane thumbnails, and a
+     remote client. Open: a frame is copied twice on the server (float
+     to 8-bit, then into the shared object); converting straight into
+     the mapping would save about 1 ms at 2560.
   5. **A lighter cache.** Each saved step is a full float picture (about
      50 MB at preview size), copied in and out. Half-float storage, or
      saving every few steps, cuts memory traffic.

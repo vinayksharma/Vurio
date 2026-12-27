@@ -17,6 +17,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -33,11 +34,13 @@ namespace MediaDedup::Adjustments
         std::string solo_lane_id;        // CHAIN-4: the lane alone over grey
         std::string overlay_lane_id;     // CHAIN-4: red tint where the lane's mask covers
         std::string focus_lane_id;       // lane thumbnail: dim and grey outside the lane's mask
+        bool raw_pixels = false;         // PIPE-OPT-1: the frame as 8-bit pixels (PreviewResult.bgrx8), not a JPEG
     };
 
     struct PreviewResult
     {
         std::vector<uint8_t> jpeg;
+        cv::Mat bgrx8; // PIPE-OPT-1: set in place of `jpeg` when the request asked for raw pixels (CV_8UC4)
         int width = 0;
         int height = 0;
         int render_ms = 0;
@@ -50,6 +53,28 @@ namespace MediaDedup::Adjustments
         // skipped), each node that ran, "store" (their outputs copied into
         // the cache), "fit" and "encode".
         RenderTimings timings;
+    };
+
+    // PIPE-OPT-1: hands a frame to a client on this machine as a POSIX
+    // shared memory object, so nothing is encoded, sent or decoded. The
+    // client unlinks the name once it has mapped it; a name nobody came
+    // for is unlinked here once `kKeep` newer frames exist, and all of
+    // them when the process ends.
+    class SharedFrames
+    {
+    public:
+        static constexpr size_t kKeep = 4;
+        static SharedFrames &instance();
+        ~SharedFrames();
+        // False where shared memory cannot be used (or failed): send a JPEG.
+        bool publish(const cv::Mat &bgrx8, std::string &name_out);
+        // Names created and not yet unlinked here (tests).
+        size_t pending() const;
+
+    private:
+        mutable std::mutex mutex_;
+        std::deque<std::string> names_;
+        uint64_t counter_ = 0;
     };
 
     class PreviewSession
@@ -66,8 +91,9 @@ namespace MediaDedup::Adjustments
 
         // Render `plan` (already compiled from the request's document, and
         // already truncated) at `max_side`. Serialised per session.
+        // `raw_pixels`: fill `out.bgrx8` in place of `out.jpeg` (PIPE-OPT-1).
         bool render(const RenderPlan &plan, int max_side, int quality, PreviewResult &out, std::string &error,
-                    const RenderPlan::RenderOptions &options = RenderPlan::RenderOptions());
+                    const RenderPlan::RenderOptions &options = RenderPlan::RenderOptions(), bool raw_pixels = false);
 
         // The eyedropper: the mean colour (gamma sRGB, [0,1]) of a small
         // patch of `plan`'s output around a normalised base point. Rendered

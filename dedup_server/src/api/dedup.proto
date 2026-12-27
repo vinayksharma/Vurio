@@ -1383,6 +1383,10 @@ message RenderPreviewRequest {
   string overlay_lane_id = 9;
   // Darken and drain of colour wherever this branch's mask does not reach.
   string focus_lane_id = 10;
+  // PIPE-OPT-1: the client runs on the server's machine and can take the
+  // frame as raw pixels in shared memory (PreviewFrame.shared) in place
+  // of a JPEG. A server that cannot do so answers with the JPEG.
+  bool accept_shared_frame = 11;
 }
 
 // A rendered frame.
@@ -1414,6 +1418,24 @@ message PreviewFrame {
   // Branches whose detected mask is still being computed. They were
   // rendered as if absent; a MediaReadyEvent "mask" follows.
   repeated string pending_lane_ids = 11;
+  // PIPE-OPT-1: set in place of `jpeg` when the request accepted it.
+  SharedFrame shared = 12;
+}
+
+// PIPE-OPT-1: a frame as raw pixels in a POSIX shared memory object, for
+// a client on the server's machine: nothing is encoded, sent or decoded.
+// The client opens `name`, maps `byte_count` bytes and unlinks the name;
+// the memory lives until it unmaps. A frame nobody collects is unlinked
+// by the server a few frames later.
+message SharedFrame {
+  // The object's name, for shm_open.
+  string name = 1;
+  // Bytes in each row of pixels.
+  int32 bytes_per_row = 2;
+  // bytes_per_row x the frame's height.
+  int64 byte_count = 3;
+  // "bgrx8": four bytes a pixel, blue, green, red and one unused, sRGB.
+  string pixel_format = 4;
 }
 
 // The state of one detected mask source.

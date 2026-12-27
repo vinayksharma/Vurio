@@ -487,6 +487,7 @@ One frame to render.
 | 8 | `solo_lane_id` | `string` | Show this branch alone, over mid-grey. |
 | 9 | `overlay_lane_id` | `string` | Tint this branch's mask red over the normal render. |
 | 10 | `focus_lane_id` | `string` | Darken and drain of colour wherever this branch's mask does not reach. |
+| 11 | `accept_shared_frame` | `bool` | PIPE-OPT-1: the client runs on the server's machine and can take the frame as raw pixels in shared memory (PreviewFrame.shared) in place of a JPEG. A server that cannot do so answers with the JPEG. |
 
 ### PreviewFrame
 
@@ -505,6 +506,22 @@ A rendered frame.
 | 9 | `display_height` | `int32` | Height, at full resolution, of what the frame shows. |
 | 10 | `base_to_canvas` | list of `double` | Maps a position in the unedited picture (0..1 on each axis) to frame pixels, for drawing mask handles over the frame: 9 values, a 3x3 matrix row by row. An older server may send the 6 values of a 2x3 matrix. |
 | 11 | `pending_lane_ids` | list of `string` | Branches whose detected mask is still being computed. They were rendered as if absent; a MediaReadyEvent "mask" follows. |
+| 12 | `shared` | [SharedFrame](#sharedframe) | PIPE-OPT-1: set in place of `jpeg` when the request accepted it. |
+
+### SharedFrame
+
+PIPE-OPT-1: a frame as raw pixels in a POSIX shared memory object, for
+a client on the server's machine: nothing is encoded, sent or decoded.
+The client opens `name`, maps `byte_count` bytes and unlinks the name;
+the memory lives until it unmaps. A frame nobody collects is unlinked
+by the server a few frames later.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `name` | `string` | The object's name, for shm_open. |
+| 2 | `bytes_per_row` | `int32` | Bytes in each row of pixels. |
+| 3 | `byte_count` | `int64` | bytes_per_row x the frame's height. |
+| 4 | `pixel_format` | `string` | "bgrx8": four bytes a pixel, blue, green, red and one unused, sRGB. |
 
 ### MaskSourceStatus
 
