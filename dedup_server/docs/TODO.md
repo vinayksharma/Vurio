@@ -112,6 +112,8 @@ as well, whatever their "Depends on" column says.
 Each with what has to be said before it can be built.
 
 - **An unlocked screen (found 2026-12-27, blocks every app check).**
+  *2026-12-27: the owner unlocked the screen, keeps the display awake
+  and gave the pointer; app checks run while that holds.*
   The Mac locks its screen when the owner leaves; a locked screen gives
   no picture of a window and takes no clicks, and the agent does not
   and must not get past the lock. Until the screen stays unlocked
@@ -151,7 +153,7 @@ One row per container; the agent keeps it current (rule 3).
 
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
-| 0 | `run/trial-harness` | parked | #101 | Built and pushed 2026-12-27. Checked from the server's side (58 files scanned, 9 duplicate groups, thumbnails, the app paired). The window half (place, screenshot, click) could not be run: the screen was locked. Merge once `scripts/trial.sh start && scripts/trial.sh shot` gives a picture. |
+| 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
 | 1 | `run/verify-built` | to do | | |
 | 2 | `eject-fold-manual` | to do | | |
 | 3 | `audit-trail` | to do | | |
