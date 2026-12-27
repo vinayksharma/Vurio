@@ -88,6 +88,8 @@ namespace MediaDedup::Adjustments
                 RenderContext ctx;
                 ctx.pixel_scale = frame.pixelScale();
                 tool->apply(*state, frame, ctx);
+                // What is measured next is measured on encoded values.
+                ChainEngine::ensure(frame, Frame::Domain::Encoded);
             }
             chain.push_back({{"tool", tool_id}, {"params", params}});
         }

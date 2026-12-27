@@ -1224,10 +1224,14 @@ TEST(SingleClip, AToolThatNeedsZeroToOneClipsItsOwnInput)
     const cv::Mat picture = rampBase(320, 240);
     const cv::Mat with_gamma = renderedBgr8(picture, json::array({tool("u", "exposure", {{"ev", 2.0}}), tool("g", "gamma", {{"gamma", 1.01}}),
                                                                   tool("d", "exposure", {{"ev", -2.0}})}));
-    EXPECT_GT(cv::norm(with_gamma, picture, cv::NORM_INF), 60.0) << "the highlights were clipped by gamma's input";
+    // White, two stops down in light: E(1/4), 137 of 255.
+    const double white_two_down = std::round(255.0 * ChainEngine::encodeValue(0.25));
     double lo, hi;
     cv::minMaxLoc(with_gamma.reshape(1), &lo, &hi);
-    EXPECT_LE(hi, 70.0) << "white, two stops down";
+    EXPECT_NEAR(hi, white_two_down, 2.0) << "what was pushed above white is white to gamma, and stays so";
+    cv::minMaxLoc(picture.reshape(1), &lo, &hi);
+    ASSERT_GT(hi, white_two_down + 15) << "the ramp has highlights above that";
+    EXPECT_GT(cv::norm(with_gamma, picture, cv::NORM_INF), 15.0) << "the highlights were clipped by gamma's input";
 }
 
 TEST(SingleClip, TheGuardHoldsRunawayValuesAndLeavesOrdinaryOnesAlone)
@@ -1256,4 +1260,176 @@ TEST(SingleClip, TheToolsThatReadZeroToOneSaySo)
     EXPECT_EQ(clipping, (std::set<std::string>{"gamma", "levels", "curves", "hsl"}));
     for (const char *id : {"crop", "rotate", "perspective"})
         EXPECT_EQ(ToolRegistry::instance().find(id)->descriptor().domain, ToolDomain::Either) << id;
+}
+
+// ---- PIPE-COMPILE-1, step 3: a run of colour steps is compiled
+
+namespace
+{
+    std::vector<Op> opsOf(const RenderPlan &plan)
+    {
+        std::vector<Op> ops;
+        for (const auto &n : plan.nodes())
+            EXPECT_TRUE(Compiled::lowerNode(*n.tool, *n.state, n.blend, n.strength, ops)) << n.tool->id();
+        return ops;
+    }
+    std::string kinds(const std::vector<Op> &ops)
+    {
+        std::string out;
+        for (const Op &op : ops)
+            out += op.kind == Op::Kind::Matrix ? 'M' : op.kind == Op::Kind::EncAffine ? 'A' : op.kind == Op::Kind::EncCurve ? 'C' : 'K';
+        return out;
+    }
+    // The chain rendered on a real-shaped picture, as encoded floats.
+    cv::Mat encodedRender(const json &chain)
+    {
+        Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
+        f.resetAffine();
+        compile(chain).render(f, 0, nullptr, RenderPlan::RenderOptions());
+        ChainEngine::ensure(f, Frame::Domain::Encoded);
+        return f.pixels;
+    }
+    json eightColourSteps()
+    {
+        return json::array({tool("c1", "exposure", {{"ev", 0.6}}), tool("c2", "white_balance", {{"temperature", 0.3}, {"tint", -0.1}}),
+                            tool("c3", "bright_contrast", {{"brightness", 0.05}, {"contrast", 0.3}}),
+                            tool("c4", "saturation", {{"amount", 0.35}}), tool("c5", "hue", {{"degrees", 25}}),
+                            tool("c6", "gamma", {{"gamma", 1.3}}),
+                            tool("c7", "levels", {{"in_black", 0.05}, {"in_white", 0.9}, {"gamma", 1.2}}),
+                            tool("c8", "color_filter", {{"density", 0.3}})});
+    }
+    struct PassesGuard
+    {
+        Compiled::Passes saved = Compiled::passesForTests();
+        ~PassesGuard() { Compiled::passesForTests() = saved; }
+    };
+}
+
+TEST(CompiledOps, NeighboursMergeAndNothingIsDropped)
+{
+    std::vector<Op> ops = opsOf(compile(eightColourSteps()));
+    EXPECT_EQ(kinds(ops), "MMAMMCCM") << "one op a node";
+    Compiled::optimise(ops);
+    // exposure·white balance | contrast | saturation·hue | gamma·levels | filter
+    EXPECT_EQ(kinds(ops), "MAMCM");
+
+    // A stop up and a stop down is nothing at all.
+    ops = opsOf(compile(json::array({tool("u", "exposure", {{"ev", 1.0}}), tool("d", "exposure", {{"ev", -1.0}})})));
+    Compiled::optimise(ops);
+    EXPECT_TRUE(ops.empty());
+
+    // Contrast next to a curve is one curve; around a matrix it is not.
+    ops = opsOf(compile(json::array({tool("a", "bright_contrast", {{"contrast", 0.2}}), tool("g", "gamma", {{"gamma", 0.8}}),
+                                     tool("b", "bright_contrast", {{"brightness", 0.1}})})));
+    Compiled::optimise(ops);
+    EXPECT_EQ(kinds(ops), "C");
+
+    // A grade is a kernel and merges with nothing.
+    ops = opsOf(compile(json::array({tool("e", "exposure", {{"ev", 0.5}}), tool("k", "color_grade", {{"shadows_amount", 0.4}}),
+                                     tool("f", "exposure", {{"ev", 0.5}})})));
+    Compiled::optimise(ops);
+    EXPECT_EQ(kinds(ops), "MKM");
+}
+
+TEST(CompiledOps, EachPassLeavesThePictureAsItWas)
+{
+    // §5: the same picture with a pass on and off, within 1e-4 encoded.
+    PassesGuard guard;
+    const std::vector<std::pair<std::string, json>> chains = {
+        {"eight colour steps", eightColourSteps()},
+        {"contrast, curve, contrast", json::array({tool("a", "bright_contrast", {{"contrast", 0.2}}), tool("g", "gamma", {{"gamma", 0.8}}),
+                                                   tool("b", "bright_contrast", {{"brightness", 0.1}})})},
+        {"a stop up, a grade, half a stop down", json::array({tool("e", "exposure", {{"ev", 1.0}}), tool("k", "color_grade", {{"midtones_amount", 0.4}}),
+                                                             tool("f", "exposure", {{"ev", -0.5}}), tool("n", "saturation", {{"amount", 1e-12}})})}};
+    for (const auto &[name, chain] : chains)
+    {
+        Compiled::passesForTests() = Compiled::Passes();
+        const cv::Mat all_on = encodedRender(chain);
+        for (int pass = 0; pass < 3; ++pass)
+        {
+            Compiled::Passes p;
+            (pass == 0 ? p.identity : pass == 1 ? p.merge : p.group) = false;
+            Compiled::passesForTests() = p;
+            EXPECT_LE(cv::norm(encodedRender(chain), all_on, cv::NORM_INF), 1e-4)
+                << name << ", without " << (pass == 0 ? "identity removal" : pass == 1 ? "merging" : "domain grouping");
+        }
+    }
+}
+
+TEST(CompiledOps, StrengthFoldsIntoTheOp)
+{
+    // in + s·(f(in) − in), taken in the op's domain: half a +1 EV is ×1.5
+    // of the light; half a gamma is half way along the curve.
+    std::vector<Op> ops;
+    json half_stop = tool("e", "exposure", {{"ev", 1.0}});
+    half_stop["strength"] = 0.5;
+    ops = opsOf(compile(json::array({half_stop})));
+    ASSERT_EQ(kinds(ops), "M");
+    EXPECT_NEAR(ops[0].m[0][0], 1.5, 1e-12);
+    json half_gamma = tool("g", "gamma", {{"gamma", 2.0}});
+    half_gamma["strength"] = 0.5;
+    ops = opsOf(compile(json::array({half_gamma})));
+    ASSERT_EQ(kinds(ops), "C");
+    EXPECT_NEAR((*ops[0].curve[0])[1024], 0.25 + 0.5 * (std::sqrt(0.25) - 0.25), 1e-6);
+    // No strength at all is no op; any blend but normal is a kernel.
+    json none = tool("z", "exposure", {{"ev", 1.0}});
+    none["strength"] = 0.0;
+    EXPECT_TRUE(opsOf(compile(json::array({none}))).empty());
+    json screened = tool("s", "exposure", {{"ev", 1.0}});
+    screened["blend"] = "screen";
+    EXPECT_EQ(kinds(opsOf(compile(json::array({screened})))), "K");
+}
+
+TEST(CompiledOps, AKeyIsWhatTheNodesDoNotHowTheyAreWritten)
+{
+    auto keyOf = [](const json &chain) {
+        RenderPlan plan = compile(chain);
+        return plan.nodes().empty() ? std::string() : plan.nodes().back().prefix_hash;
+    };
+    const std::string written = keyOf(json::array({tool("a", "white_balance", {{"temperature", 0.3}, {"tint", 0.0}})}));
+    EXPECT_EQ(written, keyOf(json::array({tool("b", "white_balance", {{"temperature", 0.3}, {"tint", 0}})}))) << "0.0 and 0";
+    EXPECT_EQ(written, keyOf(json::array({tool("c", "white_balance", {{"temperature", 0.3}})}))) << "a default left out";
+    json full = tool("d", "white_balance", {{"temperature", 0.3}});
+    full["strength"] = 1.0;
+    full["blend"] = "normal";
+    EXPECT_EQ(written, keyOf(json::array({full}))) << "the composition spelled out";
+    EXPECT_NE(written, keyOf(json::array({tool("e", "white_balance", {{"temperature", 0.31}})})));
+    EXPECT_EQ(written.rfind("e" + std::to_string(ChainEngine::kEngineEpoch) + ":", 0), 0u) << "the epoch leads every key";
+
+    // A node that changes nothing adds nothing to the key of what follows.
+    const json wb = tool("w", "white_balance", {{"temperature", 0.3}});
+    const std::string with_nothing =
+        keyOf(json::array({wb, tool("n", "saturation", {{"amount", 1e-12}}), tool("x", "exposure", {{"ev", 0.5}})}));
+    EXPECT_EQ(with_nothing, keyOf(json::array({wb, tool("x", "exposure", {{"ev", 0.5}})})));
+    // Order is part of what a chain does.
+    EXPECT_NE(keyOf(json::array({wb, tool("g", "gamma", {{"gamma", 1.2}})})), keyOf(json::array({tool("g", "gamma", {{"gamma", 1.2}}), wb})));
+    // Two tools that amount to the same op are the same key: +1 EV, and a mixer doubling each channel.
+    EXPECT_EQ(keyOf(json::array({tool("x", "exposure", {{"ev", 1.0}})})),
+              keyOf(json::array({tool("m", "channel_mixer", {{"red_r", 2.0}, {"green_g", 2.0}, {"blue_b", 2.0}})})));
+}
+
+TEST(CompiledOps, ARunCutAnywhereIsTheSamePicture)
+{
+    // Dragging cuts the run in front of the node being changed; the cut
+    // must not show.
+    const json chain = eightColourSteps();
+    const cv::Mat whole = encodedRender(chain);
+    for (size_t cut = 1; cut < chain.size(); ++cut)
+    {
+        Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
+        f.resetAffine();
+        RenderPlan::RenderOptions o;
+        o.fuse_break_before = cut;
+        compile(chain).render(f, 0, nullptr, o);
+        ChainEngine::ensure(f, Frame::Domain::Encoded);
+        EXPECT_LE(cv::norm(f.pixels, whole, cv::NORM_INF), 1e-4) << "cut before node " << cut;
+    }
+    // And not fused at all (each node its own run).
+    Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
+    f.resetAffine();
+    RenderPlan::RenderOptions o;
+    o.fuse_pointwise = false;
+    compile(chain).render(f, 0, nullptr, o);
+    ChainEngine::ensure(f, Frame::Domain::Encoded);
+    EXPECT_LE(cv::norm(f.pixels, whole, cv::NORM_INF), 1e-4);
 }

@@ -9,6 +9,8 @@
 #include <set>
 #include <string>
 
+#include "adjustments/chain_engine.hpp"
+#include "adjustments/compiled_ops.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/blend.hpp"
 #include "adjustments/render_plan.hpp"
@@ -32,8 +34,17 @@ namespace
 
     cv::Vec3f centre(const Frame &f) { return f.pixels.at<cv::Vec3f>(f.height() / 2, f.width() / 2); }
 
-    // Apply one tool with the given params to a solid frame; returns the centre pixel.
-    cv::Vec3f run(const char *tool_id, json params, cv::Vec3f bgr, int w = 64, int h = 48)
+    // The sRGB transfer functions, as the engine has them.
+    float enc(double linear) { return static_cast<float>(ChainEngine::encodeValue(linear)); }
+    float lin(double encoded) { return static_cast<float>(ChainEngine::linearValue(encoded)); }
+
+    // Apply one tool with the given params to a solid frame; returns the
+    // centre pixel. The numbers going in and coming out are in the TOOL'S
+    // OWN DOMAIN (PIPE-COMPILE-1 §4): linear light for a tool that lowers
+    // to a matrix (exposure, white balance, saturation, hue, monochrome,
+    // colour filter, channel mixer), encoded values for every other. With
+    // `encoded`, encoded values in and out whatever the tool.
+    cv::Vec3f run(const char *tool_id, json params, cv::Vec3f bgr, int w = 64, int h = 48, bool encoded = false)
     {
         const AdjustmentTool *tool = ToolRegistry::instance().find(tool_id);
         EXPECT_NE(tool, nullptr) << tool_id;
@@ -41,11 +52,17 @@ namespace
         auto state = tool->parse(params, error);
         EXPECT_NE(state, nullptr) << error;
         Frame f = solid(bgr[0], bgr[1], bgr[2], w, h);
+        std::vector<Op> ops;
+        if (!encoded && tool->lower(*state, ops) && !ops.empty())
+            f.domain = ops[0].domain();
+        const Frame::Domain domain = f.domain;
         RenderContext ctx;
         ctx.pixel_scale = f.pixelScale();
         tool->apply(*state, f, ctx);
+        ChainEngine::ensure(f, domain);
         return centre(f);
     }
+    cv::Vec3f runEncoded(const char *tool_id, json params, cv::Vec3f bgr) { return run(tool_id, params, bgr, 64, 48, true); }
 
     AdjustmentDocument chainDoc(const json &chain)
     {
@@ -252,17 +269,19 @@ TEST(LayerToolTest, PerPixelFormulas)
         for (const auto &v : values)
             params[v.first] = v.second;
         EXPECT_LT(params["temperature"].get<double>(), 0) << "a warm cast is cooled";
-        cv::Vec3f fixed = run("white_balance", params, cv::Vec3f(0.42f, 0.52f, 0.55f));
+        cv::Vec3f fixed = runEncoded("white_balance", params, cv::Vec3f(0.42f, 0.52f, 0.55f));
         EXPECT_NEAR(fixed[0], fixed[2], 0.01) << "blue = red (to the 0.01 slider step)";
         EXPECT_NEAR(fixed[1], (fixed[0] + fixed[2]) / 2, 0.01) << "green = their mean";
 
-        // Tungsten on a daylight balance (16:1 red to blue) is within reach.
-        ASSERT_TRUE(tool->pick({0.8, 0.3, 0.05}, values, note, error)) << error;
+        // Tungsten on a daylight balance (16:1 red to blue, in light) is
+        // within reach. The pick is given the encoded colour.
+        const float tr = enc(0.48), tg = enc(0.12), tb = enc(0.03);
+        ASSERT_TRUE(tool->pick({tr, tg, tb}, values, note, error)) << error;
         EXPECT_TRUE(note.empty());
         params = json{{"version", 2}};
         for (const auto &v : values)
             params[v.first] = v.second;
-        fixed = run("white_balance", params, cv::Vec3f(0.05f, 0.3f, 0.8f));
+        fixed = runEncoded("white_balance", params, cv::Vec3f(tb, tg, tr));
         EXPECT_NEAR(fixed[0], fixed[2], 0.01);
         EXPECT_NEAR(fixed[1], fixed[2], 0.01);
 
@@ -361,8 +380,9 @@ TEST(LayerToolTest, SharpenAndDenoiseLeaveAFlatFrameAlone)
 
 TEST(LayerToolTest, PlanComposesBlendAndStrengthAndRefusesBlendOnRaster)
 {
-    // exposure +1 EV at multiply, strength 0.5 on 0.25 grey:
-    // derived 0.5, multiply 0.125, mix 0.25 + (0.125 − 0.25)·0.5 = 0.1875.
+    // exposure +1 EV at multiply, strength 0.5 on encoded 0.25 grey. The
+    // stop is taken on linear light, the blend and its mix on encoded
+    // values: derived E(2·L(0.25)), multiplied by 0.25, half of that mixed in.
     AdjustmentDocument d = chainDoc(json::array({
         {{"tool", "exposure"}, {"params", {{"version", 1}, {"ev", 1}}}, {"blend", "multiply"}, {"strength", 0.5}}}));
     RenderPlan plan;
@@ -371,7 +391,8 @@ TEST(LayerToolTest, PlanComposesBlendAndStrengthAndRefusesBlendOnRaster)
     ASSERT_TRUE(plan.validate({64, 48}, error)) << error;
     Frame f = solid(0.25f, 0.25f, 0.25f);
     plan.render(f);
-    EXPECT_NEAR(centre(f)[0], 0.1875f, 1e-5);
+    const float derived = enc(2.0 * lin(0.25));
+    EXPECT_NEAR(centre(f)[0], 0.25f + (0.25f * derived - 0.25f) * 0.5f, 2e-5);
     EXPECT_NE(plan.revision(), 0);
 
     AdjustmentDocument raster = chainDoc(json::array({

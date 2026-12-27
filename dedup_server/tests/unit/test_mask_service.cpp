@@ -293,7 +293,9 @@ TEST_F(ServiceFixture, DetectedMaskFollowsThePictureThroughGeometryAboveTheSplit
     ASSERT_EQ(f.width(), 200);
     ASSERT_EQ(f.height(), 200);
     EXPECT_TRUE(options.pending_lanes->empty());
-    EXPECT_NEAR(f.pixels.at<cv::Vec3f>(100, 100)[0], 0.125f, 0.01f) << "the subject went dark (−3 EV)";
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // the numbers below are encoded values
+    const float three_down = static_cast<float>(ChainEngine::encodeValue(1.0 / 8.0)); // white, three stops of light down
+    EXPECT_NEAR(f.pixels.at<cv::Vec3f>(100, 100)[0], three_down, 0.01f) << "the subject went dark (−3 EV)";
     EXPECT_NEAR(f.pixels.at<cv::Vec3f>(10, 190)[0], 40 / 255.0f, 1e-3) << "outside the subject untouched";
     EXPECT_NEAR(f.pixels.at<cv::Vec3f>(100, 130)[0], 40 / 255.0f, 1e-3) << "just outside the square untouched";
     EXPECT_EQ(calls.load(), 1) << "geometry edits never re-run the detector";
@@ -304,7 +306,8 @@ TEST_F(ServiceFixture, DetectedMaskFollowsThePictureThroughGeometryAboveTheSplit
                                 json::array({node("exposure", {{"version", 1}, {"ev", -3.0}})}))}))}));
     Frame g = ChainEngine::fromBgr8(base());
     soft.render(g, 0, nullptr, options);
-    EXPECT_NEAR(g.pixels.at<cv::Vec3f>(100, 100)[0], 0.125f, 0.01f);
+    ChainEngine::ensure(g, Frame::Domain::Encoded);
+    EXPECT_NEAR(g.pixels.at<cv::Vec3f>(100, 100)[0], three_down, 0.01f);
     EXPECT_EQ(calls.load(), 1);
 }
 

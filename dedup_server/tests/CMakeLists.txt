@@ -144,6 +144,7 @@ set(ADJUSTMENTS_SOURCES
     ${CMAKE_SOURCE_DIR}/src/media_processors/text/clip_tokenizer.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/tool_registry.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/render_plan.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/compiled_ops.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/chain_engine.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/preview_session.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/adjustment_document.cpp
@@ -981,6 +982,7 @@ target_sources(all_unit_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src/media_processors/text/clip_tokenizer.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/tool_registry.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/render_plan.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/compiled_ops.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/chain_engine.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/preview_session.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/adjustment_document.cpp

@@ -399,6 +399,7 @@ add_executable(media_dedup_server
     src/adjustments/mask_service.cpp
     src/adjustments/tool_registry.cpp
     src/adjustments/render_plan.cpp
+    src/adjustments/compiled_ops.cpp
     src/adjustments/chain_engine.cpp
     src/adjustments/preview_session.cpp
     src/adjustments/adjustment_document.cpp

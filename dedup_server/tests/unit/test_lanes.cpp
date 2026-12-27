@@ -320,9 +320,11 @@ TEST(MaskSourceTest, PerspectiveKeystonesAndCarriesMasksThroughTheHomography)
 
 TEST(LaneTest, LanesForkFromTheSplitInputAndMergeInOrder)
 {
-    // Trunk 0.2 grey. Lane A: +1 EV (0.4) at full strength. Lane B: +1 EV
-    // again — from the FORK (0.2 → 0.4), not from the trunk after A (0.8).
-    // B merges at strength 0.5: 0.4 + (0.4 − 0.4)·0.5 = 0.4.
+    // Trunk 0.2 grey (encoded). Lane A: +1 EV at full strength: `up`, a
+    // stop of light more, E(2·L(0.2)). Lane B: +1 EV again — from the FORK
+    // (0.2 → up), not from the trunk after A (two stops). B merges at
+    // strength 0.5: up + (up − up)·0.5 = up.
+    const float up = static_cast<float>(ChainEngine::encodeValue(2.0 * ChainEngine::linearValue(0.2)));
     RenderPlan plan = compile(json::array({split(json::array({
         lane(fullMask(), json::array({node("exposure", {{"version", 1}, {"ev", 1}})})),
         lane(fullMask(), json::array({node("exposure", {{"version", 1}, {"ev", 1}})}), "normal", 0.5)}))}));
@@ -332,9 +334,9 @@ TEST(LaneTest, LanesForkFromTheSplitInputAndMergeInOrder)
     EXPECT_TRUE(plan.nodes()[0].isSplit());
     Frame f = solid(0.2f, 0.2f, 0.2f);
     plan.render(f);
-    EXPECT_NEAR(at(f, 50, 50)[0], 0.4f, 1e-5);
+    EXPECT_NEAR(at(f, 50, 50)[0], up, 2e-5);
 
-    // Had B read the trunk it would be 0.8·0.5 + 0.4·0.5 = 0.6; and the
+    // Had B read the trunk it would be half way to two stops up; and the
     // canvas is unchanged by a split.
     EXPECT_EQ(f.width(), 200);
     EXPECT_EQ(plan.displayDims(200, 100).width, 200);
@@ -474,7 +476,8 @@ TEST(LaneTest, SoloAndOverlayViews)
     f.pixels(cv::Rect(100, 0, 100, 100)).setTo(cv::Scalar(0.6f, 0.6f, 0.6f));
     plan.render(f, 0, nullptr, solo);
     EXPECT_NEAR(at(f, 50, 50)[0], 0.5f, 1e-5) << "outside the mask: mid-grey";
-    EXPECT_NEAR(at(f, 150, 50)[0], 1.2f, 1e-4) << "inside: the lane's output (0.6 doubled; clipped only when the picture leaves)";
+    EXPECT_NEAR(at(f, 150, 50)[0], static_cast<float>(ChainEngine::encodeValue(2.0 * ChainEngine::linearValue(0.6))), 1e-4)
+        << "inside: the lane's output (0.6, a stop of light more)";
 
     RenderPlan::RenderOptions overlay;
     overlay.overlay_lane_id = lane_id;
@@ -558,6 +561,7 @@ TEST(LaneTest, SplitWithinTheEngineEndToEnd)
     EXPECT_EQ(w, 200);
     EXPECT_EQ(h, 200);
     cv::Mat out = ChainEngine::decodeBgr8(jpeg);
-    EXPECT_GT(out.at<cv::Vec3b>(100, 100)[0], 150) << "the centre of the cropped canvas (base 0.75, 0.5) is brightened";
+    // 51 of 255, two stops of light up: E(4·L(0.2)), 102.
+    EXPECT_GT(out.at<cv::Vec3b>(100, 100)[0], 95) << "the centre of the cropped canvas (base 0.75, 0.5) is brightened";
     EXPECT_LT(out.at<cv::Vec3b>(10, 10)[0], 70) << "the corner is not";
 }

@@ -1,5 +1,6 @@
 #include "adjustments/render_plan.hpp"
 #include "adjustments/chain_engine.hpp"
+#include "adjustments/compiled_ops.hpp"
 #include <opencv2/core/utility.hpp>
 #include <cstdio>
 #include "adjustments/blend.hpp"
@@ -284,11 +285,16 @@ namespace MediaDedup::Adjustments
         lane_options.cache_scope = scope + ">";
         lane_options.fuse_break_before = static_cast<size_t>(-1);
         LaneCache *cache = options.lane_cache;
+        // PIPE-COMPILE-1: masks, lane pictures and merges are on encoded
+        // values here (step 4 moves the merge to linear light), so the
+        // split works encoded from its input to its merged output.
+        ChainEngine::ensure(frame, Frame::Domain::Encoded);
         Frame fork;
         {
             StageTimer timer(timings, "fork", inner);
             fork.pixels = frame.pixels.clone();
             fork.base_to_canvas = frame.base_to_canvas;
+            fork.domain = frame.domain;
         }
         // PIPE-FIX-1: this split is the outermost when nothing above it
         // started a view; the views of an inner lane are finished here.
@@ -324,6 +330,7 @@ namespace MediaDedup::Adjustments
 
             Frame laneOut;
             laneOut.base_to_canvas = fork.base_to_canvas;
+            laneOut.domain = fork.domain;
             const bool has_steps = lane.steps && !lane.steps->nodes().empty();
 
             // PIPE-FIX-1, the optimisation: where can this lane change
@@ -365,7 +372,9 @@ namespace MediaDedup::Adjustments
                     Frame region;
                     region.pixels = fork.pixels(box).clone();
                     region.base_to_canvas = fork.base_to_canvas;
+                    region.domain = fork.domain;
                     lane.steps->render(region, 0, nullptr, steps_options);
+                    ChainEngine::ensure(region, Frame::Domain::Encoded);
                     part = region.pixels;
                     if (!box_key.empty())
                         cache->put(box_key, part);
@@ -410,7 +419,9 @@ namespace MediaDedup::Adjustments
                 StageTimer timer(timings, "lane steps", inner);
                 const size_t pending_before = options.pending_lanes ? options.pending_lanes->size() : 0;
                 laneOut.pixels = fork.pixels.clone();
+                laneOut.domain = fork.domain;
                 lane.steps->render(laneOut, 0, nullptr, steps_options);
+                ChainEngine::ensure(laneOut, Frame::Domain::Encoded);
                 // A lane inside still waiting for its mask rendered as a
                 // no-op: that is not the result to keep.
                 const bool settled = !options.pending_lanes || options.pending_lanes->size() == pending_before;
@@ -487,6 +498,19 @@ namespace MediaDedup::Adjustments
             applySplit(node, frame, options, scope);
             return;
         }
+        // PIPE-COMPILE-1: a colour node is its ops (the node's strength
+        // and blend folded in), run through the same executor a run uses.
+        std::vector<Op> ops;
+        if (frame.pixels.type() == CV_32FC3 && Compiled::lowerNode(*node.tool, *node.state, node.blend, node.strength, ops))
+        {
+            Compiled::optimise(ops);
+            Compiled::run(ops, frame);
+            return;
+        }
+        // Any other tool is handed the frame in the domain it declares.
+        const ToolDomain wants = node.tool->descriptor().domain;
+        if (wants != ToolDomain::Either && frame.pixels.depth() == CV_32F)
+            ChainEngine::ensure(frame, wants == ToolDomain::Linear ? Frame::Domain::Linear : Frame::Domain::Encoded);
         RenderContext ctx;
         ctx.pixel_scale = frame.pixelScale();
         const bool composed = node.tool->category() != ToolCategory::Geometry &&
@@ -499,15 +523,25 @@ namespace MediaDedup::Adjustments
         // Derived image, then the engine's composition (docs §3.3): blend
         // onto the input, then keep `strength` of the result:
         // in + (blend(in, derived) − in) × s. A raster node has no blend
-        // (always "normal"), only the mix.
+        // (always "normal"), only the mix. The plain mix is taken in the
+        // tool's domain; a blend mode is defined on encoded values (§4).
         Frame derived;
         derived.pixels = frame.pixels.clone();
+        derived.domain = frame.domain;
+        derived.base_to_canvas = frame.base_to_canvas;
         node.tool->apply(*node.state, derived, ctx);
         cv::Mat blended;
         if (node.blend == "normal")
+        {
+            ChainEngine::ensure(derived, frame.domain);
             blended = derived.pixels;
+        }
         else
+        {
+            ChainEngine::ensure(frame, Frame::Domain::Encoded);
+            ChainEngine::ensure(derived, Frame::Domain::Encoded);
             Blend::apply(node.blend, frame.pixels, derived.pixels, blended);
+        }
         if (node.strength >= 1.0 - 1e-9)
         {
             frame.pixels = blended;
@@ -523,42 +557,25 @@ namespace MediaDedup::Adjustments
 
     void RenderPlan::applyPointwiseRun(size_t first, size_t last, Frame &frame, const RenderOptions &options) const
     {
-        // A strip is about half a megabyte of pixels: small enough to stay
-        // in a core's cache through the whole run, large enough that the
-        // per-strip overhead does not show.
-        const int rows = frame.pixels.rows;
-        const size_t row_bytes = static_cast<size_t>(frame.pixels.cols) * frame.pixels.elemSize();
-        const int strip = std::max(4, static_cast<int>((512 * 1024) / std::max<size_t>(1, row_bytes)));
-        const int strips = (rows + strip - 1) / strip;
-        const cv::Matx33d base_to_canvas = frame.base_to_canvas;
-        cv::Mat &pixels = frame.pixels;
-        cv::parallel_for_(cv::Range(0, strips), [&](const cv::Range &range)
-        {
-            for (int s = range.start; s < range.end; ++s)
-            {
-                const int y0 = s * strip, y1 = std::min(rows, y0 + strip);
-                Frame part;
-                part.pixels = pixels.rowRange(y0, y1);
-                part.base_to_canvas = base_to_canvas;
-                const uchar *home = part.pixels.data;
-                for (size_t i = first; i <= last; ++i)
-                    applyNode(nodes_[i], part, options, std::string());
-                // A node that answered with a picture of its own rather
-                // than writing in place: put it where it belongs.
-                if (part.pixels.data != home)
-                    part.pixels.copyTo(pixels.rowRange(y0, y1));
-            }
-        });
+        // PIPE-COMPILE-1: the run is compiled, then executed. Every node's
+        // ops in order, what changes nothing dropped, neighbours merged
+        // (six colour steps are often two or three ops), then strip by
+        // strip on every core.
+        (void)options;
+        std::vector<Op> ops;
+        for (size_t i = first; i <= last; ++i)
+            Compiled::lowerNode(*nodes_[i].tool, *nodes_[i].state, nodes_[i].blend, nodes_[i].strength, ops);
+        Compiled::optimise(ops);
+        Compiled::run(ops, frame);
     }
 
     void RenderPlan::render(Frame &frame, size_t first, const Observer &observer, const RenderOptions &options) const
     {
-        // PIPE-COMPILE-1, step 1: every node works on encoded values for
-        // now, so the frame is encoded once, here, when there is a node to
-        // run. (The frame handed to render is the caller's own copy: nodes
-        // have always written in place.)
-        if (first < nodes_.size() && !frame.empty())
-            ChainEngine::ensure(frame, Frame::Domain::Encoded);
+        // PIPE-COMPILE-1: the frame is in whatever domain the last segment
+        // left it (its tag says which); each segment brings it to the one
+        // it needs, so neighbours in one domain share a conversion. (The
+        // frame handed to render is the caller's own copy: nodes have
+        // always written in place.)
         for (size_t i = first; i < nodes_.size(); ++i)
         {
             if (frame.empty())
