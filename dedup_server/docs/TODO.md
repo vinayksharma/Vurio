@@ -14,8 +14,24 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
 ## Open
 
 - **PIPE-OPT-1 — a faster processing pipeline.** *Planned 2026-12-26;
-  work is on the branch `processing-pipe-optimization`. Nothing measured
-  yet: the order below is from reading the render code.*
+  work is on the branch `processing-pipe-optimization`. Steps 1 and 2
+  are built (2026-12-26, not yet run in the app); 3 to 7 are open.*
+
+  **Measured (M4 Pro, preview long side 2560, four photos from the
+  exports folder, median of nine slider ticks).** Before: a six-step
+  colour chain ticks in 15 ms dragging its last step and 33 ms dragging
+  its first; clarity + sharpen 21 ms; a three-lane split 115 ms and a
+  split inside a lane 110 ms, whichever lane step is dragged. In the
+  split, recomputing the lanes' masks was 46% of the tick and re-running
+  the untouched lanes most of the rest. After step 2: the three-lane
+  split 45 ms, the nested one 37 ms; plain chains unchanged. What is
+  left in a tick, in order: the JPEG encode (8 to 11 ms, every tick,
+  half the time of a short chain: step 4), the merges of every lane
+  (about 12 ms: they still all run, since each sees the one before),
+  then the tools themselves (step 3). A first denoise is about 1.1 s
+  and is cached afterwards. Run it with
+  `./bin/all_unit_tests --gtest_also_run_disabled_tests
+  --gtest_filter='PipelineBench.*'`; `VURIO_BENCH_DIR` adds real photos.
 
   **How it works today.** In the live preview the server keeps the
   picture as it stood after each trunk step, per photo, at the preview
@@ -53,12 +69,20 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
   not replace steps 2 to 5; it needs smoothing so the size does not
   flicker between ticks.
 
-  1. **Measure.** Per-stage timers in the preview and export paths
+  1. **Measure.** *Built: `RenderTimings` on every preview result
+     (`PreviewResult.timings`) and the `PipelineBench` report. Not done:
+     the export path, sending the stages to the app, logging them.*
+     Per-stage timers in the preview and export paths
      (base load and scale, cache lookup, each node, each lane's steps,
      mask and merge, fit, encode), returned with a preview and logged;
      a benchmark command over synthetic pictures and chains; a baseline
      table on this Mac from copies of real photos.
-  2. **Cache inside splits.** Keep each lane's rendered result and its
+  2. **Cache inside splits.** *Built for the live preview: a lane's
+     coverage and its rendered steps are kept in the session's cache
+     (`LaneCache`), the pictures as half floats so a three-lane split
+     fits the default 384 MB. A geometric mask (linear, radial, brush)
+     inside a lane that is re-rendered is still recomputed, though it
+     does not depend on the pixels.* Keep each lane's rendered result and its
      mask coverage, keyed by the lane's own content and the split's
      input, so a change in one lane redoes that lane and the merges
      after it. Nested splits get the same treatment.
@@ -96,6 +120,44 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
   leaves them out of its strip and shows a restore button with the count
   for the day of the photo in view. Nothing folds while a search is
   active. BINNED is unchanged.
+- **EJECT-FOLD-2 — fold and unfold a day's ejects by hand.** *Planned
+  2026-12-26, decisions taken by the owner, nothing built.* Follows
+  EJECT-FOLD-1.
+  - **VU.** At the tail of a day's reel: where the day has ejected
+    photos still shown on their own, a slim fold control (a tile's
+    height, about a third of its width, a fold glyph and the count)
+    that folds them into the usual tile. The tile gets a small unfold
+    button in its corner on hover, which puts the photos back in the
+    reel, dimmed, each with its own restore button. A day with both
+    (something ejected after a fold) shows the tile, then the fold
+    control.
+  - **Viewer.** The same two controls in the control bar, for the day of
+    the photo in view: a fold capsule with the count where the day has
+    ejects shown on their own, and a small unfold button beside the
+    restore-count capsule where it has folded ones. If a fold hides the
+    photo in view, the selection moves to the nearest photo still shown.
+  - Neither control shows while a search is active. BINNED is unchanged.
+  - **Decisions.** (1) An unfold restarts the clock: the photos fold
+    again after the delay in Settings. (2) One click acts on one day.
+    (3) With automatic folding switched off in Settings the fold by hand
+    still works, and an unfold then stays open for good. (4) Fold and
+    unfold are not written to the audit trail (AUDIT-1): they move no
+    files.
+  - **Server.** Two columns on `ejected_files_history`, `manual_fold`
+    and `unfolded_at`, so the state is per photo, kept in the catalogue,
+    and gone when the photo is restored. A photo is folded if
+    `manual_fold` is set, or if automatic folding is on and the delay
+    has passed since `unfolded_at` (since the eject when never
+    unfolded). A call `SetDayEjectFold(day, folded)` folds or unfolds
+    every ejected photo of a day. `DayGroup` and `GetDayFilesResponse`
+    carry `unfolded_ejected`, counted over the whole day like
+    `folded_ejected`.
+  - **App.** `DayGroupCard`, `DuplicatesCoordinator`, `ViewerView`,
+    `ViewerViewModel`; reload through the `ejectFoldChanged`
+    notification.
+  - **Tests.** A fresh eject folded by hand, an old one unfolded, folded
+    again after the delay, automatic folding off, state gone after a
+    restore.
 - **SEARCH-1 — improve AI search and search in general.**
   *Asked for 2026-12-25. Not scoped or designed, nothing built: what is
   wrong with search today, and what "better" means, is still to be said
@@ -497,9 +559,11 @@ built. Most important first; 1 to 4 close most of the everyday gap.*
   that recover detail locally, and texture. *Same item as CAP-1d "local
   tone".*
 - **CATCHUP-2 — hand-drawn masks.** Brush, linear gradient and radial
-  gradient, with add, subtract and intersect. *Masks today come only
-  from the picture (luminance, sky, people). Needs drawing in the
-  viewer; HEAL-1 needs the same surface to mark a spot.*
+  gradient, with add, subtract and intersect. *Corrected 2026-12-26: the
+  engine already has linear, radial and brush mask sources with add,
+  subtract and intersect. What is open is how they compare in use with
+  Lightroom's (drawing and editing them in the viewer); not checked.
+  HEAL-1 needs the same surface to mark a spot.*
 - **CATCHUP-3 — lens corrections.** Distortion, chromatic aberration,
   lens vignetting and defringe from lens profiles. *Same item as CAP-1d
   "lens"; the Lensfun database could supply the profiles.*

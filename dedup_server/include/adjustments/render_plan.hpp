@@ -16,11 +16,69 @@
 #include "utils/display_geometry.hpp"
 #include <functional>
 #include <memory>
+#include <chrono>
 #include <string>
 #include <vector>
 
 namespace MediaDedup::Adjustments
 {
+    // PIPE-OPT-1: where a render's time went, stage by stage in the order
+    // they ran. Developer instrumentation: it changes nothing about how a
+    // picture is rendered. A stage at depth 0 is on the trunk; a split's
+    // own stage includes its lanes' stages, which sit deeper, so only
+    // depth 0 adds up to the whole.
+    struct RenderTimings
+    {
+        struct Stage
+        {
+            std::string name;
+            double ms = 0;
+            int depth = 0;
+        };
+        std::vector<Stage> stages;
+
+        void add(std::string name, double ms, int depth = 0) { stages.push_back({std::move(name), ms, depth}); }
+        // The sum of the trunk stages.
+        double total() const;
+        // One line: "base 1.2 | exposure 3.4 | split 20.1 [ mask 2.0 | ... ]".
+        std::string summary() const;
+    };
+
+    // PIPE-OPT-1: somewhere a split can keep a lane's coverage (one
+    // channel) and its rendered steps (three) between renders. What is
+    // handed over or back is shared, not copied: neither side may change
+    // the pixels afterwards.
+    class LaneCache
+    {
+    public:
+        virtual ~LaneCache() = default;
+        virtual bool get(const std::string &key, cv::Mat &out) = 0;
+        virtual void put(const std::string &key, const cv::Mat &pixels) = 0;
+    };
+
+    // Adds the time between its construction and its end to `timings`,
+    // when there are any.
+    class StageTimer
+    {
+    public:
+        StageTimer(RenderTimings *timings, std::string name, int depth = 0)
+            : timings_(timings), name_(std::move(name)), depth_(depth), start_(std::chrono::steady_clock::now()) {}
+        ~StageTimer() { stop(); }
+        void stop()
+        {
+            if (!timings_)
+                return;
+            timings_->add(std::move(name_), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_).count(), depth_);
+            timings_ = nullptr;
+        }
+
+    private:
+        RenderTimings *timings_;
+        std::string name_;
+        int depth_;
+        std::chrono::steady_clock::time_point start_;
+    };
+
     class RenderPlan
     {
     public:
@@ -46,6 +104,11 @@ namespace MediaDedup::Adjustments
             std::string blend = "normal";          // merge
             double strength = 1.0;                 // merge
             bool no_op = false;                    // changes no pixel; kept for a view mode only
+            // PIPE-OPT-1: what the lane's coverage and its rendered steps
+            // depend on beside the split's input, set by the compiler.
+            // Empty (a plan built by hand): the lane is never cached.
+            std::string mask_hash;
+            std::string steps_hash;
         };
 
         // View modes the preview asks for (docs §5.4): render a lane alone
@@ -64,6 +127,19 @@ namespace MediaDedup::Adjustments
             std::string file_path;
             bool inline_masks;
             std::shared_ptr<std::vector<std::string>> pending_lanes;
+            // PIPE-OPT-1: when set, every stage of the render adds its
+            // time here. `timing_depth` is how many lanes deep this
+            // render is (0 on the trunk).
+            std::shared_ptr<RenderTimings> timings;
+            int timing_depth = 0;
+            // PIPE-OPT-1: when set, a split keeps each lane's coverage and
+            // rendered steps here and takes them back while what they
+            // depend on is unchanged. `cache_scope` names everything the
+            // frame entering this render depends on (the picture, its
+            // size, the view mode, the steps before); the render adds the
+            // rest.
+            LaneCache *lane_cache = nullptr;
+            std::string cache_scope;
             RenderOptions() : inline_masks(true) {}
             bool any() const { return !solo_lane_id.empty() || !overlay_lane_id.empty() || !focus_lane_id.empty(); }
         };
@@ -131,8 +207,9 @@ namespace MediaDedup::Adjustments
 
     private:
         bool validate(Size base, std::string &error, int depth) const;
-        static void applyNode(const Node &node, Frame &frame, const RenderOptions &options);
-        static void applySplit(const Node &node, Frame &frame, const RenderOptions &options);
+        // `scope` names the frame entering the node, for the lane cache.
+        static void applyNode(const Node &node, Frame &frame, const RenderOptions &options, const std::string &scope);
+        static void applySplit(const Node &node, Frame &frame, const RenderOptions &options, const std::string &scope);
         std::vector<Node> nodes_;
         int revision_ = 0;
     };

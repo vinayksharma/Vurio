@@ -29,7 +29,7 @@ namespace MediaDedup::Adjustments
         return "@" + std::to_string(base_scaled.width()) + "x" + std::to_string(base_scaled.height());
     }
 
-    void PreviewSession::put(const std::string &key, const Frame &frame)
+    void PreviewSession::put(const std::string &key, const Frame &frame, bool share)
     {
         size_t bytes = frame.bytes();
         if (bytes == 0 || bytes > cache_limit_)
@@ -53,7 +53,7 @@ namespace MediaDedup::Adjustments
         }
         lru_.push_front(key);
         Cached c;
-        c.frame.pixels = frame.pixels.clone();
+        c.frame.pixels = share ? frame.pixels : frame.pixels.clone();
         c.frame.base_to_canvas = frame.base_to_canvas;
         c.lru = lru_.begin();
         cache_bytes_ += bytes;
@@ -81,10 +81,13 @@ namespace MediaDedup::Adjustments
             return false;
         }
 
+        // PIPE-OPT-1: every stage below is timed into the result.
+        auto timings = std::make_shared<RenderTimings>();
         // The base at this request's working size, cached like any node.
         double scale = ChainEngine::workingScale(plan, base_.size(), max_side);
         Frame scaled;
         {
+            StageTimer timer(timings.get(), "base");
             int sw = std::max(1, static_cast<int>(std::lround(base_.width() * scale)));
             int sh = std::max(1, static_cast<int>(std::lround(base_.height() * scale)));
             std::string base_key = "base@" + std::to_string(sw) + "x" + std::to_string(sh);
@@ -114,6 +117,7 @@ namespace MediaDedup::Adjustments
         size_t start = 0;
         Frame frame;
         last_cache_hits_ = 0;
+        const auto resume_from = std::chrono::steady_clock::now();
         for (size_t i = nodes.size(); i > 0; --i)
         {
             if (const Frame *hit = get(nodes[i - 1].prefix_hash + wk))
@@ -130,6 +134,8 @@ namespace MediaDedup::Adjustments
             frame.pixels = scaled.pixels.clone();
             frame.base_to_canvas = scaled.base_to_canvas;
         }
+        timings->add("resume@" + std::to_string(start) + "/" + std::to_string(nodes.size()),
+                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - resume_from).count());
 
         // CHAIN-5: a preview never waits for a detector; a lane whose mask
         // is still computing renders as a no-op and is reported, and nothing
@@ -138,16 +144,63 @@ namespace MediaDedup::Adjustments
         opts.file_path = file_path_;
         opts.inline_masks = false;
         opts.pending_lanes = std::make_shared<std::vector<std::string>>();
+        opts.timings = timings;
+        // PIPE-OPT-1: lanes are kept in the session's own cache, under the
+        // same byte limit as the node outputs.
+        struct SessionLaneCache final : LaneCache
+        {
+            PreviewSession &session;
+            explicit SessionLaneCache(PreviewSession &s) : session(s) {}
+            // A lane's rendered steps are a whole picture each, and a
+            // split has several: they are kept as half floats (half the
+            // memory; the values are in [0, 1] or near it, where a half
+            // float resolves far finer than the 8 bits a preview is
+            // encoded to). Coverage is one channel and stays as it is.
+            bool get(const std::string &key, cv::Mat &out) override
+            {
+                const Frame *hit = session.get(key);
+                if (!hit)
+                    return false;
+                if (hit->pixels.depth() == CV_16F)
+                    hit->pixels.convertTo(out, CV_32F);
+                else
+                    out = hit->pixels;
+                return true;
+            }
+            void put(const std::string &key, const cv::Mat &pixels) override
+            {
+                Frame f;
+                if (pixels.channels() == 3)
+                    pixels.convertTo(f.pixels, CV_16F);
+                else
+                    f.pixels = pixels;
+                session.put(key, f, /*share=*/true);
+            }
+        } lane_cache(*this);
+        opts.lane_cache = &lane_cache;
+        opts.cache_scope = "lane" + wk;
+        double store_ms = 0;
         plan.render(frame, start, [&](size_t index, const Frame &after)
                     {
-                        if (opts.pending_lanes->empty())
-                            put(nodes[index].prefix_hash + wk, after);
+                        if (!opts.pending_lanes->empty())
+                            return;
+                        const auto t = std::chrono::steady_clock::now();
+                        put(nodes[index].prefix_hash + wk, after);
+                        store_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
                     }, opts);
         out.pending_lanes = *opts.pending_lanes;
+        timings->add("store", store_ms);
 
-        ChainEngine::fitFrame(frame, max_side);
+        {
+            StageTimer timer(timings.get(), "fit");
+            ChainEngine::fitFrame(frame, max_side);
+        }
         out.base_to_canvas = frame.base_to_canvas;
-        out.jpeg = ChainEngine::encodeJpeg(frame, quality);
+        {
+            StageTimer timer(timings.get(), "encode");
+            out.jpeg = ChainEngine::encodeJpeg(frame, quality);
+        }
+        out.timings = *timings;
         if (out.jpeg.empty())
         {
             error = "preview frame could not be encoded";

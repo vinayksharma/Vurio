@@ -506,6 +506,13 @@ namespace MediaDedup::Adjustments
                 l.steps = std::make_shared<RenderPlan>();
                 if (!compileChain(lane.value("steps", nlohmann::json::array()), registry, *l.steps, error, false, keep_lanes))
                     return false;
+                // PIPE-OPT-1: what the lane cache keys on. The mask as
+                // written (a detected source is found by the file, which
+                // the cache's scope already names), and the steps in the
+                // canonical form the node hashes use.
+                l.mask_hash = std::to_string(AdjustmentDocument::fnv1a32(lane.value("mask", nlohmann::json()).dump()));
+                l.steps_hash = std::to_string(AdjustmentDocument::fnv1a32(
+                    canonicalChainArray(lane.value("steps", nlohmann::json::array())).dump()));
                 // A lane with nothing to do and a plain merge changes no
                 // pixel; one with a non-normal merge still blends the fork
                 // onto the trunk (a self-multiply darkens), so it stays.

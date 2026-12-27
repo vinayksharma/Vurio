@@ -273,3 +273,292 @@ TEST(PreviewSessionTest, ManagerCreatesTruncatesExpiresAndRefuses)
     EXPECT_EQ(mgr.sessionCount(), 0u);
     mgr.reset();
 }
+
+// PIPE-OPT-1, step 1: where a preview's time goes. Not a test of
+// behaviour: it prints a table, so it is disabled and run by hand:
+//
+//   ./bin/all_unit_tests --gtest_also_run_disabled_tests --gtest_filter='PipelineBench.*'
+//
+// It runs on a synthetic picture, and on real ones when VURIO_BENCH_DIR
+// names a folder of images (they are only read). VURIO_BENCH_PHOTOS caps
+// how many are used (3), VURIO_BENCH_SIDE is the preview's long side
+// (2560, the server's default).
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <map>
+#include <opencv2/core.hpp>
+
+namespace
+{
+    json tool(const char *id, const char *name, json params)
+    {
+        params["version"] = std::string(name) == "white_balance" ? 2 : 1;
+        return {{"id", id}, {"tool", name}, {"params", params}};
+    }
+
+    json lane(const char *id, const char *source, json mask_params, json steps)
+    {
+        return {{"id", id}, {"name", id},
+                {"mask", {{"components", json::array({{{"source", source}, {"params", mask_params}}})}, {"feather", 0.05}}},
+                {"steps", steps},
+                {"merge", {{"blend", "normal"}, {"strength", 1.0}}}};
+    }
+
+    struct BenchChain
+    {
+        std::string name;
+        // The chain with `ev` as the value of the step being dragged.
+        std::function<json(double ev)> build;
+        std::string dragged; // what `ev` moves, for the table
+    };
+
+    std::vector<BenchChain> benchChains()
+    {
+        auto colour = [](double first, double last)
+        {
+            return json::array({tool("c1", "exposure", {{"ev", first}}),
+                                tool("c2", "bright_contrast", {{"brightness", 0.05}, {"contrast", 0.2}}),
+                                tool("c3", "white_balance", {{"temperature", 0.1}, {"tint", 0.02}}),
+                                tool("c4", "saturation", {{"amount", 0.2}}),
+                                tool("c5", "hue", {{"degrees", 8}}),
+                                tool("c6", "gamma", {{"gamma", 1.0 + last}})});
+        };
+        auto split = [](double ev)
+        {
+            return json::array(
+                {tool("s0", "exposure", {{"ev", 0.2}}),
+                 {{"id", "split1"}, {"tool", "split"}, {"lanes", json::array({
+                      lane("sky", "linear", {{"x0", 0.5}, {"y0", 0.1}, {"x1", 0.5}, {"y1", 0.5}},
+                           json::array({tool("l1a", "exposure", {{"ev", ev}}), tool("l1b", "saturation", {{"amount", 0.3}})})),
+                      lane("centre", "radial", {{"cx", 0.5}, {"cy", 0.5}, {"rx", 0.3}, {"ry", 0.3}},
+                           json::array({tool("l2a", "bright_contrast", {{"brightness", 0.03}, {"contrast", 0.25}})})),
+                      lane("ground", "linear", {{"x0", 0.5}, {"y0", 0.9}, {"x1", 0.5}, {"y1", 0.5}},
+                           json::array({tool("l3a", "clarity", {{"amount", 0.4}})}))})}},
+                 tool("s9", "vignette", {{"amount", -0.3}})});
+        };
+        auto nested = [](double ev)
+        {
+            return json::array(
+                {{{"id", "outer"}, {"tool", "split"}, {"lanes", json::array({
+                      lane("sky", "linear", {{"x0", 0.5}, {"y0", 0.1}, {"x1", 0.5}, {"y1", 0.5}},
+                           json::array({tool("n1", "exposure", {{"ev", -0.3}}),
+                                        {{"id", "inner"}, {"tool", "split"}, {"lanes", json::array({
+                                             lane("grad", "radial", {{"cx", 0.3}, {"cy", 0.3}, {"rx", 0.3}, {"ry", 0.2}},
+                                                  json::array({tool("n2", "saturation", {{"amount", ev}})}))})}}})),
+                      lane("rest", "radial", {{"cx", 0.5}, {"cy", 0.7}, {"rx", 0.4}, {"ry", 0.3}},
+                           json::array({tool("n3", "clarity", {{"amount", 0.3}})}))})}}});
+        };
+        return {
+            {"colour x6", [colour](double ev) { return colour(0.2, ev); }, "last step"},
+            {"colour x6", [colour](double ev) { return colour(ev, 0.1); }, "first step"},
+            {"detail", [](double ev) { return json::array({tool("d1", "exposure", {{"ev", 0.1}}), tool("d2", "clarity", {{"amount", 0.4}}),
+                                                           tool("d3", "sharpen", {{"amount", 0.8 + ev}})}); }, "last step"},
+            {"denoise", [](double ev) { return json::array({tool("e1", "denoise", {{"luminance", 0.3}, {"color", 0.4}}),
+                                                            tool("e2", "exposure", {{"ev", ev}})}); }, "last step"},
+            {"split, 3 lanes", split, "a step in lane 1"},
+            {"nested split", nested, "a step in the inner lane"},
+        };
+    }
+
+    // The server's default cache size (media.adjustments.preview.cacheBytes),
+    // or VURIO_BENCH_CACHE_MB.
+    size_t cacheBytes()
+    {
+        const char *mb = std::getenv("VURIO_BENCH_CACHE_MB");
+        return mb ? static_cast<size_t>(std::max(1, std::atoi(mb))) * 1024 * 1024 : 402653184ull;
+    }
+
+    double median(std::vector<double> v)
+    {
+        std::sort(v.begin(), v.end());
+        return v.empty() ? 0 : v[v.size() / 2];
+    }
+
+    // Stage name -> time, summed over one render. Parts of a split (depth
+    // above 0) are kept apart under "  in split: ..." and do not add to
+    // the total, which the trunk stages already cover.
+    std::map<std::string, double> byStage(const RenderTimings &t)
+    {
+        std::map<std::string, double> out;
+        for (const auto &s : t.stages)
+        {
+            std::string name = s.name.rfind("resume@", 0) == 0 ? "resume" : s.name;
+            out[s.depth == 0 ? name : "  in split: " + name] += s.ms;
+        }
+        return out;
+    }
+
+    void benchOne(const std::string &label, const cv::Mat &picture, int side)
+    {
+        std::printf("\n== %s  (%dx%d, preview long side %d)\n", label.c_str(), picture.cols, picture.rows, side);
+        for (const BenchChain &chain : benchChains())
+        {
+            PreviewSession session("/bench/" + label, picture, Size{double(picture.cols) * 2, double(picture.rows) * 2},
+                                   cacheBytes());
+            PreviewResult out;
+            std::string error;
+            ASSERT_TRUE(session.render(compile(chain.build(0.10)), side, 85, out, error)) << chain.name << ": " << error;
+            const double cold = out.timings.total();
+
+            std::vector<double> totals;
+            std::map<std::string, std::vector<double>> stages;
+            for (int i = 1; i <= 9; ++i)
+            {
+                ASSERT_TRUE(session.render(compile(chain.build(0.10 + 0.01 * i)), side, 85, out, error)) << error;
+                totals.push_back(out.timings.total());
+                for (const auto &[name, ms] : byStage(out.timings))
+                    stages[name].push_back(ms);
+            }
+            const double tick = median(totals);
+            std::printf("  %-15s drag %-26s cold %7.1f ms   tick %7.1f ms\n", chain.name.c_str(), chain.dragged.c_str(), cold, tick);
+            std::vector<std::pair<double, std::string>> ranked;
+            for (const auto &[name, v] : stages)
+                ranked.push_back({median(v), name});
+            std::sort(ranked.rbegin(), ranked.rend());
+            for (const auto &[ms, name] : ranked)
+                if (ms >= 0.5)
+                    std::printf("      %-28s %7.1f ms  %3.0f%%\n", name.c_str(), ms, tick > 0 ? 100.0 * ms / tick : 0.0);
+        }
+    }
+}
+
+TEST(PipelineBench, DISABLED_Report)
+{
+    const char *side_env = std::getenv("VURIO_BENCH_SIDE");
+    const int side = side_env ? std::max(256, std::atoi(side_env)) : 2560;
+    std::printf("PIPE-OPT-1 preview benchmark: OpenCV %s, %d threads\n", CV_VERSION, cv::getNumThreads());
+
+    // Synthetic: a gradient with noise, so blurs and JPEG have work to do.
+    cv::Mat synthetic(1707, 2560, CV_8UC3);
+    cv::randn(synthetic, cv::Scalar(110, 120, 130), cv::Scalar(18, 18, 18));
+    for (int y = 0; y < synthetic.rows; ++y)
+        synthetic.row(y) += cv::Scalar::all(60.0 * y / synthetic.rows);
+    cv::rectangle(synthetic, cv::Rect(300, 200, 900, 600), cv::Scalar(220, 60, 40), cv::FILLED);
+    benchOne("synthetic", synthetic, side);
+
+    const char *dir = std::getenv("VURIO_BENCH_DIR");
+    if (!dir)
+        return;
+    const char *cap_env = std::getenv("VURIO_BENCH_PHOTOS");
+    const int cap = cap_env ? std::max(1, std::atoi(cap_env)) : 3;
+    std::vector<std::filesystem::path> files;
+    for (const auto &entry : std::filesystem::directory_iterator(dir))
+        if (entry.is_regular_file())
+            files.push_back(entry.path());
+    std::sort(files.begin(), files.end());
+    int used = 0;
+    // Spread the picks over the folder instead of taking its first few.
+    const size_t stride = std::max<size_t>(1, files.size() / static_cast<size_t>(cap));
+    for (size_t i = 0; i < files.size() && used < cap; i += stride)
+    {
+        cv::Mat img = cv::imread(files[i].string(), cv::IMREAD_COLOR);
+        if (img.empty())
+            continue;
+        // The session holds the base at the preview size, as the server's does.
+        const double k = 2560.0 / std::max(img.cols, img.rows);
+        if (k < 1.0)
+            cv::resize(img, img, cv::Size(), k, k, cv::INTER_AREA);
+        benchOne(files[i].filename().string(), img, side);
+        ++used;
+    }
+}
+
+// PIPE-OPT-1, step 2: a split keeps each lane's coverage and rendered
+// steps between previews. Whatever was changed, the picture must be the
+// one a session that has cached nothing renders.
+namespace
+{
+    cv::Mat decode(const PreviewResult &r)
+    {
+        return cv::imdecode(r.jpeg, cv::IMREAD_COLOR);
+    }
+
+    double maxDiff(const cv::Mat &a, const cv::Mat &b)
+    {
+        if (a.size() != b.size() || a.type() != b.type())
+            return 1e9;
+        cv::Mat d;
+        cv::absdiff(a, b, d);
+        double hi = 0;
+        cv::minMaxLoc(d.reshape(1), nullptr, &hi);
+        return hi;
+    }
+
+    double meanDiff(const cv::Mat &a, const cv::Mat &b)
+    {
+        if (a.size() != b.size() || a.type() != b.type())
+            return 1e9;
+        cv::Mat d;
+        cv::absdiff(a, b, d);
+        cv::Scalar m = cv::mean(d);
+        return (m[0] + m[1] + m[2]) / 3.0;
+    }
+
+    json splitChain(double lane1_ev, double lane2_contrast, double mask_y, double inner_sat)
+    {
+        return json::array(
+            {tool("t0", "exposure", {{"ev", 0.2}}),
+             {{"id", "sp"}, {"tool", "split"}, {"lanes", json::array({
+                  lane("a", "linear", {{"x0", 0.5}, {"y0", mask_y}, {"x1", 0.5}, {"y1", 0.6}},
+                       json::array({tool("a1", "exposure", {{"ev", lane1_ev}}),
+                                    {{"id", "in"}, {"tool", "split"}, {"lanes", json::array({
+                                         lane("aa", "radial", {{"cx", 0.3}, {"cy", 0.3}, {"rx", 0.3}, {"ry", 0.2}},
+                                              json::array({tool("aa1", "saturation", {{"amount", inner_sat}})}))})}}})),
+                  lane("b", "radial", {{"cx", 0.6}, {"cy", 0.6}, {"rx", 0.3}, {"ry", 0.3}},
+                       json::array({tool("b1", "bright_contrast", {{"brightness", 0.02}, {"contrast", lane2_contrast}})}))})}},
+             tool("t9", "vignette", {{"amount", -0.3}})});
+    }
+}
+
+TEST(PreviewSessionTest, CachedLanesRenderWhatAFreshSessionRenders)
+{
+    const size_t limit = 1024ull * 1024 * 1024;
+    PreviewSession warm("/x/lanes.jpg", base(), Size{2000, 1500}, limit);
+    PreviewResult out, fresh_out;
+    std::string error;
+    // Each row changes one thing from the row before it: a lane's step,
+    // the other lane's step, a mask, the split inside a lane, and back to
+    // an earlier state (every part then comes from the cache).
+    const double rows[][4] = {
+        {0.30, 0.20, 0.10, 0.30},
+        {0.45, 0.20, 0.10, 0.30},
+        {0.45, 0.35, 0.10, 0.30},
+        {0.45, 0.35, 0.25, 0.30},
+        {0.45, 0.35, 0.25, -0.40},
+        {0.30, 0.20, 0.10, 0.30},
+    };
+    cv::Mat previous;
+    for (const auto &r : rows)
+    {
+        RenderPlan plan = compile(splitChain(r[0], r[1], r[2], r[3]));
+        ASSERT_TRUE(warm.render(plan, 800, 100, out, error)) << error;
+        PreviewSession fresh("/x/lanes.jpg", base(), Size{2000, 1500}, limit);
+        ASSERT_TRUE(fresh.render(plan, 800, 100, fresh_out, error)) << error;
+        cv::Mat got = decode(out), want = decode(fresh_out);
+        // Lane pictures are cached as half floats: an eighth of an 8-bit
+        // level at most, which can tip a rounding and, through JPEG's
+        // colour conversion, move a few pixels by a few levels. Measured:
+        // 0.03 of a level on average, 4 at the worst pixel.
+        EXPECT_LE(meanDiff(got, want), 0.05) << "row " << r[0] << " " << r[1] << " " << r[2] << " " << r[3];
+        EXPECT_LE(maxDiff(got, want), 8.0);
+        if (!previous.empty())
+        {
+            EXPECT_GT(meanDiff(got, previous), 0.2) << "the change must show";
+        }
+        previous = got;
+    }
+
+    // Dragging one lane's step leaves the other lane and both masks alone.
+    ASSERT_TRUE(warm.render(compile(splitChain(0.31, 0.20, 0.10, 0.30)), 800, 95, out, error)) << error;
+    // Depth 1 is the outer split's own lanes; the split inside lane "a"
+    // sits deeper and is redone with the lane it is in.
+    int masks = 0, steps = 0;
+    for (const auto &s : out.timings.stages)
+    {
+        masks += s.depth == 1 && s.name == "lane mask";
+        steps += s.depth == 1 && s.name == "lane steps";
+    }
+    EXPECT_EQ(masks, 0) << out.timings.summary();
+    EXPECT_EQ(steps, 1) << out.timings.summary();
+}

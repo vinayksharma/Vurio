@@ -1,4 +1,5 @@
 #include "adjustments/render_plan.hpp"
+#include <cstdio>
 #include "adjustments/blend.hpp"
 #include "adjustments/tools/crop_tool.hpp"
 #include "adjustments/tools/rotate_tool.hpp"
@@ -28,6 +29,8 @@ namespace MediaDedup::Adjustments
                 lc.blend = l.blend;
                 lc.strength = l.strength;
                 lc.no_op = l.no_op;
+                lc.mask_hash = l.mask_hash;
+                lc.steps_hash = l.steps_hash;
                 c.lanes.push_back(std::move(lc));
             }
             c.prefix_hash = n.prefix_hash;
@@ -243,29 +246,65 @@ namespace MediaDedup::Adjustments
 
     bool RenderPlan::isBlendMode(const std::string &name) { return Blend::isMode(name); }
 
-    void RenderPlan::applySplit(const Node &node, Frame &frame, const RenderOptions &options)
+    void RenderPlan::applySplit(const Node &node, Frame &frame, const RenderOptions &options, const std::string &scope)
     {
         // Lanes fork from the split's input and are mixed back in order: the
         // second lane sees the first's merge on the trunk, never in its own
         // input (docs §3.3).
+        // PIPE-OPT-1: a lane's parts are timed one level below the split.
+        RenderTimings *timings = options.timings.get();
+        const int inner = options.timing_depth + 1;
+        RenderOptions lane_options = options;
+        lane_options.timing_depth = inner + 1;
+        // Every lane starts from the fork, so a split inside any of them
+        // is told apart by the lane steps before it, not by the lane.
+        lane_options.cache_scope = scope + ">";
+        LaneCache *cache = options.lane_cache;
         Frame fork;
-        fork.pixels = frame.pixels.clone();
-        fork.base_to_canvas = frame.base_to_canvas;
+        {
+            StageTimer timer(timings, "fork", inner);
+            fork.pixels = frame.pixels.clone();
+            fork.base_to_canvas = frame.base_to_canvas;
+        }
         cv::Mat focus; // the focused lane's coverage, when it is one of these
         for (const Lane &lane : node.lanes)
         {
             Frame laneOut;
-            laneOut.pixels = fork.pixels.clone();
             laneOut.base_to_canvas = fork.base_to_canvas;
-            if (lane.steps)
-                lane.steps->render(laneOut, 0, nullptr, options);
+            const bool has_steps = lane.steps && !lane.steps->nodes().empty();
+            const std::string steps_key = cache && has_steps && !lane.steps_hash.empty() ? scope + "|s" + lane.steps_hash : std::string();
+            if (!has_steps)
+            {
+                // Nothing changes the fork: read it where it is.
+                laneOut.pixels = fork.pixels;
+            }
+            else if (steps_key.empty() || !cache->get(steps_key, laneOut.pixels))
+            {
+                StageTimer timer(timings, "lane steps", inner);
+                const size_t pending_before = options.pending_lanes ? options.pending_lanes->size() : 0;
+                laneOut.pixels = fork.pixels.clone();
+                lane.steps->render(laneOut, 0, nullptr, lane_options);
+                // A lane inside still waiting for its mask rendered as a
+                // no-op: that is not the result to keep.
+                const bool settled = !options.pending_lanes || options.pending_lanes->size() == pending_before;
+                if (!steps_key.empty() && settled)
+                    cache->put(steps_key, laneOut.pixels);
+            }
             cv::Mat coverage;
             MaskContext ctx;
             ctx.file_path = options.file_path;
             ctx.inline_detection = options.inline_masks;
-            lane.mask.coverage(fork, coverage, ctx);
+            const std::string mask_key = cache && !lane.mask_hash.empty() ? scope + "|m" + lane.mask_hash : std::string();
+            if (mask_key.empty() || !cache->get(mask_key, coverage))
+            {
+                StageTimer timer(timings, "lane mask", inner);
+                lane.mask.coverage(fork, coverage, ctx);
+                if (!mask_key.empty() && !ctx.pending)
+                    cache->put(mask_key, coverage);
+            }
             if (ctx.pending && options.pending_lanes)
                 options.pending_lanes->push_back(lane.id);
+            StageTimer merge_timer(timings, "lane merge", inner);
 
             if (lane.id == options.solo_lane_id && !options.solo_lane_id.empty())
             {
@@ -308,11 +347,11 @@ namespace MediaDedup::Adjustments
         }
     }
 
-    void RenderPlan::applyNode(const Node &node, Frame &frame, const RenderOptions &options)
+    void RenderPlan::applyNode(const Node &node, Frame &frame, const RenderOptions &options, const std::string &scope)
     {
         if (node.isSplit())
         {
-            applySplit(node, frame, options);
+            applySplit(node, frame, options, scope);
             return;
         }
         RenderContext ctx;
@@ -350,9 +389,47 @@ namespace MediaDedup::Adjustments
         {
             if (frame.empty())
                 return;
-            applyNode(nodes_[i], frame, options);
+            {
+                // PIPE-OPT-1: the node alone; what the observer does with
+                // its output (the preview's cache) is timed by the caller.
+                StageTimer timer(options.timings.get(),
+                                 nodes_[i].isSplit() ? std::string("split") : nodes_[i].tool->id(), options.timing_depth);
+                // The frame entering node i is the scope's picture after
+                // the nodes before i.
+                std::string scope;
+                if (options.lane_cache && nodes_[i].isSplit())
+                    scope = options.cache_scope + "/" + (i > 0 ? nodes_[i - 1].prefix_hash : std::string("0"));
+                applyNode(nodes_[i], frame, options, scope);
+            }
             if (observer)
                 observer(i, frame);
         }
+    }
+
+    double RenderTimings::total() const
+    {
+        double sum = 0;
+        for (const Stage &s : stages)
+            if (s.depth == 0)
+                sum += s.ms;
+        return sum;
+    }
+
+    std::string RenderTimings::summary() const
+    {
+        // A split's stage is recorded after its lanes' (it ends last), so
+        // the deeper stages that precede a stage are its parts.
+        std::string out;
+        char buf[64];
+        for (size_t i = 0; i < stages.size(); ++i)
+        {
+            const Stage &s = stages[i];
+            if (!out.empty())
+                out += " | ";
+            out += std::string(static_cast<size_t>(s.depth) * 2, '>');
+            std::snprintf(buf, sizeof(buf), " %.1f", s.ms);
+            out += s.name + buf;
+        }
+        return out;
     }
 }

@@ -45,6 +45,11 @@ namespace MediaDedup::Adjustments
         Size display_full;  // full-resolution size of what the frame shows
         cv::Matx33d base_to_canvas = cv::Matx33d::eye(); // normalised base → frame pixels (3×3, CHAIN-7f)
         std::vector<std::string> pending_lanes; // CHAIN-5: lanes whose detected mask is still computing
+        // PIPE-OPT-1: where render_ms went: "base", "resume" (the cached
+        // prefix found and copied; its name carries how many nodes were
+        // skipped), each node that ran, "store" (their outputs copied into
+        // the cache), "fit" and "encode".
+        RenderTimings timings;
     };
 
     class PreviewSession
@@ -84,7 +89,9 @@ namespace MediaDedup::Adjustments
             std::list<std::string>::iterator lru;
         };
         std::string workingKey(const Frame &base_scaled) const;
-        void put(const std::string &key, const Frame &frame);
+        // `share`: keep the caller's pixels instead of a copy; the caller
+        // must not change them afterwards.
+        void put(const std::string &key, const Frame &frame, bool share = false);
         const Frame *get(const std::string &key);
 
         std::string file_path_;
