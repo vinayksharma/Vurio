@@ -19,12 +19,13 @@ namespace MediaDedup
         std::string ejected_at;
     };
 
-    // EJECT-FOLD-1: an ejected photo old enough to be folded, and the day
-    // the day view shows it on.
+    // EJECT-FOLD-1/2: an ejected photo, the day the day view shows it on,
+    // and whether it is folded into that day's tile.
     struct FoldedEjected {
         int file_id = 0;
         std::string ejected_path;
         std::string day; // "YYYY-MM-DD"
+        bool folded = false;
     };
 
     class EjectedFilesOps
@@ -33,8 +34,19 @@ namespace MediaDedup
         // Also ensures the audit trail (AUDIT-1), which every eject writes to.
         static bool ensureTable(DatabaseManager &db);
 
-        // The photos ejected at least `after_hours` ago (0: all of them).
-        static std::vector<FoldedEjected> folded(DatabaseManager &db, int after_hours);
+        // EJECT-FOLD-2: every ejected photo of the day view with its fold
+        // state. A photo is folded if it was folded by hand, or if
+        // `auto_fold` is set and `after_hours` have passed since it was last
+        // unfolded by hand (since its eject when never unfolded; 0: at once).
+        static std::vector<FoldedEjected> foldStates(DatabaseManager &db, bool auto_fold, int after_hours);
+
+        // The folded ones of foldStates().
+        static std::vector<FoldedEjected> folded(DatabaseManager &db, int after_hours, bool auto_fold = true);
+
+        // EJECT-FOLD-2: folds (manual_fold set) or unfolds (manual_fold
+        // cleared, the delay counted from now) the given ejected photos.
+        // Returns how many rows were changed, -1 on a database error.
+        static int setFolded(DatabaseManager &db, const std::vector<int> &file_ids, bool folded);
         
         static bool insert(DatabaseManager &db, const EjectedFileHistory &history);
         static bool insert(Poco::Data::Session &sess, const EjectedFileHistory &history);
