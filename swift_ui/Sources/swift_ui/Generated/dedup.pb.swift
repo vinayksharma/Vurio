@@ -970,6 +970,14 @@ struct Vurio_Dedup_DayFile: @unchecked Sendable {
     set {_uniqueStorage()._renderRevision = newValue}
   }
 
+  /// EJECT-FOLD-1: ejected longer ago than EjectSettings allows. The client
+  /// does not show this file on its own; it is one of the day's
+  /// DayGroup.folded_ejected. Never set while a search is active.
+  var ejectedFolded: Bool {
+    get {_storage._ejectedFolded}
+    set {_uniqueStorage()._ejectedFolded = newValue}
+  }
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -990,6 +998,42 @@ struct Vurio_Dedup_DayGroup: Sendable {
 
   /// GetDayGroupsRequest.files_per_day is set
   var totalFiles: Int32 = 0
+
+  /// EJECT-FOLD-1: how many of total_files are folded ejected photos, over
+  /// the whole day and not only the files returned. 0 while a search is
+  /// active.
+  var foldedEjected: Int32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// EJECT-FOLD-1: when an ejected photo is folded into its day's single
+/// restore tile. Stored in the catalogue.
+struct Vurio_Dedup_EjectSettings: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// Off: an ejected photo is always shown on its own.
+  var fold: Bool = false
+
+  /// How long after its eject a photo is folded, in hours. 0: at once.
+  var foldAfterHours: Int32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+struct Vurio_Dedup_RestoreDayEjectedRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// "YYYY-MM-DD", a DayGroup.day
+  var day: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -1088,6 +1132,9 @@ struct Vurio_Dedup_GetDayFilesResponse: Sendable {
   var searchParseDegraded: Bool = false
 
   var searchUsedFace: Bool = false
+
+  /// see DayGroup
+  var foldedEjected: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -4972,7 +5019,7 @@ extension Vurio_Dedup_GetDayGroupsRequest: SwiftProtobuf.Message, SwiftProtobuf.
 
 extension Vurio_Dedup_DayFile: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".DayFile"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}file_path\0\u{3}taken_time\0\u{3}size_bytes\0\u{3}cached_thumbnail_path\0\u{3}is_ejected\0\u{3}is_available\0\u{3}group_id\0\u{3}is_representative\0\u{3}similarity_score\0\u{3}display_width\0\u{3}display_height\0\u{3}matched_ai\0\u{3}matched_exif\0\u{3}matched_face\0\u{3}cached_thumbnails\0\u{3}place_label\0\u{3}render_revision\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}id\0\u{3}file_path\0\u{3}taken_time\0\u{3}size_bytes\0\u{3}cached_thumbnail_path\0\u{3}is_ejected\0\u{3}is_available\0\u{3}group_id\0\u{3}is_representative\0\u{3}similarity_score\0\u{3}display_width\0\u{3}display_height\0\u{3}matched_ai\0\u{3}matched_exif\0\u{3}matched_face\0\u{3}cached_thumbnails\0\u{3}place_label\0\u{3}render_revision\0\u{3}ejected_folded\0")
 
   fileprivate class _StorageClass {
     var _id: String = String()
@@ -4993,6 +5040,7 @@ extension Vurio_Dedup_DayFile: SwiftProtobuf.Message, SwiftProtobuf._MessageImpl
     var _cachedThumbnails: [Vurio_Dedup_CachedThumbnail] = []
     var _placeLabel: String = String()
     var _renderRevision: Int32 = 0
+    var _ejectedFolded: Bool = false
 
       // This property is used as the initial default value for new instances of the type.
       // The type itself is protecting the reference to its storage via CoW semantics.
@@ -5021,6 +5069,7 @@ extension Vurio_Dedup_DayFile: SwiftProtobuf.Message, SwiftProtobuf._MessageImpl
       _cachedThumbnails = source._cachedThumbnails
       _placeLabel = source._placeLabel
       _renderRevision = source._renderRevision
+      _ejectedFolded = source._ejectedFolded
     }
   }
 
@@ -5057,6 +5106,7 @@ extension Vurio_Dedup_DayFile: SwiftProtobuf.Message, SwiftProtobuf._MessageImpl
         case 16: try { try decoder.decodeRepeatedMessageField(value: &_storage._cachedThumbnails) }()
         case 17: try { try decoder.decodeSingularStringField(value: &_storage._placeLabel) }()
         case 18: try { try decoder.decodeSingularInt32Field(value: &_storage._renderRevision) }()
+        case 19: try { try decoder.decodeSingularBoolField(value: &_storage._ejectedFolded) }()
         default: break
         }
       }
@@ -5119,6 +5169,9 @@ extension Vurio_Dedup_DayFile: SwiftProtobuf.Message, SwiftProtobuf._MessageImpl
       if _storage._renderRevision != 0 {
         try visitor.visitSingularInt32Field(value: _storage._renderRevision, fieldNumber: 18)
       }
+      if _storage._ejectedFolded != false {
+        try visitor.visitSingularBoolField(value: _storage._ejectedFolded, fieldNumber: 19)
+      }
     }
     try unknownFields.traverse(visitor: &visitor)
   }
@@ -5146,6 +5199,7 @@ extension Vurio_Dedup_DayFile: SwiftProtobuf.Message, SwiftProtobuf._MessageImpl
         if _storage._cachedThumbnails != rhs_storage._cachedThumbnails {return false}
         if _storage._placeLabel != rhs_storage._placeLabel {return false}
         if _storage._renderRevision != rhs_storage._renderRevision {return false}
+        if _storage._ejectedFolded != rhs_storage._ejectedFolded {return false}
         return true
       }
       if !storagesAreEqual {return false}
@@ -5157,7 +5211,7 @@ extension Vurio_Dedup_DayFile: SwiftProtobuf.Message, SwiftProtobuf._MessageImpl
 
 extension Vurio_Dedup_DayGroup: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".DayGroup"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}day\0\u{1}files\0\u{3}total_files\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}day\0\u{1}files\0\u{3}total_files\0\u{3}folded_ejected\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5168,6 +5222,7 @@ extension Vurio_Dedup_DayGroup: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
       case 1: try { try decoder.decodeSingularStringField(value: &self.day) }()
       case 2: try { try decoder.decodeRepeatedMessageField(value: &self.files) }()
       case 3: try { try decoder.decodeSingularInt32Field(value: &self.totalFiles) }()
+      case 4: try { try decoder.decodeSingularInt32Field(value: &self.foldedEjected) }()
       default: break
       }
     }
@@ -5183,6 +5238,9 @@ extension Vurio_Dedup_DayGroup: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
     if self.totalFiles != 0 {
       try visitor.visitSingularInt32Field(value: self.totalFiles, fieldNumber: 3)
     }
+    if self.foldedEjected != 0 {
+      try visitor.visitSingularInt32Field(value: self.foldedEjected, fieldNumber: 4)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5190,6 +5248,72 @@ extension Vurio_Dedup_DayGroup: SwiftProtobuf.Message, SwiftProtobuf._MessageImp
     if lhs.day != rhs.day {return false}
     if lhs.files != rhs.files {return false}
     if lhs.totalFiles != rhs.totalFiles {return false}
+    if lhs.foldedEjected != rhs.foldedEjected {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_EjectSettings: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".EjectSettings"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}fold\0\u{3}fold_after_hours\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.fold) }()
+      case 2: try { try decoder.decodeSingularInt32Field(value: &self.foldAfterHours) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.fold != false {
+      try visitor.visitSingularBoolField(value: self.fold, fieldNumber: 1)
+    }
+    if self.foldAfterHours != 0 {
+      try visitor.visitSingularInt32Field(value: self.foldAfterHours, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_EjectSettings, rhs: Vurio_Dedup_EjectSettings) -> Bool {
+    if lhs.fold != rhs.fold {return false}
+    if lhs.foldAfterHours != rhs.foldAfterHours {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_RestoreDayEjectedRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".RestoreDayEjectedRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}day\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.day) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.day.isEmpty {
+      try visitor.visitSingularStringField(value: self.day, fieldNumber: 1)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_RestoreDayEjectedRequest, rhs: Vurio_Dedup_RestoreDayEjectedRequest) -> Bool {
+    if lhs.day != rhs.day {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -5332,7 +5456,7 @@ extension Vurio_Dedup_GetDayFilesRequest: SwiftProtobuf.Message, SwiftProtobuf._
 
 extension Vurio_Dedup_GetDayFilesResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".GetDayFilesResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}total_files\0\u{3}search_used_ai\0\u{3}search_used_exif\0\u{3}search_parse_degraded\0\u{3}search_used_face\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}files\0\u{3}total_files\0\u{3}search_used_ai\0\u{3}search_used_exif\0\u{3}search_parse_degraded\0\u{3}search_used_face\0\u{3}folded_ejected\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -5346,6 +5470,7 @@ extension Vurio_Dedup_GetDayFilesResponse: SwiftProtobuf.Message, SwiftProtobuf.
       case 4: try { try decoder.decodeSingularBoolField(value: &self.searchUsedExif) }()
       case 5: try { try decoder.decodeSingularBoolField(value: &self.searchParseDegraded) }()
       case 6: try { try decoder.decodeSingularBoolField(value: &self.searchUsedFace) }()
+      case 7: try { try decoder.decodeSingularInt32Field(value: &self.foldedEjected) }()
       default: break
       }
     }
@@ -5370,6 +5495,9 @@ extension Vurio_Dedup_GetDayFilesResponse: SwiftProtobuf.Message, SwiftProtobuf.
     if self.searchUsedFace != false {
       try visitor.visitSingularBoolField(value: self.searchUsedFace, fieldNumber: 6)
     }
+    if self.foldedEjected != 0 {
+      try visitor.visitSingularInt32Field(value: self.foldedEjected, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -5380,6 +5508,7 @@ extension Vurio_Dedup_GetDayFilesResponse: SwiftProtobuf.Message, SwiftProtobuf.
     if lhs.searchUsedExif != rhs.searchUsedExif {return false}
     if lhs.searchParseDegraded != rhs.searchParseDegraded {return false}
     if lhs.searchUsedFace != rhs.searchUsedFace {return false}
+    if lhs.foldedEjected != rhs.foldedEjected {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

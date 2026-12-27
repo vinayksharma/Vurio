@@ -15,6 +15,9 @@ struct SettingsView: View {
 
                 // EXPORT-1: what the export buttons do, and export control.
                 ExportSection()
+
+                // EJECT-FOLD-1: when ejected photos fold into one tile a day.
+                EjectSection()
                 
                 PurityOrderSection(viewModel: viewModel)
                 

@@ -19,10 +19,22 @@ namespace MediaDedup
         std::string ejected_at;
     };
 
+    // EJECT-FOLD-1: an ejected photo old enough to be folded, and the day
+    // the day view shows it on.
+    struct FoldedEjected {
+        int file_id = 0;
+        std::string ejected_path;
+        std::string day; // "YYYY-MM-DD"
+    };
+
     class EjectedFilesOps
     {
     public:
+        // Also ensures the audit trail (AUDIT-1), which every eject writes to.
         static bool ensureTable(DatabaseManager &db);
+
+        // The photos ejected at least `after_hours` ago (0: all of them).
+        static std::vector<FoldedEjected> folded(DatabaseManager &db, int after_hours);
         
         static bool insert(DatabaseManager &db, const EjectedFileHistory &history);
         static bool insert(Poco::Data::Session &sess, const EjectedFileHistory &history);

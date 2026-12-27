@@ -1052,6 +1052,21 @@ internal protocol Vurio_Dedup_DuplicatesServiceClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> UnaryCall<Vurio_Dedup_UndoEjectDuplicatesRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>
 
+  func restoreDayEjected(
+    _ request: Vurio_Dedup_RestoreDayEjectedRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_RestoreDayEjectedRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>
+
+  func getEjectSettings(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_EjectSettings>
+
+  func setEjectSettings(
+    _ request: Vurio_Dedup_EjectSettings,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_EjectSettings, Vurio_Dedup_EjectSettings>
+
   func getEligibleDuplicatePaths(
     _ request: Vurio_Dedup_GetEligibleDuplicatePathsRequest,
     callOptions: CallOptions?
@@ -1316,6 +1331,61 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
+  /// EJECT-FOLD-1: restores every folded ejected photo of one day of the
+  /// day view (DayGroup.folded_ejected of them).
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to RestoreDayEjected.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func restoreDayEjected(
+    _ request: Vurio_Dedup_RestoreDayEjectedRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_RestoreDayEjectedRequest, Vurio_Dedup_UndoEjectDuplicatesResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.restoreDayEjected.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRestoreDayEjectedInterceptors() ?? []
+    )
+  }
+
+  /// EJECT-FOLD-1: when an ejected photo stops being shown on its own.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to GetEjectSettings.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func getEjectSettings(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_EjectSettings> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.getEjectSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetEjectSettingsInterceptors() ?? []
+    )
+  }
+
+  /// Unary call to SetEjectSettings
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to SetEjectSettings.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func setEjectSettings(
+    _ request: Vurio_Dedup_EjectSettings,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_EjectSettings, Vurio_Dedup_EjectSettings> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.setEjectSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetEjectSettingsInterceptors() ?? []
+    )
+  }
+
   /// Paths-only queries for bulk eject/restore: the client keeps its chunked
   /// operation (per-chunk progress, cancellable between chunks) without first
   /// downloading every group's full member payload just to build a path list.
@@ -1525,6 +1595,21 @@ internal protocol Vurio_Dedup_DuplicatesServiceAsyncClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> GRPCAsyncUnaryCall<Vurio_Dedup_UndoEjectDuplicatesRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>
 
+  func makeRestoreDayEjectedCall(
+    _ request: Vurio_Dedup_RestoreDayEjectedRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_RestoreDayEjectedRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>
+
+  func makeGetEjectSettingsCall(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_EjectSettings>
+
+  func makeSetEjectSettingsCall(
+    _ request: Vurio_Dedup_EjectSettings,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_EjectSettings, Vurio_Dedup_EjectSettings>
+
   func makeGetEligibleDuplicatePathsCall(
     _ request: Vurio_Dedup_GetEligibleDuplicatePathsRequest,
     callOptions: CallOptions?
@@ -1709,6 +1794,42 @@ extension Vurio_Dedup_DuplicatesServiceAsyncClientProtocol {
       request: request,
       callOptions: callOptions ?? self.defaultCallOptions,
       interceptors: self.interceptors?.makeUndoEjectDuplicatesInterceptors() ?? []
+    )
+  }
+
+  internal func makeRestoreDayEjectedCall(
+    _ request: Vurio_Dedup_RestoreDayEjectedRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_RestoreDayEjectedRequest, Vurio_Dedup_UndoEjectDuplicatesResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.restoreDayEjected.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRestoreDayEjectedInterceptors() ?? []
+    )
+  }
+
+  internal func makeGetEjectSettingsCall(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_EjectSettings> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.getEjectSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetEjectSettingsInterceptors() ?? []
+    )
+  }
+
+  internal func makeSetEjectSettingsCall(
+    _ request: Vurio_Dedup_EjectSettings,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_EjectSettings, Vurio_Dedup_EjectSettings> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.setEjectSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetEjectSettingsInterceptors() ?? []
     )
   }
 
@@ -1919,6 +2040,42 @@ extension Vurio_Dedup_DuplicatesServiceAsyncClientProtocol {
     )
   }
 
+  internal func restoreDayEjected(
+    _ request: Vurio_Dedup_RestoreDayEjectedRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_UndoEjectDuplicatesResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.restoreDayEjected.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRestoreDayEjectedInterceptors() ?? []
+    )
+  }
+
+  internal func getEjectSettings(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_EjectSettings {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.getEjectSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeGetEjectSettingsInterceptors() ?? []
+    )
+  }
+
+  internal func setEjectSettings(
+    _ request: Vurio_Dedup_EjectSettings,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_EjectSettings {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.setEjectSettings.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetEjectSettingsInterceptors() ?? []
+    )
+  }
+
   internal func getEligibleDuplicatePaths(
     _ request: Vurio_Dedup_GetEligibleDuplicatePathsRequest,
     callOptions: CallOptions? = nil
@@ -2026,6 +2183,15 @@ internal protocol Vurio_Dedup_DuplicatesServiceClientInterceptorFactoryProtocol:
   /// - Returns: Interceptors to use when invoking 'undoEjectDuplicates'.
   func makeUndoEjectDuplicatesInterceptors() -> [ClientInterceptor<Vurio_Dedup_UndoEjectDuplicatesRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>]
 
+  /// - Returns: Interceptors to use when invoking 'restoreDayEjected'.
+  func makeRestoreDayEjectedInterceptors() -> [ClientInterceptor<Vurio_Dedup_RestoreDayEjectedRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'getEjectSettings'.
+  func makeGetEjectSettingsInterceptors() -> [ClientInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_EjectSettings>]
+
+  /// - Returns: Interceptors to use when invoking 'setEjectSettings'.
+  func makeSetEjectSettingsInterceptors() -> [ClientInterceptor<Vurio_Dedup_EjectSettings, Vurio_Dedup_EjectSettings>]
+
   /// - Returns: Interceptors to use when invoking 'getEligibleDuplicatePaths'.
   func makeGetEligibleDuplicatePathsInterceptors() -> [ClientInterceptor<Vurio_Dedup_GetEligibleDuplicatePathsRequest, Vurio_Dedup_DuplicatePathsResponse>]
 
@@ -2057,6 +2223,9 @@ internal enum Vurio_Dedup_DuplicatesServiceClientMetadata {
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.getDayFiles,
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.ejectDuplicates,
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.undoEjectDuplicates,
+      Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.restoreDayEjected,
+      Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.getEjectSettings,
+      Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.setEjectSettings,
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.getEligibleDuplicatePaths,
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.getEjectedDuplicatePaths,
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.subscribeToDuplicateUpdates,
@@ -2140,6 +2309,24 @@ internal enum Vurio_Dedup_DuplicatesServiceClientMetadata {
     internal static let undoEjectDuplicates = GRPCMethodDescriptor(
       name: "UndoEjectDuplicates",
       path: "/vurio.dedup.DuplicatesService/UndoEjectDuplicates",
+      type: GRPCCallType.unary
+    )
+
+    internal static let restoreDayEjected = GRPCMethodDescriptor(
+      name: "RestoreDayEjected",
+      path: "/vurio.dedup.DuplicatesService/RestoreDayEjected",
+      type: GRPCCallType.unary
+    )
+
+    internal static let getEjectSettings = GRPCMethodDescriptor(
+      name: "GetEjectSettings",
+      path: "/vurio.dedup.DuplicatesService/GetEjectSettings",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setEjectSettings = GRPCMethodDescriptor(
+      name: "SetEjectSettings",
+      path: "/vurio.dedup.DuplicatesService/SetEjectSettings",
       type: GRPCCallType.unary
     )
 
@@ -7311,6 +7498,15 @@ internal protocol Vurio_Dedup_DuplicatesServiceProvider: CallHandlerProvider {
 
   func undoEjectDuplicates(request: Vurio_Dedup_UndoEjectDuplicatesRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_UndoEjectDuplicatesResponse>
 
+  /// EJECT-FOLD-1: restores every folded ejected photo of one day of the
+  /// day view (DayGroup.folded_ejected of them).
+  func restoreDayEjected(request: Vurio_Dedup_RestoreDayEjectedRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_UndoEjectDuplicatesResponse>
+
+  /// EJECT-FOLD-1: when an ejected photo stops being shown on its own.
+  func getEjectSettings(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_EjectSettings>
+
+  func setEjectSettings(request: Vurio_Dedup_EjectSettings, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_EjectSettings>
+
   /// Paths-only queries for bulk eject/restore: the client keeps its chunked
   /// operation (per-chunk progress, cancellable between chunks) without first
   /// downloading every group's full member payload just to build a path list.
@@ -7454,6 +7650,33 @@ extension Vurio_Dedup_DuplicatesServiceProvider {
         userFunction: self.undoEjectDuplicates(request:context:)
       )
 
+    case "RestoreDayEjected":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_RestoreDayEjectedRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_UndoEjectDuplicatesResponse>(),
+        interceptors: self.interceptors?.makeRestoreDayEjectedInterceptors() ?? [],
+        userFunction: self.restoreDayEjected(request:context:)
+      )
+
+    case "GetEjectSettings":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_Empty>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_EjectSettings>(),
+        interceptors: self.interceptors?.makeGetEjectSettingsInterceptors() ?? [],
+        userFunction: self.getEjectSettings(request:context:)
+      )
+
+    case "SetEjectSettings":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_EjectSettings>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_EjectSettings>(),
+        interceptors: self.interceptors?.makeSetEjectSettingsInterceptors() ?? [],
+        userFunction: self.setEjectSettings(request:context:)
+      )
+
     case "GetEligibleDuplicatePaths":
       return UnaryServerHandler(
         context: context,
@@ -7576,6 +7799,24 @@ internal protocol Vurio_Dedup_DuplicatesServiceAsyncProvider: CallHandlerProvide
     request: Vurio_Dedup_UndoEjectDuplicatesRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_UndoEjectDuplicatesResponse
+
+  /// EJECT-FOLD-1: restores every folded ejected photo of one day of the
+  /// day view (DayGroup.folded_ejected of them).
+  func restoreDayEjected(
+    request: Vurio_Dedup_RestoreDayEjectedRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_UndoEjectDuplicatesResponse
+
+  /// EJECT-FOLD-1: when an ejected photo stops being shown on its own.
+  func getEjectSettings(
+    request: Vurio_Dedup_Empty,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_EjectSettings
+
+  func setEjectSettings(
+    request: Vurio_Dedup_EjectSettings,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_EjectSettings
 
   /// Paths-only queries for bulk eject/restore: the client keeps its chunked
   /// operation (per-chunk progress, cancellable between chunks) without first
@@ -7740,6 +7981,33 @@ extension Vurio_Dedup_DuplicatesServiceAsyncProvider {
         wrapping: { try await self.undoEjectDuplicates(request: $0, context: $1) }
       )
 
+    case "RestoreDayEjected":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_RestoreDayEjectedRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_UndoEjectDuplicatesResponse>(),
+        interceptors: self.interceptors?.makeRestoreDayEjectedInterceptors() ?? [],
+        wrapping: { try await self.restoreDayEjected(request: $0, context: $1) }
+      )
+
+    case "GetEjectSettings":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_Empty>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_EjectSettings>(),
+        interceptors: self.interceptors?.makeGetEjectSettingsInterceptors() ?? [],
+        wrapping: { try await self.getEjectSettings(request: $0, context: $1) }
+      )
+
+    case "SetEjectSettings":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_EjectSettings>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_EjectSettings>(),
+        interceptors: self.interceptors?.makeSetEjectSettingsInterceptors() ?? [],
+        wrapping: { try await self.setEjectSettings(request: $0, context: $1) }
+      )
+
     case "GetEligibleDuplicatePaths":
       return GRPCAsyncServerHandler(
         context: context,
@@ -7836,6 +8104,18 @@ internal protocol Vurio_Dedup_DuplicatesServiceServerInterceptorFactoryProtocol:
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeUndoEjectDuplicatesInterceptors() -> [ServerInterceptor<Vurio_Dedup_UndoEjectDuplicatesRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>]
 
+  /// - Returns: Interceptors to use when handling 'restoreDayEjected'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeRestoreDayEjectedInterceptors() -> [ServerInterceptor<Vurio_Dedup_RestoreDayEjectedRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>]
+
+  /// - Returns: Interceptors to use when handling 'getEjectSettings'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeGetEjectSettingsInterceptors() -> [ServerInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_EjectSettings>]
+
+  /// - Returns: Interceptors to use when handling 'setEjectSettings'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeSetEjectSettingsInterceptors() -> [ServerInterceptor<Vurio_Dedup_EjectSettings, Vurio_Dedup_EjectSettings>]
+
   /// - Returns: Interceptors to use when handling 'getEligibleDuplicatePaths'.
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeGetEligibleDuplicatePathsInterceptors() -> [ServerInterceptor<Vurio_Dedup_GetEligibleDuplicatePathsRequest, Vurio_Dedup_DuplicatePathsResponse>]
@@ -7871,6 +8151,9 @@ internal enum Vurio_Dedup_DuplicatesServiceServerMetadata {
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.getDayFiles,
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.ejectDuplicates,
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.undoEjectDuplicates,
+      Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.restoreDayEjected,
+      Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.getEjectSettings,
+      Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.setEjectSettings,
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.getEligibleDuplicatePaths,
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.getEjectedDuplicatePaths,
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.subscribeToDuplicateUpdates,
@@ -7954,6 +8237,24 @@ internal enum Vurio_Dedup_DuplicatesServiceServerMetadata {
     internal static let undoEjectDuplicates = GRPCMethodDescriptor(
       name: "UndoEjectDuplicates",
       path: "/vurio.dedup.DuplicatesService/UndoEjectDuplicates",
+      type: GRPCCallType.unary
+    )
+
+    internal static let restoreDayEjected = GRPCMethodDescriptor(
+      name: "RestoreDayEjected",
+      path: "/vurio.dedup.DuplicatesService/RestoreDayEjected",
+      type: GRPCCallType.unary
+    )
+
+    internal static let getEjectSettings = GRPCMethodDescriptor(
+      name: "GetEjectSettings",
+      path: "/vurio.dedup.DuplicatesService/GetEjectSettings",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setEjectSettings = GRPCMethodDescriptor(
+      name: "SetEjectSettings",
+      path: "/vurio.dedup.DuplicatesService/SetEjectSettings",
       type: GRPCCallType.unary
     )
 

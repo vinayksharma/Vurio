@@ -27,6 +27,10 @@ struct DayGroupCard: View {
     // no eject or restore on this card.
     var onSetEjected: ((_ isEjected: Bool, _ paths: [String]) -> Void)? = nil
     var onEjectGroup: ((_ paths: [String]) -> Void)? = nil
+    // EJECT-FOLD-1: restore every folded ejected photo of this day (the
+    // tail tile). nil = no tail tile.
+    var onRestoreFolded: (() -> Void)? = nil
+    var isRestoringFolded: Bool = false
     // True while a search is active: render tiny ai/xf/fc badges under each
     // tile's bottom-left corner (advanced overlay only). Which badge lights
     // up is per-file — the server unions the CLIP and EXIF halves and tags
@@ -43,6 +47,12 @@ struct DayGroupCard: View {
     @State private var isCardHovered = false
     @State private var hoveredStackID: String? = nil
     @State private var isStackEjectHovered = false
+    @State private var isFoldedTileHovered = false
+
+    /// EJECT-FOLD-1: photos ejected long enough ago are not shown on their
+    /// own; the day's tail tile stands for all of them.
+    private var shownFiles: [Vurio_Dedup_DayFile] { day.files.filter { !$0.ejectedFolded } }
+    private var shownTotal: Int { max(0, Int(day.totalFiles) - Int(day.foldedEjected)) }
 
     /// THUMB-1: every VU tile is this tall (square, ThumbnailGeometry).
     /// STRIP-1: the height is VU's own user-dragged strip height; the row
@@ -68,13 +78,14 @@ struct DayGroupCard: View {
         // its first member's slot. (The previous per-group `filter` was O(files²),
         // recomputed on every body evaluation — a real cost on multi-hundred-file
         // days, re-triggered by hover/expand state changes.)
+        let files = shownFiles
         var membersByGroup: [String: [Vurio_Dedup_DayFile]] = [:]
-        for file in day.files where !file.groupID.isEmpty {
+        for file in files where !file.groupID.isEmpty {
             membersByGroup[file.groupID, default: []].append(file)
         }
         var result: [DayItem] = []
         var seenGroups: Set<String> = []
-        for file in day.files {
+        for file in files {
             if file.groupID.isEmpty {
                 result.append(.single(file))
             } else if seenGroups.insert(file.groupID).inserted {
@@ -95,7 +106,7 @@ struct DayGroupCard: View {
     /// "YYYY-MM-DD  HH:MM" — the day plus the first photo's taken time. Double
     /// space: DSEG7 renders a single space too narrow to read as a separator.
     private var dateStampText: String {
-        if let first = day.files.first, first.takenTime.count >= 16 {
+        if let first = shownFiles.first ?? day.files.first, first.takenTime.count >= 16 {
             let time = String(first.takenTime.dropFirst(11).prefix(5))
             return "\(day.day)  \(time)"
         }
@@ -110,8 +121,8 @@ struct DayGroupCard: View {
                     // Shown while the pointer is on the card, or while an
                     // export runs, so the reel stays clean otherwise.
                     ExportButton(paths: exportPaths,
-                                 what: showSearchBadges ? "this day's \(day.totalFiles) matching photos"
-                                                        : "this day's \(day.totalFiles) photos",
+                                 what: showSearchBadges ? "this day's \(shownTotal) matching photos"
+                                                        : "this day's \(shownTotal) photos",
                                  size: 20, gearEdge: .trailing)
                         .opacity(isCardHovered ? 1 : 0)
                         .allowsHitTesting(isCardHovered)
@@ -149,14 +160,20 @@ struct DayGroupCard: View {
                                 .id("load-more-\(day.files.count)")
                                 .onAppear { onLoadMore?() }
                         }
+
+                        // EJECT-FOLD-1: one tile for every photo of this day
+                        // ejected long enough ago, at the tail of the reel.
+                        if day.foldedEjected > 0, onRestoreFolded != nil {
+                            foldedEjectedTile
+                        }
                     }
                     .padding(.top, 22)
                     .padding(.bottom, 18)
                     .padding(.leading, 6)
                     .padding(.trailing, 12)
                 }
-                .hoverHorizontalScrollbar(totalUnits: Int(day.totalFiles),
-                                          loadedUnits: day.files.count)
+                .hoverHorizontalScrollbar(totalUnits: shownTotal,
+                                          loadedUnits: shownFiles.count)
             }
             // STRIP-1: only the tile band grows; the paddings above and
             // below it (which also hold the hover scrollbar) are unchanged.
@@ -179,6 +196,43 @@ struct DayGroupCard: View {
         .stripResizeGrips(panel: .vu, rowIndex: rowIndex)
         .onHover { isCardHovered = $0 }
         .padding(.bottom, 4)
+    }
+
+    /// EJECT-FOLD-1: the eject glyph and how many photos a click brings
+    /// back. Red at rest, the restore green under the pointer.
+    private var foldedEjectedTile: some View {
+        let count = Int(day.foldedEjected)
+        let tint = isFoldedTileHovered ? Theme.success : Theme.error
+        return Button(action: { onRestoreFolded?() }) {
+            VStack(spacing: 6) {
+                if isRestoringFolded {
+                    ProgressView().controlSize(.small)
+                } else if isFoldedTileHovered {
+                    CustomRestoreShape()
+                        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                        .frame(width: 18, height: 18)
+                } else {
+                    CustomEjectShape()
+                        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                        .frame(width: 18, height: 18)
+                }
+                Text("\(count)")
+                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+            }
+            .foregroundColor(tint)
+            .frame(width: tileHeight, height: tileHeight)
+            .background(RoundedRectangle(cornerRadius: 8).fill(tint.opacity(0.08)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(tint.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .disabled(isRestoringFolded || isEjecting)
+        .onHover { isFoldedTileHovered = $0 }
+        .help(count == 1 ? "1 ejected photo of this day. Click to restore it."
+                         : "\(count) ejected photos of this day. Click to restore them all.")
     }
 
     /// Reuses the binned view's member tile (hover eject/restore, ejected and

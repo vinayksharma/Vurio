@@ -2,6 +2,7 @@
 
 #include "database/database_manager.hpp"
 #include "database/duplicate_groups_ops.hpp"
+#include "database/audit_ops.hpp"
 #include "database/ejected_files_ops.hpp"
 #include "database/scanned_files_ops.hpp"
 #include "database/user_settings_ops.hpp"
@@ -18,6 +19,8 @@
 #include <Poco/UUIDGenerator.h>
 #include <Poco/Data/Session.h>
 #include <Poco/Data/Statement.h>
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -135,7 +138,8 @@ namespace MediaDedup
         }
 
         BulkOpResult bulkEject(MediaDedup::DatabaseManager& db,
-                               const std::vector<std::string>& filePaths)
+                               const std::vector<std::string>& filePaths,
+                               const std::string& actor)
         {
             Poco::Logger& logger = Poco::Logger::get("EjectService");
             BulkOpResult result;
@@ -313,6 +317,13 @@ namespace MediaDedup
                     sess.begin();
                     for (const auto& st : staged) {
                         MediaDedup::EjectedFilesOps::insert(sess, st.history);
+                        MediaDedup::AuditEvent audit;
+                        audit.event = MediaDedup::Audit::kEject;
+                        audit.file_id = st.file_id;
+                        audit.file_path = st.old_path;
+                        audit.detail = nlohmann::json{{"to", st.new_path}}.dump();
+                        audit.actor = actor;
+                        MediaDedup::AuditOps::record(sess, audit);
                         MediaDedup::ScannedFilesOps::updateFilePath(sess, st.file_id, st.new_path, st.new_relative_path, st.location_key);
                         MediaDedup::ScannedFilesOps::updateFilePathInImageArtifacts(sess, st.old_path, st.new_path);
                         MediaDedup::ScannedFilesOps::updateFilePathInProcessingErrors(sess, st.old_path, st.new_path);
@@ -355,7 +366,8 @@ namespace MediaDedup
 
         BulkOpResult bulkUndoEject(MediaDedup::DatabaseManager& db,
                                    const std::vector<std::string>& filePaths,
-                                   bool undoAll)
+                                   bool undoAll,
+                                   const std::string& actor)
         {
             Poco::Logger& logger = Poco::Logger::get("UndoEjectService");
             BulkOpResult result;
@@ -508,6 +520,13 @@ namespace MediaDedup
                             MediaDedup::ScannedFilesOps::updateFilePathInPreviewCache(sess, st.ejected_path, st.dest_path_str);
                         }
                         MediaDedup::EjectedFilesOps::deleteByEjectedPath(sess, st.ejected_path);
+                        MediaDedup::AuditEvent audit;
+                        audit.event = MediaDedup::Audit::kRestore;
+                        audit.file_id = st.file_id > 0 ? st.file_id : 0;
+                        audit.file_path = st.ejected_path;
+                        audit.detail = nlohmann::json{{"to", st.dest_path_str}}.dump();
+                        audit.actor = actor;
+                        MediaDedup::AuditOps::record(sess, audit);
                     }
                     sess.commit();
                     committed = true;

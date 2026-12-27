@@ -13,6 +13,22 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
 
 ## Open
 
+- **AUDIT-1 — audit trail.** *First part built 2026-12-26, not yet run in
+  the app.* A table `audit_events` (event, file, path before, a JSON
+  detail, who asked, when) that is only ever added to; `AuditOps` writes
+  it. Today it records each eject and each restore done through the
+  selected-photo calls, with the client's address as the actor. Still to
+  do: the category ejects (errored, ignored) and purge, other events
+  (delete, export, edits, catalogue changes), a real device or user
+  identity for the actor, and a place in the app to read the trail.
+- **EJECT-FOLD-1 — old ejects fold into one tile a day.** *Built
+  2026-12-26, not yet run in the app.* A photo ejected longer ago than
+  the delay (Settings › Ejected Photos, a day by default, kept in the
+  catalogue) is not shown on its own: VU shows one tile at the tail of
+  the day's reel with the count, which restores them all, and the viewer
+  leaves them out of its strip and shows a restore button with the count
+  for the day of the photo in view. Nothing folds while a search is
+  active. BINNED is unchanged.
 - **SEARCH-1 — improve AI search and search in general.**
   *Asked for 2026-12-25. Not scoped or designed, nothing built: what is
   wrong with search today, and what "better" means, is still to be said

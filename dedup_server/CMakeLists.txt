@@ -469,6 +469,7 @@ add_executable(media_dedup_server
     src/database/thumbnail_cache_ops.cpp
     src/database/preview_cache_ops.cpp
     src/database/ejected_files_ops.cpp
+    src/database/audit_ops.cpp
     src/media_processors/similarity/similarity_calculator.cpp
     src/core/grpc_server/grpc_server_core.cpp
     src/core/broker/instance_broker.cpp

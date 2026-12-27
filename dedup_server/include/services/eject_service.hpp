@@ -56,11 +56,14 @@ namespace MediaDedup
 
         // Bulk eject / restore of SELECTED duplicate files (optimized move +
         // single batched transaction).
+        // `actor` is who asked, for the audit trail (AUDIT-1).
         BulkOpResult bulkEject(MediaDedup::DatabaseManager& db,
-                               const std::vector<std::string>& filePaths);
+                               const std::vector<std::string>& filePaths,
+                               const std::string& actor = "");
         BulkOpResult bulkUndoEject(MediaDedup::DatabaseManager& db,
                                    const std::vector<std::string>& filePaths,
-                                   bool undoAll);
+                                   bool undoAll,
+                                   const std::string& actor = "");
 
         // Category ejects: move every errored/ignored file into a per-location
         // ejection folder (collision-safe name_1/, name_2/ subfolders,

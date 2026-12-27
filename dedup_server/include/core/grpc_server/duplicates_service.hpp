@@ -11,7 +11,12 @@
 #include "adjustments/adjustment_store.hpp"
 #include "search/text_search_engine.hpp"
 
+#include "database/ejected_files_ops.hpp"
+#include "database/user_settings_ops.hpp"
+#include <nlohmann/json.hpp>
+#include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace MediaDedup {
@@ -267,6 +272,58 @@ public:
         return ejection_paths;
     }
 
+    // EJECT-FOLD-1: when an ejected photo is folded into its day's restore
+    // tile, kept in the catalogue's user_settings. On, after a day, until
+    // something else is stored.
+    static constexpr const char* kEjectSettingsKey = "eject.settings";
+    static constexpr int kDefaultFoldAfterHours = 24;
+    static constexpr int kMaxFoldAfterHours = 24 * 3650;
+
+    struct EjectFold {
+        bool fold = true;
+        int after_hours = kDefaultFoldAfterHours;
+    };
+
+    EjectFold loadEjectFold() {
+        EjectFold out;
+        std::string raw;
+        if (!db_ || !MediaDedup::UserSettingsOps::get(*db_, kEjectSettingsKey, raw) || raw.empty())
+            return out;
+        try {
+            auto j = nlohmann::json::parse(raw);
+            out.fold = j.value("fold", true);
+            out.after_hours = std::clamp(j.value("fold_after_hours", kDefaultFoldAfterHours), 0, kMaxFoldAfterHours);
+        } catch (const std::exception&) {
+            // A value that cannot be read is the default.
+        }
+        return out;
+    }
+
+    // The folded ejected photos of the whole library: which files, and how
+    // many (with their paths) on each day of the day view.
+    struct FoldedIndex {
+        std::unordered_set<int> ids;
+        std::unordered_map<std::string, std::vector<std::string>> paths_by_day;
+        int countFor(const std::string& day) const {
+            auto it = paths_by_day.find(day);
+            return it == paths_by_day.end() ? 0 : static_cast<int>(it->second.size());
+        }
+    };
+
+    // Empty when folding is off. Only files under an ejection root count,
+    // the same rule that sets is_ejected.
+    FoldedIndex loadFoldedIndex(const std::vector<std::string>& ejection_paths) {
+        FoldedIndex index;
+        const EjectFold fold = loadEjectFold();
+        if (!fold.fold || !db_) return index;
+        for (auto& f : MediaDedup::EjectedFilesOps::folded(*db_, fold.after_hours)) {
+            if (!isUnderEjectionPath(f.ejected_path, ejection_paths)) continue;
+            index.ids.insert(f.file_id);
+            index.paths_by_day[f.day].push_back(std::move(f.ejected_path));
+        }
+        return index;
+    }
+
     // Map one DayFileRecord onto its proto, including the derived
     // is_ejected/is_available flags. Shared by GetDayGroups and GetDayFiles.
     // file_id -> per-route match attribution for the active search's union.
@@ -281,7 +338,8 @@ public:
                           const MediaDedup::DayFileRecord& file,
                           const std::vector<std::string>& ejection_paths,
                           const std::vector<std::string>& mounted_fs,
-                          const SearchMatchFlags* match_flags = nullptr) {
+                          const SearchMatchFlags* match_flags = nullptr,
+                          const FoldedIndex* folded = nullptr) {
         if (match_flags) {
             auto it = match_flags->find(file.file_id);
             if (it != match_flags->end()) {
@@ -331,6 +389,8 @@ public:
             }
         }
         proto_file->set_is_ejected(is_ejected);
+        if (is_ejected && folded && folded->ids.count(file.file_id))
+            proto_file->set_ejected_folded(true);
 
         proto_file->set_is_available(
             MediaDedup::MediaAvailability::isPathAvailable(file.file_path, mounted_fs));
@@ -593,6 +653,9 @@ public:
         reply->set_total_days(page.total_days);
 
         auto ejection_paths = loadEjectionPaths();
+        // EJECT-FOLD-1: a search shows every match on its own, so nothing
+        // is folded while one is active.
+        const FoldedIndex folded = match_ids ? FoldedIndex{} : loadFoldedIndex(ejection_paths);
 
         // Snapshot the mount table once so we can flag files on disconnected volumes.
         auto mounted_fs = MediaDedup::MediaAvailability::mountedFilesystems();
@@ -601,10 +664,11 @@ public:
             auto* proto_day = reply->add_days();
             proto_day->set_day(day.day);
             proto_day->set_total_files(day.total_files);
+            proto_day->set_folded_ejected(folded.countFor(day.day));
 
             for (const auto& file : day.files) {
                 fillDayFileProto(proto_day->add_files(), file, ejection_paths, mounted_fs,
-                                 match_ids ? &match_flags : nullptr);
+                                 match_ids ? &match_flags : nullptr, &folded);
             }
         }
         return grpc::Status::OK;
@@ -643,12 +707,58 @@ public:
         reply->set_total_files(page.total_files);
 
         auto ejection_paths = loadEjectionPaths();
+        const FoldedIndex folded = match_ids ? FoldedIndex{} : loadFoldedIndex(ejection_paths);
+        reply->set_folded_ejected(folded.countFor(request->day()));
         auto mounted_fs = MediaDedup::MediaAvailability::mountedFilesystems();
 
         for (const auto& file : page.files) {
             fillDayFileProto(reply->add_files(), file, ejection_paths, mounted_fs,
-                             match_ids ? &match_flags : nullptr);
+                             match_ids ? &match_flags : nullptr, &folded);
         }
+        return grpc::Status::OK;
+    }
+
+    // EJECT-FOLD-1: restores the folded ejected photos of one day.
+    grpc::Status RestoreDayEjected(grpc::ServerContext* context, const vurio::dedup::RestoreDayEjectedRequest* request,
+                                   vurio::dedup::UndoEjectDuplicatesResponse* reply) override {
+        if (!db_) return grpc::Status(grpc::StatusCode::INTERNAL, "Database missing");
+        if (request->day().empty())
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "day is required");
+        const FoldedIndex folded = loadFoldedIndex(loadEjectionPaths());
+        auto it = folded.paths_by_day.find(request->day());
+        if (it == folded.paths_by_day.end()) {
+            reply->set_success(true);
+            return grpc::Status::OK;
+        }
+        auto r = MediaDedup::Services::bulkUndoEject(*db_, it->second, false, context ? context->peer() : "");
+        reply->set_success(r.successCount > 0 || (r.failureCount == 0));
+        reply->set_success_count(r.successCount);
+        reply->set_failure_count(r.failureCount);
+        reply->set_skipped_unavailable(r.skippedUnavailable);
+        reply->set_error_message(r.lastError);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status GetEjectSettings(grpc::ServerContext*, const vurio::dedup::Empty*,
+                                  vurio::dedup::EjectSettings* reply) override {
+        if (!db_) return grpc::Status(grpc::StatusCode::INTERNAL, "Database missing");
+        const EjectFold fold = loadEjectFold();
+        reply->set_fold(fold.fold);
+        reply->set_fold_after_hours(fold.after_hours);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status SetEjectSettings(grpc::ServerContext*, const vurio::dedup::EjectSettings* request,
+                                  vurio::dedup::EjectSettings* reply) override {
+        if (!db_) return grpc::Status(grpc::StatusCode::INTERNAL, "Database missing");
+        if (request->fold_after_hours() < 0 || request->fold_after_hours() > kMaxFoldAfterHours)
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "the fold delay is out of range");
+        nlohmann::json j = {{"fold", request->fold()}, {"fold_after_hours", request->fold_after_hours()}};
+        MediaDedup::UserSettingsOps::ensureTable(*db_);
+        if (!MediaDedup::UserSettingsOps::upsert(*db_, kEjectSettingsKey, j.dump()))
+            return grpc::Status(grpc::StatusCode::INTERNAL, "the eject settings could not be saved");
+        reply->set_fold(request->fold());
+        reply->set_fold_after_hours(request->fold_after_hours());
         return grpc::Status::OK;
     }
 
@@ -702,7 +812,7 @@ public:
         // Delegate to the shared, optimized bulk eject (rename fast path,
         // single batched transaction) used by the HTTP handler too.
         std::vector<std::string> paths(request->file_paths().begin(), request->file_paths().end());
-        auto r = MediaDedup::Services::bulkEject(*db_, paths);
+        auto r = MediaDedup::Services::bulkEject(*db_, paths, context ? context->peer() : "");
         reply->set_success(r.successCount > 0 || (r.failureCount == 0 && r.skippedUnavailable > 0));
         reply->set_success_count(r.successCount);
         reply->set_failure_count(r.failureCount);
@@ -714,7 +824,7 @@ public:
     grpc::Status UndoEjectDuplicates(grpc::ServerContext* context, const vurio::dedup::UndoEjectDuplicatesRequest* request,
                                      vurio::dedup::UndoEjectDuplicatesResponse* reply) override {
         std::vector<std::string> paths(request->file_paths().begin(), request->file_paths().end());
-        auto r = MediaDedup::Services::bulkUndoEject(*db_, paths, request->undo_all());
+        auto r = MediaDedup::Services::bulkUndoEject(*db_, paths, request->undo_all(), context ? context->peer() : "");
         reply->set_success(r.successCount > 0 || (r.failureCount == 0));
         reply->set_success_count(r.successCount);
         reply->set_failure_count(r.failureCount);

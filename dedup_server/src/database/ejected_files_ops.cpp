@@ -1,4 +1,5 @@
 #include "database/ejected_files_ops.hpp"
+#include "database/audit_ops.hpp"
 #include "database/database_manager.hpp"
 #include "database/sql_constants.hpp"
 #include <Poco/Data/Session.h>
@@ -31,7 +32,40 @@ namespace MediaDedup
             Poco::Logger::get("EjectedFilesOps").warning("Failed to create index (may already exist): " + std::string(e.what()));
         }
 
+        if (!AuditOps::ensureTable(db))
+            Poco::Logger::get("EjectedFilesOps").warning("Failed to ensure the audit_events table");
+
         return true;
+    }
+
+    std::vector<FoldedEjected> EjectedFilesOps::folded(DatabaseManager &db, int after_hours)
+    {
+        std::vector<FoldedEjected> out;
+        try
+        {
+            auto lease = db.acquireSessionLease();
+            Poco::Data::Session &sess = lease.get();
+            std::string modifier = "-" + std::to_string(std::max(0, after_hours)) + " hours";
+            Statement stmt(sess);
+            stmt << std::string(SQL::kSelectFoldedEjected), Keywords::use(modifier);
+            stmt.execute();
+            RecordSet rs(stmt);
+            for (auto &row : rs)
+            {
+                if (row[2].isEmpty())
+                    continue;
+                FoldedEjected f;
+                f.file_id = row[0].convert<int>();
+                f.ejected_path = row[1].convert<std::string>();
+                f.day = row[2].convert<std::string>();
+                out.push_back(std::move(f));
+            }
+        }
+        catch (const std::exception &e)
+        {
+            Poco::Logger::get("EjectedFilesOps").error("Failed to list folded ejected files: " + std::string(e.what()));
+        }
+        return out;
     }
 
     bool EjectedFilesOps::insert(DatabaseManager &db, const EjectedFileHistory &history)

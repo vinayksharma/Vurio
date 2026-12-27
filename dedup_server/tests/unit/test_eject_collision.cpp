@@ -714,3 +714,51 @@ TEST_F(VerifiedMoveTest, CopyKeepsTheModificationTimeAndHandlesAnEmptyFile)
     ASSERT_TRUE(r.ok) << r.error;
     EXPECT_EQ(std::filesystem::file_size(dir_ / "empty-copy.bin"), 0u);
 }
+
+// AUDIT-1 / EJECT-FOLD-1: an eject and a restore each leave a row in the
+// audit trail, and an ejected photo is folded only once it is old enough.
+#include "database/audit_ops.hpp"
+#include "database/duplicate_groups_ops.hpp"
+#include <Poco/Data/Session.h>
+
+TEST_F(EjectCollisionTest, EjectAndRestoreAreAuditedAndOldEjectsFold) {
+    // The fold query reads group membership to find the day a photo shows on.
+    DuplicateGroupsOps::ensureTables(*db_manager_);
+    auto ejected = bulkEject(*db_manager_, {test_file1_}, "tester");
+    ASSERT_EQ(ejected.successCount, 1);
+
+    auto events = AuditOps::list(*db_manager_);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].event, "eject");
+    EXPECT_EQ(events[0].file_path, test_file1_);
+    EXPECT_EQ(events[0].actor, "tester");
+    EXPECT_GT(events[0].file_id, 0);
+    EXPECT_NE(events[0].detail.find("ejected_"), std::string::npos);
+
+    // Just ejected: old enough for "at once", not for a day.
+    auto now = EjectedFilesOps::folded(*db_manager_, 0);
+    ASSERT_EQ(now.size(), 1u);
+    EXPECT_FALSE(now[0].day.empty());
+    EXPECT_TRUE(EjectedFilesOps::folded(*db_manager_, 24).empty());
+
+    {
+        auto lease = db_manager_->acquireSessionLease();
+        lease.get() << "UPDATE ejected_files_history SET ejected_at = datetime('now', '-25 hours')",
+            Poco::Data::Keywords::now;
+    }
+    auto old = EjectedFilesOps::folded(*db_manager_, 24);
+    ASSERT_EQ(old.size(), 1u);
+    EXPECT_EQ(old[0].file_id, events[0].file_id);
+    EXPECT_TRUE(EjectedFilesOps::folded(*db_manager_, 48).empty());
+
+    auto restored = bulkUndoEject(*db_manager_, {old[0].ejected_path}, false, "tester");
+    ASSERT_EQ(restored.successCount, 1);
+    EXPECT_TRUE(EjectedFilesOps::folded(*db_manager_, 0).empty());
+
+    events = AuditOps::list(*db_manager_);
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[0].event, "restore");
+    EXPECT_EQ(events[0].file_path, old[0].ejected_path);
+    EXPECT_NE(events[0].detail.find(test_file1_), std::string::npos);
+    EXPECT_EQ(AuditOps::list(*db_manager_, "eject").size(), 1u);
+}

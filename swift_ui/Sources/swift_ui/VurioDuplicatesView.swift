@@ -803,6 +803,8 @@ struct VurioDuplicatesView: View {
                             groupEjectPaths = paths
                             showingGroupEjectConfirmation = true
                         },
+                        onRestoreFolded: { coordinator.restoreFolded(day: dayGroup.day) },
+                        isRestoringFolded: coordinator.restoringFoldedDays.contains(dayGroup.day),
                         showSearchBadges: allViewModel.isSearchActive,
                         rowIndex: index
                     )

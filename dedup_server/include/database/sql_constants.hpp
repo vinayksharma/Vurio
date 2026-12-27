@@ -1276,5 +1276,39 @@ namespace MediaDedup
         inline constexpr std::string_view kDeleteEjectedFileHistoryAll =
             "DELETE FROM ejected_files_history";
 
+        // EJECT-FOLD-1: the ejected photos old enough to be folded, each with
+        // the day the day view shows it on: its group's representative's day
+        // when it is a suppressed member (see VURIO_SUPPRESSED_MEMBER_IDS),
+        // its own otherwise. Bind: a datetime modifier such as "-24 hours".
+        inline constexpr std::string_view kSelectFoldedEjected =
+            "SELECT e.file_id, e.ejected_path, COALESCE("
+            "(SELECT sfx.taken_day FROM duplicate_members dmx "
+            "JOIN duplicate_groups gx ON gx.id = dmx.group_id "
+            "JOIN scanned_files sfx ON sfx.id = gx.representative_file_id "
+            "WHERE dmx.file_id = sf.id AND dmx.is_representative = 0 "
+            "AND " VURIO_DAY_VIEW_FILTER_P("sfx.") " LIMIT 1), sf.taken_day) AS day "
+            "FROM ejected_files_history e JOIN scanned_files sf ON sf.id = e.file_id "
+            "WHERE " VURIO_DAY_VIEW_FILTER " AND e.ejected_at <= datetime('now', ?)";
+
+        // AUDIT-1: a lasting record of what was done to the library. Rows are
+        // only ever added. file_id is not a foreign key, so a row outlives
+        // its file. `detail` is a JSON object whose keys depend on `event`.
+        inline constexpr std::string_view kCreateAuditEventsTable =
+            "CREATE TABLE IF NOT EXISTS audit_events (\n"
+            "    id INTEGER PRIMARY KEY AUTOINCREMENT,\n"
+            "    event TEXT NOT NULL,\n"
+            "    file_id INTEGER,\n"
+            "    file_path TEXT NOT NULL DEFAULT '',\n"
+            "    detail TEXT NOT NULL DEFAULT '{}',\n"
+            "    actor TEXT NOT NULL DEFAULT '',\n"
+            "    occurred_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP\n"
+            ");";
+        inline constexpr std::string_view kCreateAuditEventsIndexEvent =
+            "CREATE INDEX IF NOT EXISTS idx_audit_events_event ON audit_events(event, occurred_at)";
+        inline constexpr std::string_view kCreateAuditEventsIndexFile =
+            "CREATE INDEX IF NOT EXISTS idx_audit_events_file ON audit_events(file_id)";
+        inline constexpr std::string_view kInsertAuditEvent =
+            "INSERT INTO audit_events(event, file_id, file_path, detail, actor) VALUES(?, ?, ?, ?, ?)";
+
     } // namespace SQL
 } // namespace MediaDedup

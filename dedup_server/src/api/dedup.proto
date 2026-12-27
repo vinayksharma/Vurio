@@ -316,6 +316,12 @@ service DuplicatesService {
   rpc GetDayFiles(GetDayFilesRequest) returns (GetDayFilesResponse);
   rpc EjectDuplicates(EjectDuplicatesRequest) returns (EjectDuplicatesResponse);
   rpc UndoEjectDuplicates(UndoEjectDuplicatesRequest) returns (UndoEjectDuplicatesResponse);
+  // EJECT-FOLD-1: restores every folded ejected photo of one day of the
+  // day view (DayGroup.folded_ejected of them).
+  rpc RestoreDayEjected(RestoreDayEjectedRequest) returns (UndoEjectDuplicatesResponse);
+  // EJECT-FOLD-1: when an ejected photo stops being shown on its own.
+  rpc GetEjectSettings(Empty) returns (EjectSettings);
+  rpc SetEjectSettings(EjectSettings) returns (EjectSettings);
   // Paths-only queries for bulk eject/restore: the client keeps its chunked
   // operation (per-chunk progress, cancellable between chunks) without first
   // downloading every group's full member payload just to build a path list.
@@ -450,6 +456,10 @@ message DayFile {
   // file has no GPS fix or it has not been resolved yet.
   string place_label = 17;
   int32 render_revision = 18; // ADJ-1, see DuplicateFile
+  // EJECT-FOLD-1: ejected longer ago than EjectSettings allows. The client
+  // does not show this file on its own; it is one of the day's
+  // DayGroup.folded_ejected. Never set while a search is active.
+  bool ejected_folded = 19;
 }
 
 message DayGroup {
@@ -457,6 +467,23 @@ message DayGroup {
   repeated DayFile files = 2;   // ascending taken_time; may be a prefix when
                                 // GetDayGroupsRequest.files_per_day is set
   int32 total_files = 3;        // total files in this day
+  // EJECT-FOLD-1: how many of total_files are folded ejected photos, over
+  // the whole day and not only the files returned. 0 while a search is
+  // active.
+  int32 folded_ejected = 4;
+}
+
+// EJECT-FOLD-1: when an ejected photo is folded into its day's single
+// restore tile. Stored in the catalogue.
+message EjectSettings {
+  // Off: an ejected photo is always shown on its own.
+  bool fold = 1;
+  // How long after its eject a photo is folded, in hours. 0: at once.
+  int32 fold_after_hours = 2;
+}
+
+message RestoreDayEjectedRequest {
+  string day = 1; // "YYYY-MM-DD", a DayGroup.day
 }
 
 message GetDayGroupsResponse {
@@ -506,6 +533,7 @@ message GetDayFilesResponse {
   bool search_used_exif = 4;
   bool search_parse_degraded = 5;
   bool search_used_face = 6;
+  int32 folded_ejected = 7;  // see DayGroup
 }
 
 message EjectDuplicatesRequest {

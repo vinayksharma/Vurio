@@ -44,6 +44,12 @@ final class DuplicatesCoordinator: ObservableObject {
             self?.adjustmentsChanged(filePath: filePath, revision: Int32(revision),
                                      displayWidth: Int32(w), displayHeight: Int32(h))
         }
+        // EJECT-FOLD-1: the fold setting changed, or the viewer restored a
+        // day's folded photos: which tiles show is the server's to say.
+        subscribe(NotificationCenter.default, .ejectFoldChanged) { [weak self] _ in
+            await self?.days.reloadLoadedPages()
+            await self?.binned.reloadLoadedPages()
+        }
         subscribe(NotificationCenter.default, .configSaved) { [weak self] _ in
             await self?.configSaved()
         }
@@ -173,6 +179,33 @@ final class DuplicatesCoordinator: ObservableObject {
                 await appState?.fetchStatus()
             } catch {
                 MessageCenter.shared.post("\(verb) error: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// EJECT-FOLD-1: days whose folded ejected photos are being restored.
+    @Published private(set) var restoringFoldedDays: Set<String> = []
+
+    /// VU: restore every folded ejected photo of `day` (its tail tile).
+    func restoreFolded(day: String) {
+        guard !restoringFoldedDays.contains(day), !binned.isProcessing else { return }
+        restoringFoldedDays.insert(day)
+        Task {
+            defer { restoringFoldedDays.remove(day) }
+            guard let client = VurioGrpcClient.shared.duplicates else { return }
+            do {
+                let res = try await client.restoreDayEjected(.with { $0.day = day })
+                if !res.success {
+                    MessageCenter.shared.post("Restore failed: \(res.errorMessage)")
+                } else if res.failureCount > 0 || res.skippedUnavailable > 0 {
+                    MessageCenter.shared.post("Restore: \(res.failureCount + res.skippedUnavailable) photos could not be moved back\(res.errorMessage.isEmpty ? "" : " (\(res.errorMessage))")")
+                }
+                await days.reloadLoadedPages()
+                await binned.reloadLoadedPages()
+                NotificationCenter.default.post(name: .ejectedBinsChanged, object: nil)
+                await appState?.fetchStatus()
+            } catch {
+                MessageCenter.shared.post("Restore error: \(error.localizedDescription)")
             }
         }
     }

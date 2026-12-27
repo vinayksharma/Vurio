@@ -410,6 +410,46 @@ final class ViewerViewModel: ObservableObject {
         }
     }
 
+    /// EJECT-FOLD-1: the day the selected photo is shown on and how many
+    /// folded ejected photos that day holds. nil outside the timeline or
+    /// when the day has none.
+    var foldedOfSelectedDay: (day: String, count: Int)? {
+        guard !isGroupMode, let id = selectedID,
+              let day = days.first(where: { $0.files.contains { $0.id == id } }),
+              day.foldedEjected > 0 else { return nil }
+        return (day.day, Int(day.foldedEjected))
+    }
+
+    @Published private(set) var isRestoringFolded = false
+
+    /// Restore every folded ejected photo of the selected photo's day. They
+    /// come back into the strip at their places; the selection stays.
+    func restoreFoldedOfSelectedDay() {
+        guard let target = foldedOfSelectedDay, !isRestoringFolded else { return }
+        isRestoringFolded = true
+        enqueue { [self] in
+            defer { isRestoringFolded = false }
+            do {
+                guard let client = VurioGrpcClient.shared.duplicates else { return }
+                let response = try await client.restoreDayEjected(.with { $0.day = target.day })
+                if !response.success {
+                    MessageCenter.shared.post("Restore failed: \(response.errorMessage.isEmpty ? "the photos could not be moved back" : response.errorMessage)")
+                } else if response.failureCount > 0 || response.skippedUnavailable > 0 {
+                    MessageCenter.shared.post("Restore: \(response.failureCount + response.skippedUnavailable) of \(target.count) photos could not be moved back")
+                }
+                if !days.isEmpty,
+                   let fetched = await fetchDays(offset: Int32(windowStart), limit: Int32(days.count)), !fetched.isEmpty {
+                    days = fetched
+                    for pending in pendingEjects { markEjectedInDays(pending, isEjected: true) }
+                    rebuildItems()
+                }
+                NotificationCenter.default.post(name: .ejectFoldChanged, object: nil)
+            } catch {
+                MessageCenter.shared.post("Restore failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
     /// Server calls for eject and restore run one after another, in the
     /// order they were asked for.
     private func enqueue(_ work: @escaping @MainActor () async -> Void) {
@@ -484,8 +524,12 @@ final class ViewerViewModel: ObservableObject {
     private func rebuildItems() {
         var out: [ViewerItem] = []
         for day in days {
+            // EJECT-FOLD-1: a folded ejected photo is not in the strip; a
+            // day with nothing else to show has no stamp either.
+            let shown = day.files.filter { !$0.ejectedFolded }
+            guard !shown.isEmpty else { continue }
             out.append(.stamp(day: day.day))
-            for file in day.files {
+            for file in shown {
                 out.append(.image(ViewerImage(file)))
             }
         }

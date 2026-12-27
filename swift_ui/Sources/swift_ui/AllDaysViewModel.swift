@@ -394,6 +394,7 @@ class AllDaysViewModel: ObservableObject {
             let seen = Set(current.files.map { $0.id })
             current.files.append(contentsOf: response.files.filter { !seen.contains($0.id) })
             current.totalFiles = response.totalFiles
+            current.foldedEjected = response.foldedEjected
             days[di].day = current
         } catch {
             guard !isGrpcCancellation(error) else { return }
@@ -437,7 +438,8 @@ class AllDaysViewModel: ObservableObject {
                     $0.filterClusterID = personFilter?.id ?? 0
                 }
                 let response = try await callWithBusyRetry { try await client.getDayFiles(request) }
-                files.append(contentsOf: response.files)
+                // A folded ejected photo is not shown, so it is not exported.
+                files.append(contentsOf: response.files.filter { !$0.ejectedFolded })
                 offset += Int32(response.files.count)
                 if response.files.isEmpty || offset >= response.totalFiles { break }
             }

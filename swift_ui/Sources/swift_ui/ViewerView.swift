@@ -63,6 +63,7 @@ struct ViewerView: View {
     /// Hover on the control bar's eject/restore disk (brightens like the
     /// BINNED card disks it is modelled on).
     @State private var isEjectHovered = false
+    @State private var isRestoreFoldedHovered = false
     /// Drives the strip skeleton's breathing while the first day fetch is in
     /// flight. One flag for the whole row; each tile offsets its own phase.
     @State private var skeletonPulse = false
@@ -728,6 +729,12 @@ struct ViewerView: View {
                 ejectRestoreDisk(isEjected: selected.isEjected)
                     .padding(.horizontal, 4)
             }
+
+            // EJECT-FOLD-1: the folded ejected photos of this photo's day.
+            if let folded = model.foldedOfSelectedDay {
+                restoreFoldedButton(day: folded.day, count: folded.count)
+                    .padding(.trailing, 4)
+            }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
@@ -795,6 +802,42 @@ struct ViewerView: View {
             await adjustments.flushPendingCommit()
             if model.ejectSelected() == false { onClose() }
         }
+    }
+
+    /// EJECT-FOLD-1: restores every folded ejected photo of the day the
+    /// photo in view belongs to. The count is how many come back.
+    private func restoreFoldedButton(day: String, count: Int) -> some View {
+        let busy = model.isRestoringFolded
+        return Button(action: { model.restoreFoldedOfSelectedDay() }) {
+            HStack(spacing: 5) {
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    CustomRestoreShape()
+                        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                        .frame(width: 12, height: 12)
+                }
+                Text("\(count)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            }
+            .foregroundColor(Theme.textPrimary)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(
+                Capsule()
+                    .fill(isRestoreFoldedHovered && !busy ? Theme.success : Theme.success.opacity(0.8))
+                    .shadow(color: .black.opacity(0.6), radius: 4, x: 0, y: 3)
+            )
+            .overlay(Capsule().stroke(Color.black.opacity(0.6), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .opacity(busy ? 0.5 : 1.0)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.1)) { isRestoreFoldedHovered = hovering }
+        }
+        .help(count == 1 ? "Restore the 1 ejected photo of \(day)" : "Restore all \(count) ejected photos of \(day)")
     }
 
     /// Eject (red) / restore (green) disk: the BINNED card's member-tile
