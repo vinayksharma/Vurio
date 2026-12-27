@@ -205,7 +205,7 @@ it will park there as before.
 | 10 | `cap-language` | merged | #112 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 973 unit tests pass, the app builds. App check in the trial app on copies of real photographs: the example file and a file needing a later Vurio imported together (the result names each file, the refused one marked "newer" with its reason in full); "Finish by light" applied, its steps shown (the called recipe's two steps, one branch of three chosen, the vignette off at 0.5); the Look knob dragged to 0.9 and back to 0.2 (the vignette on and off, the saturation following); the dial mark on the saturation slider names the knob and offers "Stop following"; the condition editor shows `params.look > 0.5`, its answer, and lists `params.look` with its value. Not seen: the "Dark scene" branch (no dark photograph in the set), a file from a later minor version. Row 11 is free to start. |
 | 11 | `cap-conditions` | parked | #115 | Parked 2026-12-27 at its app check: the session was started by the hourly job and has no screen (see "Needs the owner"). Built: `scene.sharpness` (the width of the sharpest edges on a 2048 px decode), `content.sky`, `content.people`, `content.subject` (shares of the picture), measured only for a pipeline whose conditions read them and remembered. Thresholds tried on copies of the 120 exports photographs through a trial server, the values laid out as contact sheets and looked at: sky from 0.5 (85 read 0, 26 have sky), people from the prompt "a person" at 0.3 (13 of 120, all with a person; the people mask's model read a cow as 0.61 people and is not used), subject from Vision. A recipe conditioned on the values switched the right steps on the RAW and on a photograph with no sky. 980 unit tests pass (3 new), 12 conformance cases added (63), the app builds. Not built, as the row says: daylight or night, indoor or outdoor. To do with the screen: open the condition editor on a photograph in the trial app and see the four values listed with their numbers; apply a recipe with `content.sky > 0.02` to a photograph with sky and one without. |
 | 12 | `local-tone` | merged | #113 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in (the generated schema regenerated to settle a conflict with row 10): 977 unit tests pass, the app builds. App check in the trial app on copies of real photographs: both tools are in the catalogue, their sliders work and the picture follows a drag. One fault found and fixed before the merge: Texture at +0.8 left a pale halo around dark hair against a sky; what it adds is now also divided by how much of the band there is around the pixel, the formula in `rendering.md`, the two Texture vectors and the unit test follow, and the halo was seen gone in the app. Row 13 is free to start. |
-| 13 | `lut-and-icc` | to do | | after 12 |
+| 13 | `lut-and-icc` | parked | #116 | Parked 2026-12-27 at its app check: the session was started by the hourly job and has no screen (see "Needs the owner"). Built: every export carries an sRGB ICC profile (built in code, no file shipped; JPEG, PNG, TIFF, HEIC, WebP, AVIF); a `lut` chain step (3D `.cube` tables of 2 to 65 points, trilinear, on encoded sRGB values); a LUT library in the app database (`ListLuts`, `AddLut`, `RemoveLut`), a step names its table by a hash of its contents; a pipeline file carries the tables its steps name (`luts`); in the app the step has a table menu with "Add .cube file…". 986 unit tests pass, the app builds, 128 of 129 app tests (the one needs a server). On the trial server: a 17-point table on a copy of an exports photograph, the export equal to an independent trilinear lookup within one level; file round trip with the table; a removed table leaves the picture alone. Open for the owner's session: the app check (the table menu, adding a file, the missing state, the look of an export in Preview). Not built: profiles read on the way in, wide working space, soft proofing, HDR, the calibration panel, tables in a photo's sidecar. |
 | 14 | `lens-corrections` | to do | | after 13 |
 
 ---
@@ -978,8 +978,8 @@ it will park there as before.
       contrast is the existing Clarity.*
     - *Lens: distortion, chromatic aberration, lens vignetting removal;
       naturally conditional on camera and lens.*
-    - *Colour: 3D LUT (a recipe can carry a look the tools cannot express),
-      colour-space conversion, split toning, selective colour.*
+    - *Colour: 3D LUT built 2026-12-27 (see CATCHUP-7 below). Not
+      built: colour-space conversion, split toning, selective colour.*
     - *Detail: deconvolution sharpen, texture, AI denoise and upscale as
       chain steps (today export-only; see the deferred entry below).*
     - *Film effects as single tools: halation, bloom, light leak, chromatic
@@ -1284,17 +1284,38 @@ built. Most important first; 1 to 4 close most of the everyday gap.*
 - **CATCHUP-5 — raw development controls.** Camera colour profiles
   (camera-matching looks), highlight reconstruction, raw-stage denoise
   and sharpening with masking.
-- **CATCHUP-6 — colour management.** A wide working space, an ICC
-  profile embedded on export (none today, see EXPORT-1), soft proofing,
-  HDR display output.
+- **CATCHUP-6 — colour management.** A wide working space, soft
+  proofing, HDR display output, and profiles read on the way in.
+  *Built 2026-12-27 (container 13, #116): every export carries an sRGB
+  ICC profile ("sRGB IEC61966-2.1", version 2.1, built in code:
+  `ColourProfile::srgb()` in `export_renderer`, no file shipped and no
+  new dependency), in JPEG, PNG, TIFF, HEIC, WebP and AVIF. There is no
+  setting: the pixels are sRGB, so the file says so. Converted to
+  Display P3 it differs from Apple's sRGB profile by at most one level.
+  Still open: everything else in this entry, and the note below.*
   *Seen 2026-12-27 in the trial app: a JPEG that carries a profile other
   than sRGB (an Adobe RGB export) is shown as its profile says while it
   has no edits, and as if it were sRGB as soon as a chain renders it
   (the sea went grey-blue with one Sharpen step). The engine reads no
   profile on the way in; that belongs here with the profile on the way
   out.*
-- **CATCHUP-7 — looks.** 3D LUT (already in CAP-1's order) and a
-  calibration panel.
+- **CATCHUP-7 — looks.** A calibration panel.
+  *3D LUT built 2026-12-27 (container 13, #116): the chain step `lut`
+  ("3D LUT") applies a `.cube` table of 2 to 65 points per axis,
+  trilinear, on encoded sRGB values clipped to the table's domain; its
+  strength is the step's own strength. Tables live in a library in the
+  app database beside the recipes (`ListLuts`, `AddLut`, `RemoveLut`);
+  a step names its table by a SHA-256 of its contents, so the same
+  table is kept once whatever its name. A pipeline file carries the
+  tables its steps name under `luts` (as `.cube` text) and an import
+  stores them. A step whose table is not in the library leaves the
+  picture alone and the app says "Missing table". Formula in
+  `spec/pipeline/v1/rendering.md`, vectors `lut/a`, `lut/b`.
+  Open: 1D tables and tables made for log or wide-gamut input are not
+  handled (a 1D file is refused); a photo's sidecar names the table but
+  does not carry it, so a photo moved to another library loses the look
+  until the table is added there; removing a table does not say which
+  recipes or photos name it; tetrahedral interpolation.*
 - **CATCHUP-8 — geometry extras.** Auto-upright, guided upright,
   auto-straighten from the horizon.
 - **CATCHUP-9 — merges.** HDR bracket merge, panorama stitching, focus
