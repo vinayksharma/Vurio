@@ -182,12 +182,12 @@ Each with what has to be said before it can be built.
 
 One row per container; the agent keeps it current (rule 3).
 
-**2026-12-27: no row can be started.** Rows 2, 4, 9, 10 and 12 are
-parked with only the app check left; each needs the screen, which the
-run's sessions may not picture or script. Every row still "to do" waits
-for one of them: 3 for 2, 6 for 3, 11 for 10, 13 for 12, 14 for 13. A
-session that finds the log like this has nothing to do and ends. The run
-goes on when a parked row is checked on the screen and merged.
+**2026-12-27, later: the parked rows are merged.** Rows 2, 4, 9, 10 and
+12 were checked in the trial app by the owner's interactive session and
+merged. Free to start: 3 (audit trail), 11 (conditions) and 13 (LUT and
+ICC); 6 waits for 3, 14 for 13. Each still ends at an app check, which a
+session started by the hourly job cannot do (see "Needs the owner"), so
+it will park there as before.
 
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
