@@ -175,7 +175,7 @@ One row per container; the agent keeps it current (rule 3).
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
 | 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
-| 1 | `run/verify-built` | parked | #107 | Parked 2026-12-27, waiting for the owner (see "A session that may use the screen" under Needs the owner): the hourly session cannot picture or click the trial app, and everything left in this container is an app check. Passed before that: EJECT-FOLD-1, AUDIT-1's first part, EXPORT-1's ⇧⌘E on a RAW file, a whole day, the "(2)" name, the progress line and the settings carry-over. Left: the checklist in #107. Back to "in progress" as soon as `scripts/trial.sh locked` (on the branch) exits 0 in the session that reads this. Worktree `../vurio-worktrees/offline-watcher` (built, branch checked out there). Rows 2, 3 and 6 depend on it and wait. |
+| 1 | `run/verify-built` | merged | #107 | Merged 2026-12-27 by the owner's interactive session, which has the screen. Every check in the row passed in the trial app on copies of real photographs; the checklist and what each showed are in #107. Five faults found and fixed, one commit each: the trial's export folder, VU not showing a dropped photo, a damaged catalogue database taking the server down, ⌘A in a text field selecting the strip, and `source.iso` and the other camera facts never reaching a condition. Not run: "Only if" on a branch. Rows 2, 3 and 6 are free to start. |
 | 2 | `eject-fold-manual` | to do | | |
 | 3 | `audit-trail` | to do | | |
 | 4 | `strip-fill-width` | parked | #108 | Parked 2026-12-27, waiting for the owner's screen (as row 1): only the app check is left. No fault found in the code: the list was fixed on 2026-08-31 and 2026-09-19, after the report. Added: six tests that hold the rows to the list's width through a resize (all pass; three fail without the fix of 2026-09-19). App check to do, from a session where `scripts/trial.sh locked` exits 0: the trial window dragged wider and narrower on VU and on BINNED, the sidebar hidden and shown, screenshots; then merge, or fix what is seen. Worktree `../vurio-worktrees/strip-fill-width` (app built, server not built there: no server file changed). |
@@ -654,8 +654,9 @@ One row per container; the agent keeps it current (rule 3).
   clip their input (`curves`, `levels`, `hsl`). Not checked by the
   run: the second floor machine (RTX 4070 class).
 
-- **AUDIT-1 — audit trail.** *First part built 2026-12-26, not yet run in
-  the app.* A table `audit_events` (event, file, path before, a JSON
+- **AUDIT-1 — audit trail.** *First part built 2026-12-26; run in the
+  trial app 2026-12-27 (an eject and a restore from VU, the viewer and a
+  fold tile each leave their row).* A table `audit_events` (event, file, path before, a JSON
   detail, who asked, when) that is only ever added to; `AuditOps` writes
   it. Today it records each eject and each restore done through the
   selected-photo calls, with the client's address as the actor. Still to
@@ -663,7 +664,10 @@ One row per container; the agent keeps it current (rule 3).
   (delete, export, edits, catalogue changes), a real device or user
   identity for the actor, and a place in the app to read the trail.
 - **EJECT-FOLD-1 — old ejects fold into one tile a day.** *Built
-  2026-12-26, not yet run in the app.* A photo ejected longer ago than
+  2026-12-26; run in the trial app 2026-12-27 (the tile and its click, the
+  viewer's restore button, the delay in Settings both ways, nothing folded
+  during a search). Seen there and left as it is: a day card's header time
+  changes when its first photo is folded away.* A photo ejected longer ago than
   the delay (Settings › Ejected Photos, a day by default, kept in the
   catalogue) is not shown on its own: VU shows one tile at the tail of
   the day's reel with the count, which restores them all, and the viewer
@@ -711,7 +715,10 @@ One row per container; the agent keeps it current (rule 3).
 - **SEARCH-1 — improve AI search and search in general.**
   *Asked for 2026-12-25. Not scoped or designed, nothing built: what is
   wrong with search today, and what "better" means, is still to be said
-  by the owner.*
+  by the owner. Seen in the trial app 2026-12-27 on 58 real photographs:
+  "people outdoors", "a boat on the sea" and "trees" found nothing, while
+  "baby" gave 20 and "forest" 22 results that included black frames, and
+  the server log shows the query structurer's answer refused often.*
 - **HEAL-1 — a generative spot healing tool.**
   *Asked for 2026-12-25. Not scoped or designed, nothing built: the
   model, how a spot is marked in the viewer, and how the result sits in
@@ -738,8 +745,11 @@ One row per container; the agent keeps it current (rule 3).
   `swift_ui/Sources/swift_ui/Adjustments/ExportSheet.swift` and of
   `include/adjustments/export_renderer.hpp`. Tried in an isolated trial
   instance on generated photos (day reel, viewer, search row, HEIC,
-  source-file copy, missing folder); not tried by the owner, and not on
-  real photographs or RAW files.*
+  source-file copy, missing folder), and on 2026-12-27 in the trial app on
+  copies of real photographs and RAW files (⇧⌘E, a whole day, search
+  results, the "(2)" name, the two switches, a source-file copy compared
+  byte for byte, cancel, the progress line, the settings carry-over). Not
+  tried by the owner.*
   - *Where: the viewer's control bar (also ⇧⌘E and the chain menu), each
     day card's header (the whole day as the view shows it, pages not yet
     loaded included), and the search row (every photo the search or the
@@ -865,7 +875,9 @@ One row per container; the agent keeps it current (rule 3).
     - *The app's condition list shows the new values; a time inserts as
       `source.capture_time.getHours()`.*
   - *CAP-1b, the language:*
-    - *Recipe parameters, built 2026-12-25 (uncommitted; spec
+    - *Recipe parameters, built 2026-12-25 (the knob sliders run in the
+      trial app 2026-12-27: Warm Vignette's two knobs move its steps and
+      the picture; spec
       `todo_pipeline_spec.md` §5d): a pipeline lists up to 8 parameters
       (`id`, `label`, `min`, `max`, `default`) and a step's value follows
       one through a driver (`{"param": id, "points": …}`), as it would a
@@ -945,7 +957,13 @@ One row per container; the agent keeps it current (rule 3).
   the recipe format only (a photo's saved edit and the engine are
   unchanged; conditions are answered on apply, like drivers); CEL runs on
   cel-cpp; drivers stay; the file is a flat `nodes` + `edges` graph.
-  Implemented 2026-12-20, not committed, not tried by the user: 1a CEL
+  Implemented 2026-12-20, not tried by the user; 1e run in the trial app
+  2026-12-27 on a step (a refused condition shows its reason, a false one
+  switches the step off with an IF mark that survives a restart, a true one
+  offers "Switch on"; a branch's "Only if" shares the view and was not
+  run). Found and fixed there: `source.iso`, shutter, aperture, focal
+  length and the camera names never reached a condition or the scene
+  signals, because the row lookup by path did not read those columns. 1a CEL
   engine, environment v1 and 26 conformance cases in `spec/pipeline/v1`;
   1b the `vurio-pipeline` file format (export, import, starters) with its
   wiring rules; 1c the generated JSON Schema; 1d `when` checked on save and
