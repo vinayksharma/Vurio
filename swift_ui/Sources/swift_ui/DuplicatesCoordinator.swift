@@ -218,6 +218,8 @@ final class DuplicatesCoordinator: ObservableObject {
                 await days.reloadLoadedPages()
                 await binned.reloadLoadedPages()
                 NotificationCenter.default.post(name: .ejectedBinsChanged, object: nil)
+                // A viewer holding this day takes the server's rows too.
+                NotificationCenter.default.post(name: .ejectFoldChanged, object: self)
                 await appState?.fetchStatus()
             } catch {
                 MessageCenter.shared.post("Restore error: \(error.localizedDescription)")
