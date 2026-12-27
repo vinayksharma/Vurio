@@ -406,6 +406,22 @@ namespace MediaDedup::Adjustments
             op.kernel_key = "blend:" + blend + ":";
             number(op.kernel_key, strength);
             op.kernel_key += "(" + key(own) + ")";
+            if (blend == "linear_add")
+            {
+                // Light added to light: in + s·((in + f(in)) − in), on
+                // linear values, nothing clipped.
+                op.kernel_domain = Frame::Domain::Linear;
+                op.kernel = [own, strength](cv::Mat &px)
+                {
+                    cv::Mat derived = px.clone();
+                    Frame::Domain domain = Frame::Domain::Linear;
+                    execute(own, derived, domain);
+                    to(derived, domain, Frame::Domain::Linear);
+                    cv::scaleAdd(derived, strength, px, px);
+                };
+                out.push_back(std::move(op));
+                return true;
+            }
             op.kernel = [own, blend, normal, full, strength](cv::Mat &px)
             {
                 cv::Mat derived = px.clone();

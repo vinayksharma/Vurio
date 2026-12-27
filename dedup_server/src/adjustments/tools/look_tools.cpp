@@ -35,6 +35,7 @@ namespace MediaDedup::Adjustments
         descriptor_.icon = "drop";
         descriptor_.summary = "{radius:.3f}";
         descriptor_.resolution_dependent = true;
+        descriptor_.domain = ToolDomain::Linear; // §4: light is what spreads
         number("radius", "Radius (of short side)", 0, 0.1, 0, 0.0005);
         flag("linear", "Blur as light (linear)", true);
     }
@@ -45,16 +46,16 @@ namespace MediaDedup::Adjustments
         const double sigma = s.number("radius") * ctx.pixel_scale;
         if (io.empty() || sigma < 0.05)
             return;
-        if (s.number("linear", 1) != 0)
-        {
-            // The engine's own transfer functions: they keep what lies
-            // outside 0..1 (Blend's tables clip).
-            ChainEngine::toLinear(io.pixels);
-            io.pixels = ChainEngine::gaussianBlur(io.pixels, sigma);
-            ChainEngine::toEncoded(io.pixels);
-            return;
-        }
+        // The frame arrives linear. With the flag off the encoded values
+        // are blurred instead (the softer, darker-edged look of a blur
+        // done on a JPEG's numbers).
+        const bool as_light = s.number("linear", 1) != 0;
+        const bool linear_in = io.domain == Frame::Domain::Linear;
+        if (as_light != linear_in)
+            as_light ? ChainEngine::toLinear(io.pixels) : ChainEngine::toEncoded(io.pixels);
         io.pixels = ChainEngine::gaussianBlur(io.pixels, sigma);
+        if (as_light != linear_in)
+            as_light ? ChainEngine::toEncoded(io.pixels) : ChainEngine::toLinear(io.pixels);
     }
 
     // ------------------------------------------------------------- luma key

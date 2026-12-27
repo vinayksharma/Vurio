@@ -282,16 +282,16 @@ namespace MediaDedup::Adjustments::ChainEngine
         int nh = std::max(1, static_cast<int>(std::lround(frame.height() * scale)));
         if (nw == frame.width() && nh == frame.height())
             return;
-        // PIPE-COMPILE-1, step 1: resampled on encoded values, as before
-        // (§4 moves resampling to linear light in step 4). The frame's
-        // pixels may be shared with a cache, so they are never converted
-        // where they lie.
+        // PIPE-COMPILE-1 §4: resampled on linear values (averaging light,
+        // not its encoding: an edge between dark and bright keeps its
+        // weight when shrunk). The frame's pixels may be shared with a
+        // cache, so they are never converted where they lie.
         cv::Mat source = frame.pixels;
-        if (frame.domain == Frame::Domain::Linear)
+        if (frame.domain == Frame::Domain::Encoded && frame.pixels.depth() == CV_32F)
         {
             source = frame.pixels.clone();
-            toEncoded(source);
-            frame.domain = Frame::Domain::Encoded;
+            toLinear(source);
+            frame.domain = Frame::Domain::Linear;
         }
         cv::Mat out;
         cv::resize(source, out, cv::Size(nw, nh), 0, 0, scale < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR);

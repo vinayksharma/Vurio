@@ -17,7 +17,7 @@ namespace MediaDedup::Adjustments
     RotateTool::RotateTool()
     {
         descriptor_.id = kId;
-        descriptor_.domain = ToolDomain::Either;
+        descriptor_.domain = ToolDomain::Linear; // §4: resampling on linear values
         descriptor_.label = "Rotate";
         descriptor_.version = kVersion;
         descriptor_.category = ToolCategory::Geometry;

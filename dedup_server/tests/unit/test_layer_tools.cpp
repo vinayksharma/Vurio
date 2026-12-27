@@ -877,13 +877,14 @@ TEST(LookToolTest, AHalationLaneRingsALightAtNightAndVanishesByDay)
         Frame f = solid(sky, sky, sky, 400, 400);
         cv::circle(f.pixels, cv::Point(200, 200), 30, cv::Scalar(1, 1, 1), cv::FILLED);
         plan.render(f);
+        ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
         return f;
     };
     Frame night = render(0.02f), day = render(0.7f);
     cv::Vec3f rim = night.pixels.at<cv::Vec3f>(200, 200 + 38); // 8 px outside the lamp
     EXPECT_GT(rim[2], 0.3f) << "a visible ring";
     EXPECT_GT(rim[2], 2.0f * rim[0]) << "and it is red";
-    EXPECT_NEAR(centre(night)[1], 1.0f, 1e-3) << "the lamp's core stays white";
+    EXPECT_GE(centre(night)[1], 1.0f - 1e-3) << "the lamp's core stays white (light added to white is above it until the one clip at the end)";
     EXPECT_NEAR(night.pixels.at<cv::Vec3f>(20, 20)[2], 0.02f, 5e-3) << "far from the lamp nothing changes";
     cv::Vec3f day_rim = day.pixels.at<cv::Vec3f>(200, 200 + 38);
     EXPECT_LT(day_rim[2] - 0.7f, (rim[2] - 0.02f) * 0.5f) << "the same light over a bright sky shows far less";
@@ -915,6 +916,7 @@ TEST(LookToolTest, HalationShowsOnlyOnTheDarkSideOfAnEdgeAndOnlyFromRedLight)
     cv::circle(f.pixels, cv::Point(80, 340), 10, cv::Scalar(1, 0.3, 0.1), cv::FILLED);
     const cv::Mat before = f.pixels.clone();
     plan.render(f);
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
     auto moved = [&](int y, int x) { return cv::norm(f.pixels.at<cv::Vec3f>(y, x) - before.at<cv::Vec3f>(y, x)); };
     EXPECT_LT(moved(200, 300), 1e-3) << "the inside of a large white area is not washed";
     EXPECT_GT(moved(200, 194), 0.1) << "its edge glows onto the dark side";

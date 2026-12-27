@@ -71,6 +71,31 @@ namespace MediaDedup::Adjustments
             cv::Mat diff = blended - trunk;
             trunk += diff.mul(weight3);
         }
+
+        // PIPE-COMPILE-1 §4: a lane is merged into the trunk on linear
+        // values, `trunk + coverage·strength·(lane − trunk)`. `linear_add`
+        // adds light; every other blend mode is defined on encoded values
+        // in 0..1, so it is taken there and its result brought back.
+        void mergeLane(cv::Mat &trunk, const cv::Mat &lane, const std::string &blend, double strength, const cv::Mat &coverage)
+        {
+            if (blend == "normal")
+            {
+                mixMasked(trunk, lane, strength, coverage);
+                return;
+            }
+            cv::Mat blended;
+            if (blend == "linear_add")
+                blended = trunk + lane;
+            else
+            {
+                cv::Mat base = trunk.clone(), top = lane.clone();
+                ChainEngine::toEncoded(base);
+                ChainEngine::toEncoded(top);
+                Blend::apply(blend, base, top, blended);
+                ChainEngine::toLinear(blended);
+            }
+            mixMasked(trunk, blended, strength, coverage);
+        }
     }
 
     RenderPlan::RenderPlan(const RenderPlan &other) : revision_(other.revision_)
@@ -285,10 +310,10 @@ namespace MediaDedup::Adjustments
         lane_options.cache_scope = scope + ">";
         lane_options.fuse_break_before = static_cast<size_t>(-1);
         LaneCache *cache = options.lane_cache;
-        // PIPE-COMPILE-1: masks, lane pictures and merges are on encoded
-        // values here (step 4 moves the merge to linear light), so the
-        // split works encoded from its input to its merged output.
-        ChainEngine::ensure(frame, Frame::Domain::Encoded);
+        // PIPE-COMPILE-1 §4: the fork, the lane pictures and the merges
+        // are linear light; a tonal mask reads an encoded copy of the fork
+        // (masks.cpp) and the view aids are drawn on encoded values.
+        ChainEngine::ensure(frame, Frame::Domain::Linear);
         Frame fork;
         {
             StageTimer timer(timings, "fork", inner);
@@ -374,7 +399,7 @@ namespace MediaDedup::Adjustments
                     region.base_to_canvas = fork.base_to_canvas;
                     region.domain = fork.domain;
                     lane.steps->render(region, 0, nullptr, steps_options);
-                    ChainEngine::ensure(region, Frame::Domain::Encoded);
+                    ChainEngine::ensure(region, Frame::Domain::Linear);
                     part = region.pixels;
                     if (!box_key.empty())
                         cache->put(box_key, part);
@@ -382,13 +407,9 @@ namespace MediaDedup::Adjustments
                 StageTimer merge_timer(timings, "lane merge", inner);
                 if (!lane.no_op)
                 {
+                    ChainEngine::ensure(frame, Frame::Domain::Linear);
                     cv::Mat trunk = frame.pixels(box);
-                    cv::Mat blended;
-                    if (lane.blend == "normal")
-                        blended = part;
-                    else
-                        Blend::apply(lane.blend, trunk, part, blended);
-                    mixMasked(trunk, blended, lane.strength, coverage(box));
+                    mergeLane(trunk, part, lane.blend, lane.strength, coverage(box));
                 }
                 continue;
             }
@@ -421,7 +442,9 @@ namespace MediaDedup::Adjustments
                 laneOut.pixels = fork.pixels.clone();
                 laneOut.domain = fork.domain;
                 lane.steps->render(laneOut, 0, nullptr, steps_options);
-                ChainEngine::ensure(laneOut, Frame::Domain::Encoded);
+                // (A finished view of a lane inside is left as it is.)
+                if (!view->solo_done)
+                    ChainEngine::ensure(laneOut, Frame::Domain::Linear);
                 // A lane inside still waiting for its mask rendered as a
                 // no-op: that is not the result to keep.
                 const bool settled = !options.pending_lanes || options.pending_lanes->size() == pending_before;
@@ -435,6 +458,7 @@ namespace MediaDedup::Adjustments
                 // A lane inside this one is being shown alone: what came
                 // up is the finished view, not something to merge.
                 frame.pixels = laneOut.pixels;
+                frame.domain = laneOut.domain;
                 return;
             }
             StageTimer merge_timer(timings, "lane merge", inner);
@@ -443,9 +467,13 @@ namespace MediaDedup::Adjustments
             {
                 // The lane alone over mid-grey, where it reaches: its own
                 // mask inside its parents'.
+                // A view aid, so on encoded values: grey is encoded 0.5.
+                cv::Mat shown = laneOut.pixels.clone();
+                ChainEngine::toEncoded(shown);
                 cv::Mat grey(frame.pixels.size(), CV_32FC3, cv::Scalar(0.5f, 0.5f, 0.5f));
-                mixMasked(grey, laneOut.pixels, 1.0, effective);
+                mixMasked(grey, shown, 1.0, effective);
                 frame.pixels = grey;
+                frame.domain = Frame::Domain::Encoded;
                 view->solo_done = true;
                 return;
             }
@@ -455,14 +483,12 @@ namespace MediaDedup::Adjustments
             {
                 // Only inside the box the lane reaches (the whole picture
                 // when no smaller one was found).
+                // (An overlay drawn for the lane before left the trunk
+                // encoded.)
+                ChainEngine::ensure(frame, Frame::Domain::Linear);
                 cv::Mat trunk = whole ? frame.pixels : frame.pixels(box);
                 cv::Mat lane_px = whole ? laneOut.pixels : laneOut.pixels(box);
-                cv::Mat blended;
-                if (lane.blend == "normal")
-                    blended = lane_px;
-                else
-                    Blend::apply(lane.blend, trunk, lane_px, blended);
-                mixMasked(trunk, blended, lane.strength, whole ? coverage : coverage(box));
+                mergeLane(trunk, lane_px, lane.blend, lane.strength, whole ? coverage : coverage(box));
             }
 
             if (lane.id == options.overlay_lane_id && !options.overlay_lane_id.empty())
@@ -470,6 +496,7 @@ namespace MediaDedup::Adjustments
                 // Lightroom's convention: the coverage as a 50 % red tint.
                 // Inside a lane this is merged through the parents' masks
                 // with the lane's picture, so it marks the effective reach.
+                ChainEngine::ensure(frame, Frame::Domain::Encoded);
                 cv::Mat red(frame.pixels.size(), CV_32FC3, cv::Scalar(0.1f, 0.1f, 1.0f));
                 mixMasked(frame.pixels, red, 0.5, coverage);
             }
@@ -483,6 +510,7 @@ namespace MediaDedup::Adjustments
         {
             // The picture as it is where the lane reaches; a dark grey
             // version of itself everywhere else.
+            ChainEngine::ensure(frame, Frame::Domain::Encoded);
             cv::Mat grey, dim, outside = 1.0f - view->focus;
             cv::transform(frame.pixels, grey, cv::Matx13f(0.0722f, 0.7152f, 0.2126f));
             grey *= 0.3f;
@@ -535,6 +563,13 @@ namespace MediaDedup::Adjustments
         {
             ChainEngine::ensure(derived, frame.domain);
             blended = derived.pixels;
+        }
+        else if (node.blend == "linear_add")
+        {
+            // Light added to light.
+            ChainEngine::ensure(frame, Frame::Domain::Linear);
+            ChainEngine::ensure(derived, Frame::Domain::Linear);
+            blended = frame.pixels + derived.pixels;
         }
         else
         {

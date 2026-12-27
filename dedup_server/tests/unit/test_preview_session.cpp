@@ -849,8 +849,20 @@ namespace
         return r;
     }
 
-    // These tests are about which pixels a lane reaches, so their frames
-    // start as encoded values and are compared as such (PIPE-COMPILE-1).
+    // These tests are about which pixels a lane reaches. A split works in
+    // linear light and hands on a linear frame, so they start linear and
+    // compare linear values; a view aid (solo, overlay, the thumbnail's
+    // dimming) is drawn on encoded values and hands on an encoded frame
+    // (PIPE-COMPILE-1 §4).
+    cv::Mat encodedOf(const Frame &f)
+    {
+        Frame copy;
+        copy.pixels = f.pixels.clone();
+        copy.domain = f.domain;
+        ChainEngine::ensure(copy, Frame::Domain::Encoded);
+        return copy.pixels;
+    }
+
     Frame renderNested(int levels, const RenderPlan::RenderOptions &options, const std::set<std::string> &viewed = {})
     {
         AdjustmentDocument doc;
@@ -858,7 +870,7 @@ namespace
         EXPECT_TRUE(AdjustmentDocument::parse(docText(nestedChain(levels)), doc, error)) << error;
         RenderPlan plan;
         EXPECT_TRUE(doc.compile(ToolRegistry::instance(), plan, error, viewed)) << error;
-        Frame f = ChainEngine::fromBgr8(rampBase(), Frame::Domain::Encoded);
+        Frame f = ChainEngine::fromBgr8(rampBase());
         f.resetAffine();
         plan.render(f, 0, nullptr, options);
         return f;
@@ -867,7 +879,7 @@ namespace
 
 TEST(NestedLanes, TheFinalPictureChangesOnlyInsideTheParentLane)
 {
-    Frame original = ChainEngine::fromBgr8(rampBase(), Frame::Domain::Encoded);
+    Frame original = ChainEngine::fromBgr8(rampBase());
     for (int levels : {2, 3})
     {
         Frame out = renderNested(levels, RenderPlan::RenderOptions());
@@ -881,7 +893,7 @@ TEST(NestedLanes, ThreeLevelsReachOnlyWhereEveryParentDoes)
 {
     // The middle lane is the top half: inside the ellipse but in the
     // bottom half nothing may change.
-    Frame original = ChainEngine::fromBgr8(rampBase(), Frame::Domain::Encoded);
+    Frame original = ChainEngine::fromBgr8(rampBase());
     Frame out = renderNested(3, RenderPlan::RenderOptions());
     cv::Mat diff;
     cv::absdiff(out.pixels, original.pixels, diff);
@@ -895,6 +907,7 @@ TEST(NestedLanes, SoloOfAnInnerLaneShowsGreyWhereItsParentDoesNotReach)
     RenderPlan::RenderOptions solo;
     solo.solo_lane_id = "innerln";
     Frame out = renderNested(2, solo, {"innerln"});
+    ASSERT_EQ(out.domain, Frame::Domain::Encoded) << "grey is encoded 0.5";
     const int w = out.pixels.cols, h = out.pixels.rows;
     cv::Mat right = out.pixels(cv::Rect(2 * w / 3, 0, w - 2 * w / 3, h));
     cv::Mat grey(right.size(), CV_32FC3, cv::Scalar(0.5f, 0.5f, 0.5f));
@@ -911,7 +924,9 @@ TEST(NestedLanes, OverlayOfAnInnerLaneTintsOnlyInsideItsParent)
     overlay.overlay_lane_id = "innerln";
     Frame without = renderNested(2, plain);
     Frame with = renderNested(2, overlay, {"innerln"});
-    Regions r = changeAgainst(with.pixels, without.pixels);
+    // (Drawn by the inner split, the tint is merged with its lane through
+    // the parent's mask, so the frame comes back linear.)
+    Regions r = changeAgainst(encodedOf(with), encodedOf(without));
     EXPECT_EQ(r.outside_change, 0.0) << "the tint marks where the lane acts; it does not act outside its parent";
     EXPECT_GT(r.inside_change, 0.02);
 }
@@ -922,6 +937,7 @@ TEST(NestedLanes, TheThumbnailOfAnInnerLaneDimsWhatItsParentDoesNotCover)
     RenderPlan::RenderOptions focus;
     focus.focus_lane_id = "innerln";
     Frame out = renderNested(2, focus, {"innerln"});
+    ASSERT_EQ(out.domain, Frame::Domain::Encoded);
     const int w = out.pixels.cols, h = out.pixels.rows;
     cv::Rect right(2 * w / 3, 0, w - 2 * w / 3, h);
     // Outside the lane's reach the thumbnail shows a dark grey version:
@@ -940,7 +956,7 @@ namespace
     Frame renderChain(const json &chain, bool regions)
     {
         RenderPlan plan = compile(chain);
-        Frame f = ChainEngine::fromBgr8(rampBase(640, 480), Frame::Domain::Encoded);
+        Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
         f.resetAffine();
         RenderPlan::RenderOptions o;
         o.lane_regions = regions;
@@ -969,7 +985,7 @@ TEST(NestedLanes, ALaneRenderedOnlyInItsBoxIsThePictureOfTheWholeFramePath)
         {"a split inside a lane", nestedChain(2)},
         {"three levels", nestedChain(3)},
     };
-    Frame original = ChainEngine::fromBgr8(rampBase(640, 480), Frame::Domain::Encoded);
+    Frame original = ChainEngine::fromBgr8(rampBase(640, 480));
     for (const auto &[name, chain] : cases)
     {
         Frame boxed = renderChain(chain, true), whole = renderChain(chain, false);
@@ -988,7 +1004,7 @@ TEST(NestedLanes, ALaneThatReachesNothingIsSkipped)
     json outer = smallEllipse("outer2", json::array({{{"id", "zs"}, {"tool", "split"}, {"lanes", json::array({inner})}}}), 0.0);
     json chain = json::array({{{"id", "zo"}, {"tool", "split"}, {"lanes", json::array({outer})}}});
     RenderPlan plan = compile(chain);
-    Frame f = ChainEngine::fromBgr8(rampBase(640, 480), Frame::Domain::Encoded);
+    Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
     f.resetAffine();
     RenderPlan::RenderOptions o;
     o.timings = std::make_shared<RenderTimings>();
@@ -997,7 +1013,7 @@ TEST(NestedLanes, ALaneThatReachesNothingIsSkipped)
     for (const auto &s : o.timings->stages)
         blurs += s.name == "blur" ? 1 : 0;
     EXPECT_EQ(blurs, 0) << "the lane's steps were rendered though it reaches nothing";
-    EXPECT_EQ(cv::norm(f.pixels, ChainEngine::fromBgr8(rampBase(640, 480), Frame::Domain::Encoded).pixels, cv::NORM_INF), 0.0);
+    EXPECT_EQ(cv::norm(f.pixels, ChainEngine::fromBgr8(rampBase(640, 480)).pixels, cv::NORM_INF), 0.0);
 }
 
 TEST(NestedLanes, MovingAParentsMaskRedoesTheLanesInsideIt)
@@ -1251,6 +1267,162 @@ TEST(SingleClip, TheGuardHoldsRunawayValuesAndLeavesOrdinaryOnesAlone)
     EXPECT_NEAR(e.pixels.at<cv::Vec3f>(0, 0)[1], ChainEngine::encodeValue(-16.0), 1e-4);
 }
 
+// ---- PIPE-COMPILE-1, step 4: what is done on light and what on its encoding
+
+namespace
+{
+    // A grey frame given as encoded values, in linear light as the engine
+    // hands frames on.
+    Frame greyLight(float encoded, int w = 64, int h = 64)
+    {
+        Frame f;
+        f.pixels = cv::Mat(h, w, CV_32FC3, cv::Scalar::all(ChainEngine::linearValue(encoded)));
+        f.domain = Frame::Domain::Linear;
+        f.resetAffine();
+        return f;
+    }
+
+    float encodedAt(const Frame &f, int x, int y)
+    {
+        return static_cast<float>(ChainEngine::encodeValue(f.domain == Frame::Domain::Linear ? f.pixels.at<cv::Vec3f>(y, x)[1]
+                                                                                           : ChainEngine::linearValue(f.pixels.at<cv::Vec3f>(y, x)[1])));
+    }
+
+    json fullLane(const char *id, json steps, const char *blend, double strength)
+    {
+        json l = lane(id, "full", json::object(), std::move(steps));
+        l["mask"]["feather"] = 0.0;
+        l["merge"] = {{"blend", blend}, {"strength", strength}};
+        return l;
+    }
+
+    json splitOf(json l) { return json::array({{{"id", "ll_split"}, {"tool", "split"}, {"lanes", json::array({std::move(l)})}}}); }
+}
+
+TEST(LinearLight, ALaneIsMergedOnLight)
+{
+    // Trunk: encoded 0.2. Lane: two stops up, merged at half strength:
+    // half way between the two amounts of light, not between their codes.
+    const double trunk = ChainEngine::linearValue(0.2), lane_light = 4.0 * trunk;
+    Frame f = greyLight(0.2f);
+    compile(splitOf(fullLane("ll_a", json::array({tool("ll_e", "exposure", {{"ev", 2.0}})}), "normal", 0.5))).render(f);
+    EXPECT_EQ(f.domain, Frame::Domain::Linear) << "a split hands on light";
+    EXPECT_NEAR(f.pixels.at<cv::Vec3f>(10, 10)[1], 0.5 * (trunk + lane_light), 1e-6);
+    const double on_codes = 0.5 * (0.2 + ChainEngine::encodeValue(lane_light));
+    EXPECT_GT(std::fabs(encodedAt(f, 10, 10) - on_codes), 0.01) << "this is not the mix of the encoded values";
+}
+
+TEST(LinearLight, LinearAddAddsLightAndClipsNothing)
+{
+    // A lane of the picture itself added to the trunk: twice the light,
+    // above white here, and still there for a later step to bring back.
+    Frame f = greyLight(0.9f);
+    const double light = ChainEngine::linearValue(0.9);
+    compile(splitOf(fullLane("ll_b", json::array(), "linear_add", 1.0))).render(f);
+    EXPECT_NEAR(f.pixels.at<cv::Vec3f>(5, 5)[1], 2.0 * light, 1e-6);
+    EXPECT_GT(f.pixels.at<cv::Vec3f>(5, 5)[1], 1.0f);
+
+    // The same on one node: in + s·f(in), f two stops down.
+    Frame g = greyLight(0.9f);
+    json node = tool("ll_n", "exposure", {{"ev", -2.0}});
+    node["blend"] = "linear_add";
+    node["strength"] = 0.5;
+    compile(json::array({node})).render(g);
+    ChainEngine::ensure(g, Frame::Domain::Linear);
+    EXPECT_NEAR(g.pixels.at<cv::Vec3f>(5, 5)[1], light + 0.5 * 0.25 * light, 1e-5);
+}
+
+TEST(LinearLight, AnyOtherBlendIsTakenOnEncodedValuesAndMergedOnLight)
+{
+    // Multiply of encoded 0.5 with itself is encoded 0.25, whatever the
+    // light behind the codes; at full strength that is the result.
+    Frame f = greyLight(0.5f);
+    compile(splitOf(fullLane("ll_c", json::array(), "multiply", 1.0))).render(f);
+    EXPECT_NEAR(encodedAt(f, 5, 5), 0.25f, 2e-4);
+}
+
+TEST(LinearLight, ATonalMaskReadsTheEncodedPicture)
+{
+    // Encoded mid-grey is 0.214 of the light. A luminance mask from 0.45
+    // up covers it: it reads what is seen, not the light.
+    Frame f = greyLight(0.5f);
+    json l = lane("ll_d", "luminance", {{"lo", 0.45}, {"hi", 1.0}, {"knee", 0.0}}, json::array({tool("ll_x", "exposure", {{"ev", 1.0}})}));
+    l["mask"]["feather"] = 0.0;
+    compile(splitOf(l)).render(f);
+    EXPECT_NEAR(f.pixels.at<cv::Vec3f>(5, 5)[1], 2.0 * ChainEngine::linearValue(0.5), 1e-6) << "the lane did not reach mid-grey";
+
+    // A colour-range mask finds a hue by its encoded saturation likewise.
+    Frame g;
+    g.pixels = cv::Mat(32, 32, CV_32FC3, cv::Scalar(ChainEngine::linearValue(0.8), ChainEngine::linearValue(0.5), ChainEngine::linearValue(0.5)));
+    g.domain = Frame::Domain::Linear;
+    g.resetAffine();
+    LaneMask blue;
+    std::string error;
+    ASSERT_TRUE(LaneMask::parse(json{{"components", json::array({{{"source", "color_range"},
+                                                                    {"params", {{"hue", 240}, {"range", 20}, {"sat_min", 0.3}, {"softness", 0.0}}}}})}},
+                                blue, error))
+        << error;
+    cv::Mat coverage;
+    blue.coverage(g, coverage);
+    // Encoded (0.5, 0.5, 0.8): saturation 0.375, above the 0.3 asked for.
+    // Read as light it would be 0.65 and pass too; the hue is what both
+    // agree on, so the test is the saturation edge from the other side:
+    EXPECT_FLOAT_EQ(coverage.at<float>(4, 4), 1.0f);
+    LaneMask strict;
+    ASSERT_TRUE(LaneMask::parse(json{{"components", json::array({{{"source", "color_range"},
+                                                                    {"params", {{"hue", 240}, {"range", 20}, {"sat_min", 0.5}, {"softness", 0.0}}}}})}},
+                                strict, error))
+        << error;
+    strict.coverage(g, coverage);
+    EXPECT_FLOAT_EQ(coverage.at<float>(4, 4), 0.0f) << "saturation was read from the light (0.65), not from the picture (0.375)";
+}
+
+TEST(LinearLight, ResamplingAndBlurAverageLight)
+{
+    // One-pixel black and white stripes shrunk to half: half the light,
+    // which is encoded 0.735, not the 0.5 an average of the codes gives.
+    Frame stripes;
+    stripes.pixels = cv::Mat(64, 64, CV_32FC3, cv::Scalar::all(0));
+    for (int x = 0; x < 64; x += 2)
+        stripes.pixels.col(x).setTo(cv::Scalar::all(1));
+    stripes.domain = Frame::Domain::Encoded;
+    stripes.resetAffine();
+    Frame half = stripes;
+    half.pixels = stripes.pixels.clone();
+    ChainEngine::scaleFrame(half, 0.5);
+    EXPECT_EQ(half.domain, Frame::Domain::Linear);
+    EXPECT_NEAR(half.pixels.at<cv::Vec3f>(10, 10)[1], 0.5f, 1e-4);
+    EXPECT_NEAR(encodedAt(half, 10, 10), ChainEngine::encodeValue(0.5), 1e-4);
+
+    // A wide blur over the stripes: the same half of the light. With the
+    // tool's flag off the codes are averaged instead.
+    auto blurred = [&](bool as_light)
+    {
+        Frame f = stripes;
+        f.pixels = stripes.pixels.clone();
+        compile(json::array({tool("ll_bl", "blur", {{"radius", 0.1}, {"linear", as_light}})})).render(f);
+        return encodedAt(f, 32, 32);
+    };
+    EXPECT_NEAR(blurred(true), ChainEngine::encodeValue(0.5), 5e-3);
+    EXPECT_NEAR(blurred(false), 0.5, 5e-3);
+}
+
+TEST(LinearLight, AVignetteTakesLightAway)
+{
+    // The corner keeps (1 − amount·falloff) of its light; the centre all.
+    Frame f = greyLight(0.8f, 200, 200), plain = greyLight(0.8f, 200, 200);
+    compile(json::array({tool("ll_v", "vignette", {{"amount", 0.5}})})).render(f);
+    EXPECT_EQ(f.domain, Frame::Domain::Linear);
+    EXPECT_NEAR(f.pixels.at<cv::Vec3f>(100, 100)[1], plain.pixels.at<cv::Vec3f>(100, 100)[1], 1e-4);
+    const float kept = f.pixels.at<cv::Vec3f>(1, 1)[1] / plain.pixels.at<cv::Vec3f>(1, 1)[1];
+    EXPECT_GT(kept, 0.45f);
+    EXPECT_LT(kept, 0.75f);
+    // The same share of the light whatever the tone: a multiply.
+    Frame dark = greyLight(0.3f, 200, 200), dark_plain = greyLight(0.3f, 200, 200);
+    compile(json::array({tool("ll_v", "vignette", {{"amount", 0.5}})})).render(dark);
+    EXPECT_NEAR(dark.pixels.at<cv::Vec3f>(1, 1)[1] / dark_plain.pixels.at<cv::Vec3f>(1, 1)[1], kept, 1e-4);
+}
+
 TEST(SingleClip, TheToolsThatReadZeroToOneSaySo)
 {
     std::set<std::string> clipping;
@@ -1258,8 +1430,13 @@ TEST(SingleClip, TheToolsThatReadZeroToOneSaySo)
         if (t->descriptor().clips_input)
             clipping.insert(t->descriptor().id);
     EXPECT_EQ(clipping, (std::set<std::string>{"gamma", "levels", "curves", "hsl"}));
-    for (const char *id : {"crop", "rotate", "perspective"})
-        EXPECT_EQ(ToolRegistry::instance().find(id)->descriptor().domain, ToolDomain::Either) << id;
+    // A crop only takes a view; whatever resamples does it on light, and
+    // light is what a blur spreads and a vignette takes away (§4).
+    EXPECT_EQ(ToolRegistry::instance().find("crop")->descriptor().domain, ToolDomain::Either);
+    for (const char *id : {"rotate", "perspective", "blur", "vignette"})
+        EXPECT_EQ(ToolRegistry::instance().find(id)->descriptor().domain, ToolDomain::Linear) << id;
+    for (const char *id : {"sharpen", "clarity", "dehaze", "denoise", "grain", "luma_key", "hsl"})
+        EXPECT_EQ(ToolRegistry::instance().find(id)->descriptor().domain, ToolDomain::Encoded) << id;
 }
 
 // ---- PIPE-COMPILE-1, step 3: a run of colour steps is compiled

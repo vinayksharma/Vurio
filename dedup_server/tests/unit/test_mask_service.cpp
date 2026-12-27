@@ -264,6 +264,7 @@ TEST_F(ServiceFixture, UnavailableSourcesAndDisabledMasksRenderLanesAsNoOps)
     RenderPlan::RenderOptions options;
     options.file_path = ""; // no file: nothing to look up
     plan.render(f, 0, nullptr, options);
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
     EXPECT_NEAR(f.pixels.at<cv::Vec3f>(100, 100)[0], 1.0f, 1e-3) << "unchanged";
     EXPECT_NEAR(f.pixels.at<cv::Vec3f>(10, 10)[0], 40 / 255.0f, 1e-3) << "unchanged";
 }
@@ -290,6 +291,7 @@ TEST_F(ServiceFixture, DetectedMaskFollowsThePictureThroughGeometryAboveTheSplit
     options.inline_masks = true;
     options.pending_lanes = std::make_shared<std::vector<std::string>>();
     plan.render(f, 0, nullptr, options);
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
     ASSERT_EQ(f.width(), 200);
     ASSERT_EQ(f.height(), 200);
     EXPECT_TRUE(options.pending_lanes->empty());
@@ -306,7 +308,7 @@ TEST_F(ServiceFixture, DetectedMaskFollowsThePictureThroughGeometryAboveTheSplit
                                 json::array({node("exposure", {{"version", 1}, {"ev", -3.0}})}))}))}));
     Frame g = ChainEngine::fromBgr8(base());
     soft.render(g, 0, nullptr, options);
-    ChainEngine::ensure(g, Frame::Domain::Encoded);
+    ChainEngine::ensure(g, Frame::Domain::Encoded); // read below as encoded values
     EXPECT_NEAR(g.pixels.at<cv::Vec3f>(100, 100)[0], three_down, 0.01f);
     EXPECT_EQ(calls.load(), 1);
 }
@@ -324,6 +326,7 @@ TEST_F(ServiceFixture, PreviewRenderReportsPendingLanesAndSkipsThem)
     options.inline_masks = false;
     options.pending_lanes = std::make_shared<std::vector<std::string>>();
     plan.render(f, 0, nullptr, options);
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
     ASSERT_EQ(options.pending_lanes->size(), 1u);
     EXPECT_EQ(options.pending_lanes->front(), plan.nodes()[0].lanes[0].id);
     EXPECT_GT(f.pixels.at<cv::Vec3f>(100, 100)[0], 0.9f) << "lane skipped, trunk exposure applied";
@@ -332,8 +335,10 @@ TEST_F(ServiceFixture, PreviewRenderReportsPendingLanesAndSkipsThem)
     options.pending_lanes->clear();
     Frame g = ChainEngine::fromBgr8(base());
     plan.render(g, 0, nullptr, options);
+    ChainEngine::ensure(g, Frame::Domain::Encoded); // read below as encoded values
     EXPECT_TRUE(options.pending_lanes->empty());
-    EXPECT_NEAR(g.pixels.at<cv::Vec3f>(100, 100)[0], 0.25f, 0.02f) << "lane −3 EV then trunk +1 EV";
+    EXPECT_NEAR(g.pixels.at<cv::Vec3f>(100, 100)[0], ChainEngine::encodeValue(0.25), 0.02)
+        << "lane −3 EV then trunk +1 EV: a quarter of the light";
 }
 
 TEST_F(ServiceFixture, FacesBecomeFeatheredEllipsesFilteredByPerson)

@@ -544,6 +544,8 @@ TEST(RenderPlanTest, RenderMatchesDisplaySizeAndSupportsResume)
     Frame f = solidFrame(1000, 800, 0.2f, 0.4f, 0.6f);
     std::vector<size_t> seen;
     plan.render(f, 0, [&](size_t i, const Frame &) { seen.push_back(i); });
+    EXPECT_EQ(f.domain, Frame::Domain::Linear) << "a rotation resamples light";
+    ChainEngine::ensure(f, Frame::Domain::Encoded);
     Size predicted = plan.displaySize({1000, 800});
     EXPECT_EQ(f.width(), static_cast<int>(std::lround(predicted.width)));
     EXPECT_EQ(f.height(), static_cast<int>(std::lround(predicted.height)));

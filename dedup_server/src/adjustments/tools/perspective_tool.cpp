@@ -42,7 +42,7 @@ namespace MediaDedup::Adjustments
     PerspectiveTool::PerspectiveTool()
     {
         descriptor_.id = kId;
-        descriptor_.domain = ToolDomain::Either;
+        descriptor_.domain = ToolDomain::Linear; // §4: resampling on linear values
         descriptor_.label = "Perspective";
         descriptor_.category = ToolCategory::Geometry;
         descriptor_.icon = "perspective";

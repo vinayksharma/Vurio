@@ -396,6 +396,7 @@ namespace MediaDedup::Adjustments
     {
         descriptor_.id = kId;
         descriptor_.label = "Vignette";
+        descriptor_.domain = ToolDomain::Linear; // §4: a falloff of light
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "circle.dashed";
         descriptor_.summary = "{amount:+.2f}";
