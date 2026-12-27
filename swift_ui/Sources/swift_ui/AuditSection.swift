@@ -150,14 +150,18 @@ struct AuditLine: Equatable {
         }
     }
 
-    /// The server's "YYYY-MM-DD HH:MM:SS" (UTC) as a date; nil when it is
+    /// The server's time (UTC, "YYYY-MM-DDTHH:MM:SSZ"; the database's own
+    /// "YYYY-MM-DD HH:MM:SS" is read too) as a date; nil when it is
     /// something else.
     static func date(_ occurredAt: String) -> Date? {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-        return f.date(from: occurredAt)
+        for format in ["yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd HH:mm:ss"] {
+            f.dateFormat = format
+            if let date = f.date(from: occurredAt) { return date }
+        }
+        return nil
     }
 
     private static func parse(_ json: String) -> [String: Any] {

@@ -63,8 +63,9 @@ import Testing
 }
 
 @Test func theServersTimeIsUTC() {
-    let date = AuditLine.date("2026-12-27 14:05:09")
+    let date = AuditLine.date("2026-12-27T14:05:09Z")
     #expect(date != nil)
+    #expect(AuditLine.date("2026-12-27 14:05:09") == date)
     var utc = Calendar(identifier: .gregorian)
     utc.timeZone = TimeZone(identifier: "UTC")!
     #expect(utc.component(.hour, from: date!) == 14)

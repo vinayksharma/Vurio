@@ -677,7 +677,7 @@ message AuditEventRecord {
   // Who asked: the client's address today; empty when the server acted on
   // its own.
   string actor = 6;
-  // UTC, "YYYY-MM-DD HH:MM:SS".
+  // UTC, ISO 8601: "YYYY-MM-DDTHH:MM:SSZ".
   string occurred_at = 7;
 }
 

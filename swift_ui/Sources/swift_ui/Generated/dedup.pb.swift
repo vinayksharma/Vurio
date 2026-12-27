@@ -1381,7 +1381,7 @@ struct Vurio_Dedup_AuditEventRecord: Sendable {
   /// its own.
   var actor: String = String()
 
-  /// UTC, "YYYY-MM-DD HH:MM:SS".
+  /// UTC, ISO 8601: "YYYY-MM-DDTHH:MM:SSZ".
   var occurredAt: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()

@@ -23,7 +23,7 @@ namespace MediaDedup
         std::string file_path;
         std::string detail = "{}";
         std::string actor;
-        std::string occurred_at; // UTC "YYYY-MM-DD HH:MM:SS", set by the database
+        std::string occurred_at; // UTC, ISO 8601 "YYYY-MM-DDTHH:MM:SSZ"; set by the database
     };
 
     namespace Audit

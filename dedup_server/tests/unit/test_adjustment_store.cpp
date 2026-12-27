@@ -430,7 +430,11 @@ TEST_F(AdjustmentStoreTest, TheTrailIsReadAPageAtATime)
     EXPECT_EQ(nlohmann::json::parse(page.events(0).detail_json()).value("n", -1), 4) << "newest first";
     EXPECT_EQ(page.events(0).file_path(), asset_);
     EXPECT_EQ(page.events(0).file_id(), 7);
-    EXPECT_FALSE(page.events(0).occurred_at().empty());
+    // UTC, ISO 8601, whatever form the database hands the column back in.
+    const std::string at = page.events(0).occurred_at();
+    ASSERT_EQ(at.size(), 20u) << at;
+    EXPECT_EQ(at[10], 'T');
+    EXPECT_EQ(at.back(), 'Z');
 
     ask.set_before_id(page.events(1).id());
     ask.set_limit(3);

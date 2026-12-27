@@ -165,7 +165,17 @@ namespace MediaDedup
                 e.detail = row[4].convert<std::string>();
                 e.actor = row[5].convert<std::string>();
                 if (!row[6].isEmpty())
+                {
+                    // One form for every reader. The column comes back as
+                    // "YYYY-MM-DD HH:MM:SS" or already as ISO 8601,
+                    // depending on how the driver types it.
                     e.occurred_at = row[6].convert<std::string>();
+                    if (e.occurred_at.size() == 19 && e.occurred_at[10] == ' ')
+                    {
+                        e.occurred_at[10] = 'T';
+                        e.occurred_at += 'Z';
+                    }
+                }
                 out.push_back(std::move(e));
             }
         }
