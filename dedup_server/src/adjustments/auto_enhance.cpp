@@ -341,7 +341,32 @@ namespace MediaDedup::Adjustments
         }
     }
 
-    nlohmann::json AutoEnhance::plan(const cv::Mat &picture_bgr8, double noise)
+    AutoEnhance::Already AutoEnhance::alreadySetBy(const nlohmann::json &chain)
+    {
+        Already set;
+        if (!chain.is_array())
+            return set;
+        auto among = [](const std::string &id, std::initializer_list<const char *> ids) {
+            return std::any_of(ids.begin(), ids.end(), [&](const char *x) { return id == x; });
+        };
+        for (const auto &node : chain)
+        {
+            if (!node.is_object())
+                continue;
+            if (node.contains("enabled") && node["enabled"].is_boolean() && !node["enabled"].get<bool>())
+                continue;
+            const std::string id = node.value("tool", std::string());
+            set.colour = set.colour || among(id, {"white_balance", "color_filter", "channel_mixer", "color_grade", "monochrome", "hue"});
+            set.tone = set.tone || among(id, {"exposure", "bright_contrast", "gamma", "levels", "curves", "dehaze"});
+            set.saturation = set.saturation || among(id, {"saturation", "hsl", "monochrome"});
+            set.noise = set.noise || among(id, {"denoise", "grain"});
+            // (Grain as well: sharpening it makes it harsh.)
+            set.sharpness = set.sharpness || among(id, {"sharpen", "clarity", "blur", "grain"});
+        }
+        return set;
+    }
+
+    nlohmann::json AutoEnhance::plan(const cv::Mat &picture_bgr8, double noise, const Already &already)
     {
         nlohmann::json chain = nlohmann::json::array();
         if (picture_bgr8.empty())
@@ -365,11 +390,15 @@ namespace MediaDedup::Adjustments
             one_hue = monochrome(frame.pixels, p);
         }
 
-        if (!one_hue)
+        if (!one_hue && !already.colour)
             whiteBalance(chain, frame);
-        const double stretch = levels(chain, frame);
-        contrast(chain, frame);
-        if (!one_hue)
+        double stretch = 1.0;
+        if (!already.tone)
+        {
+            stretch = levels(chain, frame);
+            contrast(chain, frame);
+        }
+        if (!one_hue && !already.saturation)
             saturation(chain, frame);
 
         // Noise, as it will be once the tones are stretched: a picture
@@ -378,7 +407,7 @@ namespace MediaDedup::Adjustments
         // amplify it; it moves none of the measurements above.
         const double seen = noise < 0 ? noise : std::min(1.0, noise * std::max(1.0, stretch / 1.5));
         const bool noisy = seen >= 0.45;
-        if (noisy)
+        if (noisy && !already.noise)
         {
             // Seen at full size on the owner's RAW files: 0.3 at ISO 6400
             // left skin like wax. Luminance stays light (some grain is
@@ -393,7 +422,7 @@ namespace MediaDedup::Adjustments
         }
         // A light sharpen last; lighter on a noisy picture, none on a very
         // noisy one (it would bring the grain back).
-        if (seen < 0.8)
+        if (seen < 0.8 && !already.sharpness)
         {
             if (noisy)
                 take(chain, frame, "sharpen", {{"amount", 0.2}, {"threshold", 0.01}}, false);
@@ -462,13 +491,18 @@ namespace MediaDedup::Adjustments
         if (!had)
             at = rest.size();
 
-        // The photo as the rest of the chain leaves it.
+        // The photo as it reaches Auto's place: the whole of the rest of
+        // the chain for a new row (it goes at the end), the steps before
+        // it for one that is replaced.
+        nlohmann::json before = nlohmann::json::array();
+        for (size_t i = 0; i < at; ++i)
+            before.push_back(rest[i]);
         Frame frame = ChainEngine::fromBgr8(base);
-        if (!rest.empty())
+        if (!before.empty())
         {
             nlohmann::json doc_json = {{"format", AdjustmentDocument::kFormat},
                                        {"version", AdjustmentDocument::kVersion},
-                                       {"chain", rest}};
+                                       {"chain", before}};
             AdjustmentDocument doc;
             RenderPlan plan;
             if (AdjustmentDocument::parse(doc_json.dump(), doc, error) && doc.compile(ToolRegistry::instance(), plan, error))
@@ -478,12 +512,18 @@ namespace MediaDedup::Adjustments
                 plan.render(frame, 0, nullptr, options);
             }
         }
+        const Already already = alreadySetBy(before);
         const SceneSignals signals = SignalService::instance().forFile(file_path);
-        nlohmann::json nodes = plan(ChainEngine::toBgr8(frame), signals.value(SceneSignals::kNoise, -1.0));
+        const cv::Mat measured = ChainEngine::toBgr8(frame);
+        const double noise = signals.value(SceneSignals::kNoise, -1.0);
+        nlohmann::json nodes = plan(measured, noise, already);
         if (nodes.empty())
         {
             result.outcome = AdjustmentStore::Outcome::Invalid;
-            result.error = "Auto found nothing to correct in this photo.";
+            // Held back, or nothing to say in any case (a black frame)?
+            const bool held = !plan(measured, noise, Already()).empty();
+            result.error = held ? "Auto found nothing to add: the steps before it already set what it would correct."
+                                : "Auto found nothing to correct in this photo.";
             return result;
         }
         const std::string group_id = kGroupIdPrefix + AdjustmentDocument::newNodeId();

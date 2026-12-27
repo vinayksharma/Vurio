@@ -303,6 +303,64 @@ TEST(AutoEnhanceTest, PaleColourIsLifted)
     EXPECT_GT((*sat)["params"]["amount"].get<double>(), 0.0);
 }
 
+TEST(AutoEnhanceTest, WhatTheChainSetsOnPurposeIsNotCorrected)
+{
+    // A dark, flat, noisy picture with a cast: Auto has something to say
+    // about everything. Each kind the chain already set is left alone,
+    // and only that kind.
+    cv::Mat picture = scene(0.05, 0.4);
+    cv::rectangle(picture, cv::Rect(20, 20, 50, 30), cv::Scalar(20, 30, 90), cv::FILLED);
+    cv::rectangle(picture, cv::Rect(200, 150, 60, 40), cv::Scalar(25, 80, 30), cv::FILLED);
+    cv::multiply(picture, cv::Scalar(1.15, 1.0, 0.87), picture);
+    const nlohmann::json all = AutoEnhance::plan(picture, 0.3);
+    for (const char *tool : {"denoise", "white_balance", "levels", "sharpen"})
+        ASSERT_NE(nodeOf(all, tool), nullptr) << tool << " " << all.dump();
+
+    AutoEnhance::Already colour;
+    colour.colour = true;
+    const nlohmann::json no_colour = AutoEnhance::plan(picture, 0.3, colour);
+    EXPECT_EQ(nodeOf(no_colour, "white_balance"), nullptr);
+    EXPECT_NE(nodeOf(no_colour, "levels"), nullptr);
+
+    AutoEnhance::Already tone;
+    tone.tone = true;
+    const nlohmann::json no_tone = AutoEnhance::plan(picture, 0.3, tone);
+    EXPECT_EQ(nodeOf(no_tone, "levels"), nullptr);
+    EXPECT_EQ(nodeOf(no_tone, "bright_contrast"), nullptr);
+    EXPECT_NE(nodeOf(no_tone, "white_balance"), nullptr);
+
+    AutoEnhance::Already detail;
+    detail.noise = detail.sharpness = true;
+    const nlohmann::json no_detail = AutoEnhance::plan(picture, 0.3, detail);
+    EXPECT_EQ(nodeOf(no_detail, "denoise"), nullptr);
+    EXPECT_EQ(nodeOf(no_detail, "sharpen"), nullptr);
+    EXPECT_NE(nodeOf(no_detail, "levels"), nullptr);
+
+    AutoEnhance::Already everything;
+    everything.colour = everything.tone = everything.saturation = everything.noise = everything.sharpness = true;
+    EXPECT_TRUE(AutoEnhance::plan(picture, 0.3, everything).empty());
+}
+
+TEST(AutoEnhanceTest, WhatAChainSetsIsReadFromItsTopLevelSteps)
+{
+    const nlohmann::json chain = nlohmann::json::parse(R"([
+        {"tool": "crop", "params": {}},
+        {"tool": "white_balance", "params": {"temperature": 0.2}},
+        {"tool": "curves", "params": {}, "enabled": false},
+        {"tool": "split", "lanes": [{"steps": [{"tool": "exposure", "params": {"ev": 1}}]}]},
+        {"tool": "grain", "params": {"amount": 0.2}}
+    ])");
+    const AutoEnhance::Already set = AutoEnhance::alreadySetBy(chain);
+    EXPECT_TRUE(set.colour);
+    EXPECT_FALSE(set.tone) << "a step that is switched off, and one inside a lane, do not count";
+    EXPECT_FALSE(set.saturation);
+    EXPECT_TRUE(set.noise) << "grain is there on purpose";
+    EXPECT_TRUE(set.sharpness) << "and is not sharpened";
+    EXPECT_FALSE(AutoEnhance::alreadySetBy(nlohmann::json::parse(R"([{"tool": "denoise", "params": {}}])")).sharpness);
+    const AutoEnhance::Already none = AutoEnhance::alreadySetBy(nlohmann::json::array());
+    EXPECT_FALSE(none.colour || none.tone || none.saturation || none.noise || none.sharpness);
+}
+
 TEST(AutoEnhanceTest, ItsOwnNodesAreKnownByTheirGroup)
 {
     EXPECT_TRUE(AutoEnhance::isAutoNode({{"tool", "levels"}, {"group", {{"id", "auto-ab12cd34"}, {"name", "Auto"}}}}));
