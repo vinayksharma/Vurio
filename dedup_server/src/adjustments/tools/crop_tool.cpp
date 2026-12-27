@@ -33,6 +33,7 @@ namespace MediaDedup::Adjustments
     CropTool::CropTool()
     {
         descriptor_.id = kId;
+        descriptor_.domain = ToolDomain::Either;
         descriptor_.label = "Crop";
         descriptor_.version = kVersion;
         descriptor_.category = ToolCategory::Geometry;
@@ -200,6 +201,19 @@ namespace MediaDedup::Adjustments
         // contiguous frame that owns its pixels.
         io.pixels = io.pixels(roi).clone();
         io.composeAffine(cv::Matx23d(1, 0, -static_cast<double>(roi.x), 0, 1, -static_cast<double>(roi.y)));
+    }
+
+    bool CropTool::warp(const ToolState &state, cv::Size input, Warp &out) const
+    {
+        const CropState &s = as(state);
+        out = Warp();
+        out.size = input;
+        if (isIdentity(s) || input.area() == 0)
+            return true;
+        const cv::Rect roi = pixelRect(s.rect, input.width, input.height);
+        out.pixels = out.canvas = cv::Matx33d(1, 0, -static_cast<double>(roi.x), 0, 1, -static_cast<double>(roi.y), 0, 0, 1);
+        out.size = roi.size();
+        return true;
     }
 
     Size CropTool::transformSize(const ToolState &state, Size input) const

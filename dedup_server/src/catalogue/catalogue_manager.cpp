@@ -127,6 +127,36 @@ namespace MediaDedup::Catalogue
         return result;
     }
 
+    namespace
+    {
+        // A database file that is there must be one SQLite can read. A
+        // damaged one used to take the server down as it started, with the
+        // app left at an empty window and nothing said. (A cheap probe: it
+        // reads the schema, it does not check every page.)
+        bool databaseReadable(const fs::path &database, std::string &why)
+        {
+            std::error_code ec;
+            if (!fs::exists(database, ec) || fs::file_size(database, ec) == 0)
+                return true; // a catalogue not used yet
+            try
+            {
+                Poco::Data::Session session("SQLite", database.string());
+                int tables = 0;
+                session << "SELECT count(*) FROM sqlite_master", Poco::Data::Keywords::into(tables), Poco::Data::Keywords::now;
+                return true;
+            }
+            catch (const Poco::Exception &e)
+            {
+                why = e.displayText();
+            }
+            catch (const std::exception &e)
+            {
+                why = e.what();
+            }
+            return false;
+        }
+    }
+
     Status Manager::open(const CatalogueRow &row)
     {
         Status st;
@@ -165,6 +195,17 @@ namespace MediaDedup::Catalogue
             lock_.release();
             st.problem = Problem::Unusable;
             st.detail = error;
+            return st;
+        }
+        std::string why;
+        if (!databaseReadable(paths.database(), why))
+        {
+            lock_.release();
+            st.problem = Problem::Unusable;
+            st.detail = "The database of catalogue \"" + row.name + "\" (" + paths.database().string() +
+                        ") is damaged and cannot be read. Put the file back from a backup, or open another "
+                        "catalogue. The photos in the folder are untouched.";
+            log().error("Catalogue '%s': %s", row.name, why);
             return st;
         }
         st.open = true;

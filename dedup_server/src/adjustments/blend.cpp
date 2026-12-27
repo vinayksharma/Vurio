@@ -205,11 +205,12 @@ namespace MediaDedup::Adjustments::Blend
     cv::Vec3f blendPixel(const std::string &mode, const cv::Vec3f &b, const cv::Vec3f &t)
     {
         Mode m = modeOf(mode);
+        // PIPE-COMPILE-1 §4: a blend mode is defined on encoded values in
+        // 0..1, so its *inputs* are clipped; its result is not.
+        const cv::Vec3f cb(clamp01(b[0]), clamp01(b[1]), clamp01(b[2])), ct(clamp01(t[0]), clamp01(t[1]), clamp01(t[2]));
         if (isSeparable(m))
-            return cv::Vec3f(clamp01(separable(m, b[0], t[0])), clamp01(separable(m, b[1], t[1])),
-                             clamp01(separable(m, b[2], t[2])));
-        cv::Vec3f r = nonSeparable(m, b, t);
-        return cv::Vec3f(clamp01(r[0]), clamp01(r[1]), clamp01(r[2]));
+            return cv::Vec3f(separable(m, cb[0], ct[0]), separable(m, cb[1], ct[1]), separable(m, cb[2], ct[2]));
+        return nonSeparable(m, cb, ct);
     }
 
     void apply(const std::string &mode, const cv::Mat &base, const cv::Mat &top, cv::Mat &out)
@@ -231,7 +232,7 @@ namespace MediaDedup::Adjustments::Blend
                 const float *pt = top.ptr<float>(y);
                 float *po = result.ptr<float>(y);
                 for (int i = 0; i < cols * 3; ++i)
-                    po[i] = clamp01(separable(m, pb[i], pt[i]));
+                    po[i] = separable(m, clamp01(pb[i]), clamp01(pt[i]));
             }
         }
         else
@@ -243,8 +244,9 @@ namespace MediaDedup::Adjustments::Blend
                 cv::Vec3f *po = result.ptr<cv::Vec3f>(y);
                 for (int x = 0; x < cols; ++x)
                 {
-                    cv::Vec3f r = nonSeparable(m, pb[x], pt[x]);
-                    po[x] = cv::Vec3f(clamp01(r[0]), clamp01(r[1]), clamp01(r[2]));
+                    const cv::Vec3f cb(clamp01(pb[x][0]), clamp01(pb[x][1]), clamp01(pb[x][2]));
+                    const cv::Vec3f ct(clamp01(pt[x][0]), clamp01(pt[x][1]), clamp01(pt[x][2]));
+                    po[x] = nonSeparable(m, cb, ct);
                 }
             }
         }

@@ -161,8 +161,13 @@ built-in locations read "Imported photos" and "Linked photos".
 
 ## 8. Not yet checked or built
 
-- Drag and drop, the Delete confirmation and the problem alert have not been
-  exercised in the running app (create, open, rename and a pending delete
-  have, on an isolated app home).
+- Run in the trial app 2026-12-27, on an isolated app home: drag and drop
+  (Import copies into a day folder, Link adds the file where it lies, the
+  dropped file untouched), the Delete confirmation (database and caches
+  gone, the imported photo kept and named in the notice, the default
+  opened) and the problem alert. Two faults were found and fixed: VU did
+  not show a dropped photo until another tab was visited, and a catalogue
+  whose database SQLite cannot read took the server down, where it is now
+  refused as unusable with the alert saying so.
 - A large import blocks one call without progress.
 - Move across volumes is covered by code review only; tests move within one.

@@ -95,6 +95,16 @@ namespace MediaDedup::Adjustments
         return "layer";
     }
 
+    // PIPE-COMPILE-1 §4: what a tool's numbers are. Encoded: sRGB-encoded
+    // values (what the tool was written for). Linear: linear light.
+    // Either: the tool moves pixels and does not care (geometry).
+    enum class ToolDomain
+    {
+        Encoded,
+        Linear,
+        Either
+    };
+
     struct ToolDescriptor
     {
         std::string id;    // "rotate", "crop"
@@ -109,6 +119,12 @@ namespace MediaDedup::Adjustments
         // size or anything measured over the picture. The engine runs a
         // row of such nodes as one pass, strip by strip, on every core.
         bool pointwise = false;
+        // PIPE-COMPILE-1 §4. The engine hands the tool a frame in this
+        // domain. `clips_input`: the tool reads 0..1 only, so what an
+        // earlier step pushed outside is white or black to it. No tool
+        // clips its output: the chain clips once, at its end.
+        ToolDomain domain = ToolDomain::Encoded;
+        bool clips_input = false;
         std::string summary;                // chain-row template, e.g. "{angle:+.1f}°"
         bool active_at_defaults = false;    // true when the defaults already change pixels (Monochrome)
         // Non-empty: the tool can set its params from a point picked on the

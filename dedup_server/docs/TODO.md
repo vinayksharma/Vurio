@@ -144,6 +144,16 @@ Each with what has to be said before it can be built.
   the harness does not know this yet and `start` hangs for minutes, so
   ask `screencapture -x -R0,0,8,8 /tmp/probe.png` first.
 
+- **AUTO-1: Auto and a look (found 2026-12-27, container 9).** Auto is
+  specified as measuring "the photo as it looks now", so after a recipe
+  it measured the look and undid it. The run made it hold back instead
+  (no step of a kind the chain already sets before Auto's place), which
+  leaves a photograph with "Cine Tungsten 800" on it with nothing for
+  Auto to add. The other reading, not built because it changes what the
+  button is specified to do: Auto corrects the photograph itself and its
+  row goes in front of the look, under it. To be said: which of the two,
+  and whether Auto may then move its row to the front of a chain.
+
 - **SEARCH-1.** What is wrong with search today, with examples of
   queries and what they should have found.
 - **EXPORT-2.** What to make faster or smaller: one photo, a day, the AI
@@ -172,22 +182,29 @@ Each with what has to be said before it can be built.
 
 One row per container; the agent keeps it current (rule 3).
 
+**2026-12-27: no row can be started.** Rows 2, 4, 9, 10 and 12 are
+parked with only the app check left; each needs the screen, which the
+run's sessions may not picture or script. Every row still "to do" waits
+for one of them: 3 for 2, 6 for 3, 11 for 10, 13 for 12, 14 for 13. A
+session that finds the log like this has nothing to do and ends. The run
+goes on when a parked row is checked on the screen and merged.
+
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
 | 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
-| 1 | `run/verify-built` | parked | #107 | Parked 2026-12-27, waiting for the owner (see "A session that may use the screen" under Needs the owner): the hourly session cannot picture or click the trial app, and everything left in this container is an app check. Passed before that: EJECT-FOLD-1, AUDIT-1's first part, EXPORT-1's ⇧⌘E on a RAW file, a whole day, the "(2)" name, the progress line and the settings carry-over. Left: the checklist in #107. Back to "in progress" as soon as `scripts/trial.sh locked` (on the branch) exits 0 in the session that reads this. Worktree `../vurio-worktrees/offline-watcher` (built, branch checked out there). Rows 2, 3 and 6 depend on it and wait. |
-| 2 | `eject-fold-manual` | to do | | |
+| 1 | `run/verify-built` | merged | #107 | Merged 2026-12-27 by the owner's interactive session, which has the screen. Every check in the row passed in the trial app on copies of real photographs; the checklist and what each showed are in #107. Five faults found and fixed, one commit each: the trial's export folder, VU not showing a dropped photo, a damaged catalogue database taking the server down, ⌘A in a text field selecting the strip, and `source.iso` and the other camera facts never reaching a condition. Not run: "Only if" on a branch. Rows 2, 3 and 6 are free to start. |
+| 2 | `eject-fold-manual` | parked | #110 | Parked 2026-12-27, waiting for the owner's screen (as row 4): only the app check is left. Built and pushed: the server (two columns, `SetDayEjectFold`, `unfolded_ejected`), the fold control and unfold button in VU and the viewer. 921 unit tests pass (5 new), the app builds, 123 of its 124 tests pass (6 new; `printServerStatus` needs a server). The calls were run on a trial catalogue of copies of real photographs. Fixed on the way: the first eject from a location was listed as not ejected for five seconds. App check to do, from a session where `scripts/trial.sh locked` exits 0, with server and app rebuilt at the same commit: the steps are in #110; then merge, or fix what is seen. Worktree `../vurio-worktrees/eject-fold-manual` (server and app built). Rows 3 and 6 wait for this row. |
 | 3 | `audit-trail` | to do | | |
 | 4 | `strip-fill-width` | parked | #108 | Parked 2026-12-27, waiting for the owner's screen (as row 1): only the app check is left. No fault found in the code: the list was fixed on 2026-08-31 and 2026-09-19, after the report. Added: six tests that hold the rows to the list's width through a resize (all pass; three fail without the fix of 2026-09-19). App check to do, from a session where `scripts/trial.sh locked` exits 0: the trial window dragged wider and narrower on VU and on BINNED, the sidebar hidden and shown, screenshots; then merge, or fix what is seen. Worktree `../vurio-worktrees/strip-fill-width` (app built, server not built there: no server file changed). |
 | 5 | `offline-watcher` | merged | #106 | Merged 2026-12-27. Checked in the trial app: a disk image registered as a location, unmounted, mounted again under another name; the probe found 6 of 6, the prompt appeared, Relink moved the location. Fixed on the way: the app opened the event stream only when a picture had to wait. Not seen: a tile changing state when the drive goes (that path is the app's own, older, mount notification). |
 | 6 | `api-spec-services` | to do | | |
 | 7 | `pipe-fix-nested-lanes` | merged | #103 | Merged 2026-12-27. Checked in the trial app on a RAW sunset: a sky lane, a split inside it, a linear-gradient lane, exposure +2.35. The picture brightens only the gradient inside the sky; solo shows grey outside the sky; the overlay tints only that part; the inner lane's thumbnail is bright only there. |
 | 8 | `processing-pipe-optimization` | merged | #105 | Merged 2026-12-27. Checked in the trial app on a RAW file: the picture follows a slow drag of the exposure slider and is sharp at rest. Not seen: the drag size stepping along its ladder (nothing in the app shows it), and an export's timing line (unit test only). Not done: visible-region rendering, showing the stages in the app. |
-| 8a | `pipe-compile` | in progress | | Taken 2026-12-27 02:10 by the owner's interactive session (asked for by the owner), in `../vurio-worktrees/pipe-compile`, outside the lock: it uses no pointer until its app check. The hourly session leaves this row alone. |
-| 9 | `auto-tune` | to do | | after 8a (it redefines the tools AUTO-1 tunes) |
-| 10 | `cap-language` | to do | | after 8 |
+| 8a | `pipe-compile` | merged | #109 | Merged 2026-12-27 by the owner's interactive session. §11 steps 1 to 8 built; 954 unit tests pass. Measured against §12: first of six colour steps dragged 4.6 ms a tick at 2560 (was 7.4), no benchmark chain more than 10 % slower, export and preview within one level, packaged recipes within 3.6 levels of the old engine on 119 photographs. Checked on the trial catalogue: each packaged recipe on ten photographs and five RAW files (server renders, contact sheets), then in the trial app on a RAW file: a three-lane split, each of the four recipes clicked on, a recipe knob dragged, an export with ⇧⌘E written to the trial's export folder. One fault found there and fixed: an export with lanes and a size limit failed. Not done: formulas for the spatial tools in `rendering.md`. |
+| 9 | `auto-tune` | parked | #111 | Parked 2026-12-27, waiting for the owner's screen (as rows 2 and 4): only the app check is left. Auto was run over the 119 exported photographs and the 88 RAW files on a trial server and every one looked at before and after. Changed: white balance (lawns went brown: dull green was read as a cast), the midtone (hazy and airy pictures were darkened), saturation (nine in ten got more), black frames, black borders and toned black-and-white pictures left alone, lighter denoise. Fixed: a RAW not open in the viewer was measured on its embedded JPEG (wrong for 8 of 88). Decided by the agent: Auto leaves out a step of a kind the chain already sets before it, and a replaced Auto row is measured at its own place. 962 unit tests pass (8 new), the app builds, 117 of its 118 tests pass (`printServerStatus` needs a server). The multi-photo path was run through the server's calls, not in the app. App check to do, from a session where `scripts/trial.sh locked` exits 0, with server and app rebuilt at the same commit: the steps are in #111; then merge, or fix what is seen. One question for the owner under "Needs the owner" (Auto and a look). Worktree `../vurio-worktrees/auto-tune` (server and app built); trial catalogue `auto` (207 files) with the sheets in `~/.vurio-trial/auto/auto-report/sheets`. Rows 10 to 14 do not depend on this row. |
+| 10 | `cap-language` | parked | #112 | Parked 2026-12-27, waiting for the owner's screen (as rows 2, 4 and 9): only the app check is left. Built: a condition reads a recipe parameter (`params.<id>`), choose-one branches (`"choose": "first"`), a recipe runs another by name (the tool `recipe`), and in the app the knob mark on a slider, the knobs in the condition editor and the import result that says which recipes need a newer Vurio. Tried on a trial server with ten copied photographs: all as expected. Not seen on the screen: every app part. Not built: an app control for choose-one or for adding a call. |
 | 11 | `cap-conditions` | to do | | after 10 |
-| 12 | `local-tone` | to do | | after 8 |
+| 12 | `local-tone` | parked | #113 | Parked 2026-12-27, waiting for the owner's screen (as rows 2, 4, 9 and 10): only the app check is left. Built: two chain tools, `local_tone` (Shadows & Highlights: shadows, highlights, whites, blacks) and `texture`, with formulas in the rendering specification, 4 unit tests and 4 render vectors (none changed). Tried on a trial server with 18 copied photographs, looked at before and after: no halos, texture does not ring. Not seen on the screen: the tools' sliders in the app (they are drawn from the descriptors like every tool). |
 | 13 | `lut-and-icc` | to do | | after 12 |
 | 14 | `lens-corrections` | to do | | after 13 |
 
@@ -392,10 +409,50 @@ One row per container; the agent keeps it current (rule 3).
     and 6.
 
 - **PIPE-COMPILE-1 — a chain is compiled before it is rendered, in linear light.**
-  *Specified 2026-12-26 with the owner; nothing built. This entry is the
-  specification: an agent builds it from here without asking. Where it
-  says "the agent decides", the choice and its reason go in the pull
-  request.*
+  *Specified 2026-12-26 with the owner; built 2026-12-27, §11 steps 1 to
+  8, pull request #109. The entry stays as the specification (the
+  published one is `spec/pipeline/v1/rendering.md`). Where it says "the
+  agent decides", the choice and its reason are in the pull request and
+  summarised here.*
+
+  **Built and measured (2026-12-27).**
+  - *What runs.* A chain is lowered to ops, merged, grouped by domain and
+    planned once into a program; a render logs what it was compiled to
+    (`run[M A M C] sharpen split{run[C] | kept}`) at debug level and the
+    benchmark prints it. Working space `linear-srgb`, engine epoch 2, both
+    in `DescribeTools`. One clip, at the end. 77 render vectors
+    (`render_conformance.json`) hold every colour tool and blend to
+    1/1024, merged and unmerged.
+  - *Speed, 2560 on the M4 Pro, frames as the app gets them, tick before →
+    now:* six colour steps, first dragged 7.4 → 4.6 ms (§12 asks 6); last
+    dragged 7.1 → 5.8; detail 9.6 → 8.6; denoise 3.6 → 3.8; three lanes
+    26.1 → 25.9; nested lanes 18.6 → 16.5; small lanes 8.8 → 8.6. The
+    same on the exports photographs. The pack to 8 bits, E included:
+    about 1 ms. Compiling 30 nodes, tables included: 0.21 ms.
+  - *Look.* The four packaged recipes over 119 copies of the exports
+    photographs against the old engine: 0.2 to 1.0 levels of 255 on
+    average, 3.6 at worst (§8 asks 4); the finite guard changed no value.
+    An export and the preview of the same edit at the same size agree to
+    one level.
+  - *The agent decided.* E and L are tables read with interpolation (8193
+    samples; E over the root of the value so its steep start is evenly
+    sampled), exact outside them, worked out four values at a time on
+    Apple silicon: accurate to 1e-5 and several times faster than `pow`.
+    A fourth pass beyond §5's three: between two matrices, "to encoded,
+    the affines and curves, back to linear" is tabulated once a channel
+    and read once a value (a gain a channel joins it); it can be turned
+    off in tests like the others, and gives the same picture within 1e-4.
+    A row of geometry steps is one resampling, Lanczos-4 (area when
+    shrinking past a half). A split whose lanes are all colour steps is
+    run strip by strip without a full-size copy per lane.
+  - *Found in the trial and fixed.* An export with lanes and a size limit
+    failed: the limit travelled into a lane's own render.
+  - *Not done.* `rendering.md` gives formulas for the colour tools and
+    blends, not yet for the spatial tools (sharpen, clarity, blur, grain,
+    vignette, denoise). Nothing in the app shows what a chain was compiled
+    to (log and benchmark only). Seen and left: a RAW file's export under
+    a size limit came out one pixel shorter than its preview (1280×853
+    against 1280×854): the two round from different base sizes.
 
   **Decided by the owner (2026-12-26).**
   1. *The look may change.* The software is unreleased and under
@@ -654,8 +711,9 @@ One row per container; the agent keeps it current (rule 3).
   clip their input (`curves`, `levels`, `hsl`). Not checked by the
   run: the second floor machine (RTX 4070 class).
 
-- **AUDIT-1 — audit trail.** *First part built 2026-12-26, not yet run in
-  the app.* A table `audit_events` (event, file, path before, a JSON
+- **AUDIT-1 — audit trail.** *First part built 2026-12-26; run in the
+  trial app 2026-12-27 (an eject and a restore from VU, the viewer and a
+  fold tile each leave their row).* A table `audit_events` (event, file, path before, a JSON
   detail, who asked, when) that is only ever added to; `AuditOps` writes
   it. Today it records each eject and each restore done through the
   selected-photo calls, with the client's address as the actor. Still to
@@ -663,7 +721,10 @@ One row per container; the agent keeps it current (rule 3).
   (delete, export, edits, catalogue changes), a real device or user
   identity for the actor, and a place in the app to read the trail.
 - **EJECT-FOLD-1 — old ejects fold into one tile a day.** *Built
-  2026-12-26, not yet run in the app.* A photo ejected longer ago than
+  2026-12-26; run in the trial app 2026-12-27 (the tile and its click, the
+  viewer's restore button, the delay in Settings both ways, nothing folded
+  during a search). Seen there and left as it is: a day card's header time
+  changes when its first photo is folded away.* A photo ejected longer ago than
   the delay (Settings › Ejected Photos, a day by default, kept in the
   catalogue) is not shown on its own: VU shows one tile at the tail of
   the day's reel with the count, which restores them all, and the viewer
@@ -711,7 +772,10 @@ One row per container; the agent keeps it current (rule 3).
 - **SEARCH-1 — improve AI search and search in general.**
   *Asked for 2026-12-25. Not scoped or designed, nothing built: what is
   wrong with search today, and what "better" means, is still to be said
-  by the owner.*
+  by the owner. Seen in the trial app 2026-12-27 on 58 real photographs:
+  "people outdoors", "a boat on the sea" and "trees" found nothing, while
+  "baby" gave 20 and "forest" 22 results that included black frames, and
+  the server log shows the query structurer's answer refused often.*
 - **HEAL-1 — a generative spot healing tool.**
   *Asked for 2026-12-25. Not scoped or designed, nothing built: the
   model, how a spot is marked in the viewer, and how the result sits in
@@ -738,8 +802,11 @@ One row per container; the agent keeps it current (rule 3).
   `swift_ui/Sources/swift_ui/Adjustments/ExportSheet.swift` and of
   `include/adjustments/export_renderer.hpp`. Tried in an isolated trial
   instance on generated photos (day reel, viewer, search row, HEIC,
-  source-file copy, missing folder); not tried by the owner, and not on
-  real photographs or RAW files.*
+  source-file copy, missing folder), and on 2026-12-27 in the trial app on
+  copies of real photographs and RAW files (⇧⌘E, a whole day, search
+  results, the "(2)" name, the two switches, a source-file copy compared
+  byte for byte, cancel, the progress line, the settings carry-over). Not
+  tried by the owner.*
   - *Where: the viewer's control bar (also ⇧⌘E and the chain menu), each
     day card's header (the whole day as the view shows it, pages not yet
     loaded included), and the search row (every photo the search or the
@@ -865,7 +932,9 @@ One row per container; the agent keeps it current (rule 3).
     - *The app's condition list shows the new values; a time inserts as
       `source.capture_time.getHours()`.*
   - *CAP-1b, the language:*
-    - *Recipe parameters, built 2026-12-25 (uncommitted; spec
+    - *Recipe parameters, built 2026-12-25 (the knob sliders run in the
+      trial app 2026-12-27: Warm Vignette's two knobs move its steps and
+      the picture; spec
       `todo_pipeline_spec.md` §5d): a pipeline lists up to 8 parameters
       (`id`, `label`, `min`, `max`, `default`) and a step's value follows
       one through a driver (`{"param": id, "points": …}`), as it would a
@@ -945,7 +1014,13 @@ One row per container; the agent keeps it current (rule 3).
   the recipe format only (a photo's saved edit and the engine are
   unchanged; conditions are answered on apply, like drivers); CEL runs on
   cel-cpp; drivers stay; the file is a flat `nodes` + `edges` graph.
-  Implemented 2026-12-20, not committed, not tried by the user: 1a CEL
+  Implemented 2026-12-20, not tried by the user; 1e run in the trial app
+  2026-12-27 on a step (a refused condition shows its reason, a false one
+  switches the step off with an IF mark that survives a restart, a true one
+  offers "Switch on"; a branch's "Only if" shares the view and was not
+  run). Found and fixed there: `source.iso`, shutter, aperture, focal
+  length and the camera names never reached a condition or the scene
+  signals, because the row lookup by path did not read those columns. 1a CEL
   engine, environment v1 and 26 conformance cases in `spec/pipeline/v1`;
   1b the `vurio-pipeline` file format (export, import, starters) with its
   wiring rules; 1c the generated JSON Schema; 1d `when` checked on save and

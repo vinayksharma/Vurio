@@ -1,7 +1,9 @@
+#include "adjustments/engine_epoch.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/drivers.hpp"
 #include "adjustments/conditions.hpp"
 #include "adjustments/masks.hpp"
+#include <cstdio>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -467,13 +469,20 @@ namespace MediaDedup::Adjustments
     {
         if (isIdentity(ToolRegistry::instance()))
             return 0;
-        uint32_t h = fnv1a32(canonicalChain());
+        // PIPE-COMPILE-1 §6: the engine's epoch is part of the revision, so
+        // a change of what a chain does to pixels makes every stored
+        // render of every saved edit stale.
+        uint32_t h = fnv1a32("epoch" + std::to_string(ChainEngine::kEngineEpoch) + "|" + canonicalChain());
         int rev = static_cast<int>(h & 0x7fffffffu);
         return rev == 0 ? 1 : rev;
     }
 
     namespace
     {
+        // PIPE-COMPILE-1 §6: every key a render is kept under starts with
+        // the engine's epoch.
+        const std::string kEpochTag = "e" + std::to_string(ChainEngine::kEngineEpoch) + ":";
+
         bool compileChain(const nlohmann::json &chain, const ToolRegistry &registry, RenderPlan &out,
                           std::string &error, bool top_level, const std::set<std::string> &keep_lanes);
 
@@ -510,9 +519,9 @@ namespace MediaDedup::Adjustments
                 // written (a detected source is found by the file, which
                 // the cache's scope already names), and the steps in the
                 // canonical form the node hashes use.
-                l.mask_hash = std::to_string(AdjustmentDocument::fnv1a32(lane.value("mask", nlohmann::json()).dump()));
-                l.steps_hash = std::to_string(AdjustmentDocument::fnv1a32(
-                    canonicalChainArray(lane.value("steps", nlohmann::json::array())).dump()));
+                l.mask_hash = kEpochTag + std::to_string(AdjustmentDocument::fnv1a32(lane.value("mask", nlohmann::json()).dump()));
+                // The steps' key is the key of their last node (§6).
+                l.steps_hash = l.steps->nodes().empty() ? kEpochTag + "0" : l.steps->nodes().back().prefix_hash;
                 // A lane with nothing to do and a plain merge changes no
                 // pixel; one with a non-normal merge still blends the fork
                 // onto the trunk (a self-multiply darkens), so it stays.
@@ -533,7 +542,18 @@ namespace MediaDedup::Adjustments
                           std::string &error, bool top_level, const std::set<std::string> &keep_lanes)
         {
             RenderPlan plan;
-            nlohmann::json canonical_prefix = nlohmann::json::array();
+            // PIPE-COMPILE-1 §6: a node's key is a hash of what it does, not
+            // of how the document spells it, chained onto the key of the
+            // nodes before it. A colour node is its ops (so "0.0", "0" and a
+            // default left out are one key, and a node that changes nothing
+            // adds nothing); a split is its lanes; any other tool its
+            // canonical params. Per node, not per merged run: where a run
+            // is cut depends on which node is being dragged, a key must not.
+            std::string chain_key = "0";
+            auto chained = [&chain_key](const std::string &what) {
+                chain_key = std::to_string(AdjustmentDocument::fnv1a32(chain_key + "|" + what));
+                return kEpochTag + chain_key;
+            };
             for (size_t i = 0; chain.is_array() && i < chain.size(); ++i)
             {
                 const nlohmann::json &node = chain[i];
@@ -542,14 +562,22 @@ namespace MediaDedup::Adjustments
                 std::string tool_id = node.value("tool", std::string());
                 std::string id = node.value("id", std::string());
                 auto tag = [&]() { return id.empty() ? std::string() : "node=" + id + " "; };
-                canonical_prefix.push_back(canonicalNode(node));
                 if (tool_id == AdjustmentDocument::kSplitTool)
                 {
                     RenderPlan::Node n;
                     n.id = id;
                     if (!compileSplit(node, registry, n, error, keep_lanes))
                         return false;
-                    n.prefix_hash = std::to_string(AdjustmentDocument::fnv1a32(canonical_prefix.dump()));
+                    std::string lanes_key = "S";
+                    char strength[40];
+                    for (const RenderPlan::Lane &l : n.lanes)
+                    {
+                        if (l.no_op)
+                            continue; // changes no pixel
+                        std::snprintf(strength, sizeof(strength), "%.12g", l.strength);
+                        lanes_key += "[" + l.mask_hash + "," + l.steps_hash + "," + l.blend + "," + strength + "]";
+                    }
+                    n.prefix_hash = chained(lanes_key);
                     n.doc_index = i;
                     if (!n.lanes.empty())
                         plan.add(std::move(n));
@@ -575,7 +603,15 @@ namespace MediaDedup::Adjustments
                     n.blend = node["blend"].get<std::string>();
                 if (node.contains("strength"))
                     n.strength = node["strength"].get<double>();
-                n.prefix_hash = std::to_string(AdjustmentDocument::fnv1a32(canonical_prefix.dump()));
+                std::vector<Op> ops;
+                if (Compiled::lowerNode(*tool, *n.state, n.blend, n.strength, ops))
+                {
+                    const std::string what = Compiled::key(ops);
+                    // Nothing to do: the picture, and so the key, of the node before.
+                    n.prefix_hash = what.empty() ? kEpochTag + chain_key : chained(what);
+                }
+                else
+                    n.prefix_hash = chained("N" + canonicalNode(node).dump());
                 n.doc_index = i;
                 plan.add(std::move(n));
             }

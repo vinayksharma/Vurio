@@ -12,27 +12,10 @@ namespace MediaDedup::Adjustments
         constexpr double kLumB = 0.0722, kLumG = 0.7152, kLumR = 0.2126;
 
         // A 3x3 colour matrix on BGR rows/cols from an RGB-ordered matrix.
-        cv::Mat bgrMatrix(const double rgb[3][3])
-        {
-            // out_rgb = M · in_rgb. Reorder both axes to BGR: index map r=2,g=1,b=0.
-            cv::Mat m(3, 3, CV_64F);
-            const int map[3] = {2, 1, 0};
-            for (int i = 0; i < 3; ++i)
-                for (int j = 0; j < 3; ++j)
-                    m.at<double>(i, j) = rgb[map[i]][map[j]];
-            return m;
-        }
-
-        void applyMatrix(Frame &io, const cv::Mat &bgr3x3)
-        {
-            cv::Mat m32;
-            bgr3x3.convertTo(m32, CV_32F);
-            cv::transform(io.pixels, io.pixels, m32);
-            cv::min(io.pixels, 1.0f, io.pixels);
-            cv::max(io.pixels, 0.0f, io.pixels);
-        }
-
-        void clamp(Frame &io)
+        // PIPE-COMPILE-1 §4: values are clipped once, at the end of the
+        // chain. A tool that needs 0..1 clips its own *input* with this
+        // and says so in its description; no tool clips its output.
+        [[maybe_unused]] void clipInput(Frame &io)
         {
             cv::min(io.pixels, 1.0f, io.pixels);
             cv::max(io.pixels, 0.0f, io.pixels);
@@ -68,14 +51,20 @@ namespace MediaDedup::Adjustments
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "sun.max";
         descriptor_.summary = "{ev:+.2f} EV";
-        number("ev", "Exposure (EV)", -3, 3, 0, 0.05);
+        // True stops of light (PIPE-COMPILE-1 §8): five either way, as a
+        // camera's own compensation and more (three before, on encoded
+        // values, where a stop did about what 2.2 do now).
+        number("ev", "Exposure (EV)", -5, 5, 0, 0.05);
     }
 
-    void ExposureTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void ExposureTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool ExposureTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         double k = std::pow(2.0, as(state).number("ev"));
-        io.pixels.convertTo(io.pixels, CV_32FC3, k);
-        clamp(io);
+        // True photographic stops: a gain on linear light.
+        out.push_back(Op::gains(k, k, k));
+        return true;
     }
 
     // ------------------------------------------------- brightness / contrast
@@ -92,12 +81,15 @@ namespace MediaDedup::Adjustments
         number("contrast", "Contrast", -1, 1, 0, 0.01);
     }
 
-    void BrightContrastTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void BrightContrastTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool BrightContrastTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         double b = as(state).number("brightness");
         double c = 1.0 + as(state).number("contrast");
-        io.pixels.convertTo(io.pixels, CV_32FC3, c, 0.5 - 0.5 * c + b);
-        clamp(io);
+        // On encoded values: the pivot is encoded mid-grey.
+        out.push_back(Op::affine(c, 0.5 - 0.5 * c + b));
+        return true;
     }
 
     // -------------------------------------------------------- white balance
@@ -137,24 +129,28 @@ namespace MediaDedup::Adjustments
     bool WhiteBalanceTool::pick(const PickedColour &input, std::vector<std::pair<std::string, double>> &values,
                                 std::string &note, std::string &error) const
     {
-        const double r = input.r, g = input.g, b = input.b;
+        // The checks are on the colour as picked (encoded); the gains act on
+        // linear light (PIPE-COMPILE-1 §4), so the ratios are solved there.
+        const double picked_r = input.r, picked_g = input.g, picked_b = input.b;
+        const double r = ChainEngine::linearValue(picked_r), g = ChainEngine::linearValue(picked_g),
+                     b = ChainEngine::linearValue(picked_b);
         // A patch near black carries no ratio worth trusting, and a clipped
         // channel has lost it. ONE dark channel is not black, though: under
         // a deep cast (tungsten: plenty of red, almost no blue) that is the
         // cast itself, and it is corrected as far as the sliders reach.
-        if (std::max({r, g, b}) < 0.04)
+        if (std::max({picked_r, picked_g, picked_b}) < 0.04)
         {
             error = "That spot is too dark to read a colour from";
             return false;
         }
-        if (std::max({r, g, b}) > 0.98)
+        if (std::max({picked_r, picked_g, picked_b}) > 0.98)
         {
             error = "That spot is clipped; pick one that is not blown out";
             return false;
         }
         auto snap = [](double v) { return std::round(v * 100.0) / 100.0; };
         // An empty channel still has a (large) ratio to the others.
-        const double lowest = 1e-3;
+        const double lowest = 1e-4; // linear: encoded 0.0013
         double t_exact = std::log2(std::max(b, lowest) / std::max(r, lowest)) / (2.0 * kTemperatureStops);
         double t = snap(std::clamp(t_exact, -1.0, 1.0));
         double red = std::pow(2.0, kTemperatureStops * t) * r, blue = std::pow(2.0, -kTemperatureStops * t) * b;
@@ -177,12 +173,15 @@ namespace MediaDedup::Adjustments
         gb *= k;
     }
 
-    void WhiteBalanceTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void WhiteBalanceTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool WhiteBalanceTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         double gr, gg, gb;
         gains(as(state).number("temperature"), as(state).number("tint"), gr, gg, gb);
-        cv::multiply(io.pixels, cv::Scalar(gb, gg, gr), io.pixels);
-        clamp(io);
+        // Gains on linear light, scaled so the luminance of a neutral is kept.
+        out.push_back(Op::gains(gr, gg, gb));
+        return true;
     }
 
     // ----------------------------------------------------------- saturation
@@ -198,7 +197,9 @@ namespace MediaDedup::Adjustments
         number("amount", "Saturation", -1, 1, 0, 0.01);
     }
 
-    void SaturationTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void SaturationTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool SaturationTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         double s = 1.0 + as(state).number("amount");
         double m[3][3];
@@ -206,7 +207,8 @@ namespace MediaDedup::Adjustments
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j)
                 m[i][j] = (1 - s) * lum[j] + (i == j ? s : 0.0);
-        applyMatrix(io, bgrMatrix(m));
+        out.push_back(Op::matrixRgb(m)); // Y + s·(in − Y), Y linear luminance
+        return true;
     }
 
     // ------------------------------------------------------------------ hue
@@ -222,7 +224,9 @@ namespace MediaDedup::Adjustments
         number("degrees", "Hue shift", -180, 180, 0, 1);
     }
 
-    void HueTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void HueTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool HueTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         double a = as(state).number("degrees") * kPi / 180.0;
         double c = std::cos(a), s = std::sin(a);
@@ -245,7 +249,8 @@ namespace MediaDedup::Adjustments
                 for (int k = 0; k < 3; ++k)
                     m[i][j] += toRGB[i][k] * tmp[k][j];
             }
-        applyMatrix(io, bgrMatrix(m));
+        out.push_back(Op::matrixRgb(m));
+        return true;
     }
 
     // ----------------------------------------------------------- monochrome
@@ -310,11 +315,13 @@ namespace MediaDedup::Adjustments
         wr /= sum; wg /= sum; wb /= sum;
     }
 
-    void MonochromeTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void MonochromeTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool MonochromeTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         const ParamState &s = as(state);
         if (s.number("enabled_mono", 1) == 0)
-            return;
+            return true;
         double wr, wg, wb;
         weights(s.string("preset"), s.number("red"), s.number("green"), s.number("blue"), wr, wg, wb);
         double a = s.number("tint_amount");
@@ -329,7 +336,8 @@ namespace MediaDedup::Adjustments
             for (int j = 0; j < 3; ++j)
                 m[i][j] = scale * w[j];
         }
-        applyMatrix(io, bgrMatrix(m));
+        out.push_back(Op::matrixRgb(m));
+        return true;
     }
 
     // -------------------------------------------------------- colour filter
@@ -347,7 +355,9 @@ namespace MediaDedup::Adjustments
         number("density", "Density", 0, 1, 0, 0.01);
     }
 
-    void ColorFilterTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void ColorFilterTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool ColorFilterTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         const ParamState &s = as(state);
         double d = s.number("density");
@@ -355,9 +365,8 @@ namespace MediaDedup::Adjustments
         double lumC = kLumB * c[0] + kLumG * c[1] + kLumR * c[2];
         double k = lumC > 1e-6 ? 1.0 / lumC : 1.0;
         // Per-channel gain: (1 − d) + d·C·k, on the diagonal.
-        cv::Scalar gain((1 - d) + d * c[0] * k, (1 - d) + d * c[1] * k, (1 - d) + d * c[2] * k);
-        cv::multiply(io.pixels, gain, io.pixels);
-        clamp(io);
+        out.push_back(Op::gains((1 - d) + d * c[2] * k, (1 - d) + d * c[1] * k, (1 - d) + d * c[0] * k));
+        return true;
     }
 
     // ---------------------------------------------------------------- gamma
@@ -365,6 +374,7 @@ namespace MediaDedup::Adjustments
     GammaTool::GammaTool()
     {
         descriptor_.id = kId;
+        descriptor_.clips_input = true;
         descriptor_.pointwise = true;
         descriptor_.label = "Gamma";
         descriptor_.category = ToolCategory::Layer;
@@ -373,12 +383,14 @@ namespace MediaDedup::Adjustments
         number("gamma", "Gamma", 0.3, 3, 1, 0.01);
     }
 
-    void GammaTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void GammaTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool GammaTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         double g = as(state).number("gamma", 1);
-        cv::max(io.pixels, 0.0f, io.pixels);
-        cv::pow(io.pixels, 1.0 / g, io.pixels);
-        clamp(io);
+        // A curve reads 0..1: its input is clipped.
+        out.push_back(Op::curveOf([g](double v) { return std::pow(v, 1.0 / g); }));
+        return true;
     }
 
     // ------------------------------------------------------------- vignette
@@ -387,6 +399,7 @@ namespace MediaDedup::Adjustments
     {
         descriptor_.id = kId;
         descriptor_.label = "Vignette";
+        descriptor_.domain = ToolDomain::Linear; // §4: a falloff of light
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "circle.dashed";
         descriptor_.summary = "{amount:+.2f}";
@@ -430,7 +443,6 @@ namespace MediaDedup::Adjustments
                 row[x] *= g;
             }
         }
-        clamp(io);
     }
 
     // -------------------------------------------------------------- sharpen
@@ -466,7 +478,6 @@ namespace MediaDedup::Adjustments
             cv::multiply(diff, maskf, diff);
         }
         io.pixels += diff * amount;
-        clamp(io);
     }
 
     // -------------------------------------------------------------- denoise
@@ -491,6 +502,6 @@ namespace MediaDedup::Adjustments
         cv::Mat bgr8 = ChainEngine::toBgr8(io);
         cv::Mat out8;
         cv::fastNlMeansDenoisingColored(bgr8, out8, static_cast<float>(3 + 12 * lum), static_cast<float>(3 + 12 * col), 7, 21);
-        io.pixels = ChainEngine::fromBgr8(out8).pixels;
+        io.pixels = ChainEngine::fromBgr8(out8, Frame::Domain::Encoded).pixels;
     }
 }

@@ -12,6 +12,19 @@ namespace MediaDedup::Adjustments
     {
         constexpr double kLumB = 0.0722, kLumG = 0.7152, kLumR = 0.2126;
 
+        // PIPE-COMPILE-1 §4: a tonal mask reads encoded values, so "lo 0.5"
+        // keeps meaning mid-grey as it is seen. The fork is linear light;
+        // the copy is made only when such a mask is worked out (its
+        // coverage is cached by the split).
+        cv::Mat encodedPixels(const Frame &fork)
+        {
+            if (fork.domain == Frame::Domain::Encoded || fork.pixels.depth() != CV_32F)
+                return fork.pixels;
+            cv::Mat copy = fork.pixels.clone();
+            ChainEngine::toEncoded(copy);
+            return copy;
+        }
+
         void fillMask(const ToolDescriptor &, cv::Mat &out, const Frame &fork, float value)
         {
             out = cv::Mat(fork.height(), fork.width(), CV_32FC1, cv::Scalar(value));
@@ -219,10 +232,11 @@ namespace MediaDedup::Adjustments
             {
                 const ParamState &s = as(state);
                 double lo = s.number("lo", 0.5), hi = s.number("hi", 1.0), knee = s.number("knee", 0.1);
+                const cv::Mat pixels = encodedPixels(fork);
                 out = cv::Mat(fork.height(), fork.width(), CV_32FC1);
                 for (int y = 0; y < fork.height(); ++y)
                 {
-                    const cv::Vec3f *px = fork.pixels.ptr<cv::Vec3f>(y);
+                    const cv::Vec3f *px = pixels.ptr<cv::Vec3f>(y);
                     float *row = out.ptr<float>(y);
                     for (int x = 0; x < fork.width(); ++x)
                     {
@@ -256,7 +270,7 @@ namespace MediaDedup::Adjustments
                 double hue = s.number("hue", 210), range = s.number("range", 30);
                 double sat_min = s.number("sat_min", 0.15), soft = s.number("softness", 0.5);
                 cv::Mat hsv;
-                cv::cvtColor(fork.pixels, hsv, cv::COLOR_BGR2HSV); // H in [0,360), S,V in [0,1] for float input
+                cv::cvtColor(encodedPixels(fork), hsv, cv::COLOR_BGR2HSV); // H in [0,360), S,V in [0,1] for float input
                 out = cv::Mat(fork.height(), fork.width(), CV_32FC1);
                 for (int y = 0; y < fork.height(); ++y)
                 {

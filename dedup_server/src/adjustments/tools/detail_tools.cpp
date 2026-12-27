@@ -10,7 +10,10 @@ namespace MediaDedup::Adjustments
     {
         constexpr double kLumB = 0.0722, kLumG = 0.7152, kLumR = 0.2126;
 
-        void clamp(Frame &io)
+        // PIPE-COMPILE-1 §4: values are clipped once, at the end of the
+        // chain. A tool that needs 0..1 clips its own *input* with this
+        // and says so in its description; no tool clips its output.
+        [[maybe_unused]] void clipInput(Frame &io)
         {
             cv::min(io.pixels, 1.0f, io.pixels);
             cv::max(io.pixels, 0.0f, io.pixels);
@@ -117,7 +120,6 @@ namespace MediaDedup::Adjustments
                     row[x][ch] += w * (m[x] * (1 - cm) + c[x][ch] * cm);
             }
         }
-        clamp(io);
     }
 
     // -------------------------------------------------------------- clarity
@@ -158,7 +160,6 @@ namespace MediaDedup::Adjustments
                 row[x][2] += d;
             }
         }
-        clamp(io);
     }
 
     // --------------------------------------------------------------- dehaze
@@ -226,7 +227,6 @@ namespace MediaDedup::Adjustments
             float h = static_cast<float>(-amount * 0.5);
             cv::Mat haze(io.pixels.size(), CV_32FC3, cv::Scalar(A[0], A[1], A[2]));
             cv::addWeighted(io.pixels, 1 - h, haze, h, 0, io.pixels);
-            clamp(io);
             return;
         }
         float a_max = std::max(0.05f, std::max(A[0], std::max(A[1], A[2])));
@@ -243,6 +243,5 @@ namespace MediaDedup::Adjustments
                 for (int c = 0; c < 3; ++c)
                     row[x][c] = (row[x][c] - A[c]) / tr[x] + A[c];
         }
-        clamp(io);
     }
 }

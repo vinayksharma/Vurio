@@ -710,6 +710,19 @@ namespace MediaDedup
             if (!rs[12].isEmpty()) r.exif_camera = rs[12].convert<std::string>();
             if (!rs[13].isEmpty()) r.exif_resolution = rs[13].convert<std::string>();
                 if (rs.columnCount() > 14 && !rs[14].isEmpty()) r.ignore_reason = rs[14].convert<std::string>();
+            // Found in the trial app 2026-12-27: these were never read, so
+            // `source.iso` was "not in this photo" for every photo and the
+            // scene signals never had the camera's exposure.
+            if (rs.columnCount() > 21)
+            {
+                if (!rs[15].isEmpty()) r.exif_iso = rs[15].convert<uint32_t>();
+                if (!rs[16].isEmpty()) r.exif_exposure_time = rs[16].convert<float>();
+                if (!rs[17].isEmpty()) r.exif_f_number = rs[17].convert<float>();
+                if (!rs[18].isEmpty()) r.exif_focal_length = rs[18].convert<float>();
+                if (!rs[19].isEmpty()) r.exif_make = rs[19].convert<std::string>();
+                if (!rs[20].isEmpty()) r.exif_model = rs[20].convert<std::string>();
+                if (!rs[21].isEmpty()) r.exif_lens_model = rs[21].convert<std::string>();
+            }
             // Note: exif_blob is intentionally excluded from this SELECT query to save memory
             return r;
         }

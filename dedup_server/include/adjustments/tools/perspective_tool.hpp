@@ -22,6 +22,7 @@ namespace MediaDedup::Adjustments
         static constexpr double kPull = 0.25;
         PerspectiveTool();
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool warp(const ToolState &state, cv::Size input, Warp &out) const override;
 
         // The keystone homography for a canvas, before any fill.
         static cv::Matx33d keystone(double width, double height, double vertical, double horizontal);

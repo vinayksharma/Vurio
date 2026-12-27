@@ -273,9 +273,12 @@ namespace MediaDedup
         inline constexpr std::string_view kSelectScannedFileIdByPath =
             "SELECT id FROM scanned_files WHERE file_path=?";
 
+        // The camera and exposure columns come last: what a scene signal
+        // or a pipeline condition reads about one photo (LOOK-4, SPEC-1).
         inline constexpr std::string_view kSelectScannedFileByPath =
             "SELECT id, file_path, relative_path, share_name, file_name, file_metadata,\n"
-            " processed, links, is_network_file, location_key, created_at, exif_datetime, exif_camera, exif_resolution, ignore_reason\n"
+            " processed, links, is_network_file, location_key, created_at, exif_datetime, exif_camera, exif_resolution, ignore_reason,\n"
+            " exif_iso, exif_exposure_time, exif_f_number, exif_focal_length, exif_make, exif_model, exif_lens_model\n"
             " FROM scanned_files WHERE file_path=?";
 
         inline constexpr std::string_view kSelectScannedFilesByLocationKey =

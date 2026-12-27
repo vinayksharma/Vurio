@@ -17,6 +17,7 @@ the owner's own. The source folder
 | `scripts/trial.sh shot [name] [file.png]` | A screenshot of the app's window, wherever it is; prints the file's path. |
 | `scripts/trial.sh stop [name]` | Stops the app and the server and puts the shared preferences back. |
 | `scripts/trial.sh status`, `path` | What is running; the trial folder. |
+| `scripts/trial.sh locked` | Exit 0 when the app can be driven, 3 when the screen is locked, 4 when this session may not picture or script it. |
 | `scripts/trial.sh coverage` | The table below, regenerated. |
 
 It uses the build of the checkout it is in (`dedup_server/build`,
@@ -49,6 +50,14 @@ Things to know when driving it:
   server's side: `<trial>/server.log` and the catalogue's database
   (`sqlite3 -readonly <trial>/home/catalogues/default/catalogue.db`).
   An app check that could not be done is written down as not done.
+- **A session without the screen permissions stops them too.** A
+  session started by the hourly job (launchd) is refused the picture of
+  the screen and its System Events calls never return, with the screen
+  unlocked (found 2026-12-27; a session the owner starts from their
+  terminal is not affected). `start` then runs the pair and exits 4,
+  `shot` and `click` refuse with exit 4, `locked` exits 4, and every
+  window call ends after 15 seconds instead of hanging. Only the owner
+  can grant the permissions; the agent does not try to.
 
 ## What the exports set holds
 
@@ -126,3 +135,23 @@ Taller than wide: 21. With ISO recorded: 207. With a lens named: 206.
 | The exported JPEGs as originals | they are the owner's exports: already edited, 8 bit, most from one camera (Canon EOS 20D) |
 | Faces of known people, named clusters | nothing in the set says who is in a picture |
 | Very large libraries (speed, paging) | 207 files |
+
+## Found while checking in the trial app (2026-12-27)
+
+- **Exports go to `~/.vurio-trial/<name>/exports_out`.** The app carries
+  its export folder from the shared defaults into a new catalogue, and
+  the owner's is the real exports folder, which the run may only read.
+  `start` now points both the defaults and the catalogue at the trial's
+  own folder; `stop` puts the defaults back.
+- **Keys: use `osascript`, not `cliclick kp:`.** `cliclick kp:delete` and
+  `kp:return` did not reach the app; `osascript -e 'tell application
+  "System Events" to key code 51'` (Delete), `53` (Esc) and `keystroke
+  "e" using {shift down, command down}` did.
+- **A folder picker** takes `cliclick kd:cmd,shift t:g ku:cmd,shift`, the
+  typed path, then a double-click on the suggested row and a click on
+  Open (Return was not taken).
+- **A double-click on a duplicate group's tile opens the group**, not the
+  viewer; the positions of the tiles after it change.
+- **An eject older than a day** is made by stopping the trial and setting
+  `ejected_at` back in the trial catalogue's `ejected_files_history`.
+
