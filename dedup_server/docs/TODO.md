@@ -112,8 +112,9 @@ as well, whatever their "Depends on" column says.
 Each with what has to be said before it can be built.
 
 - **An unlocked screen (found 2026-12-27, blocks every app check).**
-  *2026-12-27: the owner unlocked the screen, keeps the display awake
-  and gave the pointer; app checks run while that holds.*
+  *2026-12-27: the owner unlocked the screen and gave the pointer;
+  containers 0 and 7 were checked and merged. The screen locked again
+  before container 8's check, so the point stands.*
   The Mac locks its screen when the owner leaves; a locked screen gives
   no picture of a window and takes no clicks, and the agent does not
   and must not get past the lock. Until the screen stays unlocked
@@ -161,7 +162,7 @@ One row per container; the agent keeps it current (rule 3).
 | 5 | `offline-watcher` | to do | | |
 | 6 | `api-spec-services` | to do | | |
 | 7 | `pipe-fix-nested-lanes` | merged | #103 | Merged 2026-12-27. Checked in the trial app on a RAW sunset: a sky lane, a split inside it, a linear-gradient lane, exposure +2.35. The picture brightens only the gradient inside the sky; solo shows grey outside the sky; the overlay tints only that part; the inner lane's thumbnail is bright only there. |
-| 8 | `processing-pipe-optimization` | parked | #105 | Built and pushed 2026-12-27: export timings, preview stages to the app, the no-copy cache, the adaptive drag size; 902 unit tests. Not done: visible-region rendering, showing the stages in the app. Waits for its app check (screen locked): drag a slider on a long and a short chain. |
+| 8 | `processing-pipe-optimization` | parked | #105 | Built and pushed 2026-12-27: export timings, preview stages to the app, the no-copy cache, the adaptive drag size; 902 unit tests. Not done: visible-region rendering, showing the stages in the app. Main merged in 2026-12-27 (910 unit tests). Waits for its app check (the screen locked again before it could run): drag a slider on a long and a short chain. |
 | 8a | `pipe-compile` | to do | | after 7 and 8 |
 | 9 | `auto-tune` | to do | | after 8a (it redefines the tools AUTO-1 tunes) |
 | 10 | `cap-language` | to do | | after 8 |
