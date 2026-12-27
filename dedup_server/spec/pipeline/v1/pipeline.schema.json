@@ -867,6 +867,12 @@
         }
       }
     },
+    "choose": {
+      "enum": [
+        "first"
+      ],
+      "description": "Among the branches of one fork that carry this, only the first whose condition holds is applied; one with no condition always holds."
+    },
     "merge_node": {
       "title": "Merge",
       "description": "Blends a branch (the \"layer\" input) onto the picture (the default input), through the mask.",
@@ -888,6 +894,9 @@
         },
         "when": {
           "$ref": "#/$defs/condition"
+        },
+        "choose": {
+          "$ref": "#/$defs/choose"
         },
         "mask": {
           "$ref": "#/$defs/mask"
@@ -3099,6 +3108,9 @@
         },
         "when": {
           "$ref": "#/$defs/condition"
+        },
+        "choose": {
+          "$ref": "#/$defs/choose"
         },
         "mask": {
           "$ref": "#/$defs/mask"

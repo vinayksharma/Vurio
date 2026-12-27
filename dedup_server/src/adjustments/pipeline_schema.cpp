@@ -203,6 +203,11 @@ namespace MediaDedup::Adjustments::PipelineSchema
                                                 {"invert", json{{"type", "boolean"}, {"default", false}}},
                                                 {"feather", json{{"type", "number"}, {"minimum", 0}}}}}};
 
+        defs["choose"] = json{
+            {"enum", json::array({"first"})},
+            {"description", "Among the branches of one fork that carry this, only the first whose condition holds "
+                            "is applied; one with no condition always holds."}};
+
         defs["merge_node"] = json{
             {"title", "Merge"},
             {"description", "Blends a branch (the \"layer\" input) onto the picture (the default input), through the mask."},
@@ -213,6 +218,7 @@ namespace MediaDedup::Adjustments::PipelineSchema
                   {"name", json{{"type", "string"}}},
                   {"enabled", json{{"type", "boolean"}, {"default", true}}},
                   {"when", refTo("condition")},
+                  {"choose", refTo("choose")},
                   {"mask", refTo("mask")},
                   {"merge", json{{"type", "object"},
                                  {"properties", json{{"blend", refTo("blend")}, {"strength", refTo("strength")}}},
@@ -251,6 +257,7 @@ namespace MediaDedup::Adjustments::PipelineSchema
                   {"name", json{{"type", "string"}}},
                   {"enabled", json{{"type", "boolean"}, {"default", true}}},
                   {"when", refTo("condition")},
+                  {"choose", refTo("choose")},
                   {"mask", refTo("mask")},
                   {"merge", json{{"type", "object"},
                                  {"properties", json{{"blend", refTo("blend")}, {"strength", refTo("strength")}}},

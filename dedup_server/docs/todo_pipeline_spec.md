@@ -267,6 +267,7 @@ handled honestly by a build from today.
 | `field.<path>` | the value a condition reads: `field.source.iso` |
 | `spec.parameters` | the pipeline has parameters that its values follow (§5d) |
 | `spec.parameters.conditions` | a condition reads a parameter, `params.<id>` (§5d) |
+| `spec.choose` | a fork chooses one of its branches (§5e) |
 
 A build has a tool or a mask source at every version up to its own.
 
@@ -429,6 +430,42 @@ with the photograph, `"when": "params.clean >= 0.5 && source.iso >= 1600"`.
 
 Not built: making or editing parameters in the app (they come from a
 pipeline file), and the knobs on the recipe browser before applying.
+
+## 5e. Choose-one branches (CAP-1b, implemented 2026-12-27)
+
+Without anything said, every branch of a fork whose condition holds is
+applied. A merge node (in a chain: a branch of a split) may carry
+`"choose": "first"`:
+
+```json
+{"id": "night", "merge": {"blend": "normal"}, "when": "scene.brightness < 0.25", "choose": "first"},
+{"id": "noisy", "merge": {"blend": "normal"}, "when": "scene.noise > 0.5",       "choose": "first"},
+{"id": "plain", "merge": {"blend": "normal"},                                     "choose": "first"}
+```
+
+- Among the merges of one fork that carry it, taken in merge order, only
+  the first whose condition holds is applied. The others are switched
+  off, as a `when` that answers no switches off.
+- One with no `when` always holds. Placed last it is the "otherwise";
+  placed earlier, nothing after it is ever chosen.
+- A merge of the same fork without the key is not part of the choice: it
+  goes by its own condition alone, as before.
+- A condition that fails while running does not hold (§4.1 rule 5).
+- The choice is made from the conditions, not from what is switched on:
+  a chosen branch the recipe has switched off stays off and still takes
+  the choice.
+- It is answered wherever `when` is: on apply, when a chain is carried to
+  another photograph, and when a knob is moved if any condition among
+  the choosing branches reads a parameter (then all of them are answered
+  again together).
+- `"first"` is the only value. On a tool node the key is refused.
+- The key is on each merge because the file has no node for the fork.
+- Identity: part of the recipe's hash. A recipe without the key hashes
+  as before.
+- A recipe that uses it requires `spec.choose`.
+
+Not built: the app shows such branches switched on and off as the
+answer falls, but has no control to make a branch a choosing one.
 
 ## 6. Parts
 

@@ -13,6 +13,7 @@
 //   field.<path>      the value a condition reads ("field.source.iso")
 //   spec.parameters   the pipeline has parameters its values follow (CAP-1b)
 //   spec.parameters.conditions   a condition reads a parameter (params.<id>)
+//   spec.choose       a fork chooses one of its branches ("choose": "first")
 // A build has a tool or mask source at every version up to its own.
 //
 // A pipeline file may list its requirements (`requires`); export writes
@@ -35,6 +36,8 @@ namespace MediaDedup::Adjustments::PipelineRequirements
     constexpr const char *kParametersFeature = "spec.parameters";
     // CAP-1b: a condition reads one of them.
     constexpr const char *kParameterConditionsFeature = "spec.parameters.conditions";
+    // CAP-1b: choose-one branches.
+    constexpr const char *kChooseFeature = "spec.choose";
 
     // Everything this build has, sorted. Tools and mask sources are listed
     // at their current version.

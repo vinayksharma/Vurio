@@ -79,6 +79,50 @@ namespace MediaDedup::Adjustments::Conditions
             return {};
         }
 
+        // CAP-1b: the branch is one of those its fork chooses among.
+        bool chooses(const nlohmann::json &item)
+        {
+            return item.is_object() && item.contains(kChoose) && item[kChoose].is_string() &&
+                   item[kChoose].get<std::string>() == kChooseFirst;
+        }
+
+        // What the choosing branches of one fork share.
+        struct Choice
+        {
+            bool taken = false;  // an earlier one holds
+            bool params = false; // one of their conditions reads a parameter
+            bool fields = false; // one reads the photograph
+        };
+
+        // As walkNode, with each choosing branch given its fork's Choice
+        // (null for a step and for a branch that does not choose).
+        template <typename Visit>
+        void walkChoosing(nlohmann::json &node, Visit &&visit)
+        {
+            if (!node.is_object())
+                return;
+            visit(node, "step", static_cast<Choice *>(nullptr));
+            if (!node.contains("lanes") || !node["lanes"].is_array())
+                return;
+            Choice choice;
+            for (const auto &lane : node["lanes"])
+                if (chooses(lane) && lane.contains(kKey) && lane[kKey].is_string())
+                {
+                    const std::string when = lane[kKey].get<std::string>();
+                    choice.params = choice.params || PipelineRequirements::usesParameters(when);
+                    choice.fields = choice.fields || !PipelineRequirements::fieldsRead(when).empty();
+                }
+            for (auto &lane : node["lanes"])
+            {
+                if (!lane.is_object())
+                    continue;
+                visit(lane, "branch", chooses(lane) ? &choice : nullptr);
+                if (lane.contains("steps") && lane["steps"].is_array())
+                    for (auto &step : lane["steps"])
+                        walkChoosing(step, visit);
+            }
+        }
+
         // CAP-1b: calls `visit(node, values)` for each top-level node, where
         // `values` is `bindings` with `params` set to the knobs of the
         // node's applied recipe. `only`: the nodes of that group alone.
@@ -113,6 +157,19 @@ namespace MediaDedup::Adjustments::Conditions
     bool validate(const nlohmann::json &chain, std::string &error)
     {
         return walk(chain, [&](const nlohmann::json &item, const char *what) {
+            if (item.contains(kChoose))
+            {
+                if (std::string(what) != "branch")
+                {
+                    error = labelOf(item, what) + ": 'choose' belongs on a branch, not on a step";
+                    return false;
+                }
+                if (!item[kChoose].is_string() || item[kChoose].get<std::string>() != kChooseFirst)
+                {
+                    error = labelOf(item, what) + ": 'choose' must be \"first\"";
+                    return false;
+                }
+            }
             if (!item.contains(kKey))
                 return true;
             if (!item[kKey].is_string())
@@ -153,7 +210,7 @@ namespace MediaDedup::Adjustments::Conditions
     {
         bool found = false;
         walk(chain, [&](const nlohmann::json &item, const char *) {
-            found = item.contains(kKey);
+            found = item.contains(kKey) || chooses(item);
             return !found;
         });
         return found;
@@ -238,68 +295,77 @@ namespace MediaDedup::Adjustments::Conditions
         return bindings(SignalService::instance().forFile(file_path), facts);
     }
 
+    namespace
+    {
+        enum class Mode
+        {
+            SwitchOff, // apply: a no switches off, a yes leaves the item as the recipe has it
+            SwitchTo   // on as well as off; no answer leaves the item as it is
+        };
+
+        // Answers one step or branch. A choosing branch holds when its own
+        // condition does (none: always) and no earlier one of its fork did.
+        void decide(nlohmann::json &item, const char *what, Choice *choice, const nlohmann::json &values, Mode mode,
+                    int &changed, std::vector<std::string> *errors)
+        {
+            const bool has_when = item.contains(kKey) && item[kKey].is_string();
+            if (!has_when && !choice)
+                return;
+            bool yes = true, answered = true;
+            if (has_when)
+            {
+                std::string reason;
+                if (!ConditionEngine::instance().evaluate(item[kKey].get<std::string>(), values, yes, reason))
+                {
+                    answered = false;
+                    yes = false;
+                    if (errors)
+                        errors->push_back(labelOf(item, what) + ": " + reason);
+                }
+            }
+            if (choice)
+            {
+                const bool holds = yes;
+                yes = holds && !choice->taken;
+                choice->taken = choice->taken || holds;
+            }
+            const bool enabled = item.value("enabled", true);
+            if (mode == Mode::SwitchOff)
+            {
+                if (!yes && enabled)
+                {
+                    item["enabled"] = false;
+                    ++changed;
+                }
+                return;
+            }
+            if (!answered || enabled == yes)
+                return;
+            if (yes)
+                item.erase("enabled");
+            else
+                item["enabled"] = false;
+            ++changed;
+        }
+    }
+
     int resolve(nlohmann::json &chain, const nlohmann::json &bindings, std::vector<std::string> *errors)
     {
         int switched_off = 0;
         eachScope(chain, bindings, nullptr, [&](nlohmann::json &top, const nlohmann::json &values) {
-            walkNode(top, [&](nlohmann::json &item, const char *what) {
-                if (!item.contains(kKey) || !item[kKey].is_string())
-                    return true;
-                bool answer = false;
-                std::string reason;
-                if (!ConditionEngine::instance().evaluate(item[kKey].get<std::string>(), values, answer, reason))
-                {
-                    answer = false;
-                    if (errors)
-                        errors->push_back(labelOf(item, what) + ": " + reason);
-                }
-                if (!answer && item.value("enabled", true))
-                {
-                    item["enabled"] = false;
-                    ++switched_off;
-                }
-                return true;
+            walkChoosing(top, [&](nlohmann::json &item, const char *what, Choice *choice) {
+                decide(item, what, choice, values, Mode::SwitchOff, switched_off, errors);
             });
         });
         return switched_off;
-    }
-
-    namespace
-    {
-        // Switch `item` to its condition's answer, on as well as off.
-        // False when the condition has no answer (reported).
-        bool switchTo(nlohmann::json &item, const char *what, const nlohmann::json &values, int &changed,
-                      std::vector<std::string> *errors)
-        {
-            bool yes = false;
-            std::string reason;
-            if (!ConditionEngine::instance().evaluate(item[kKey].get<std::string>(), values, yes, reason))
-            {
-                if (errors)
-                    errors->push_back(labelOf(item, what) + ": " + reason);
-                return false;
-            }
-            if (item.value("enabled", true) != yes)
-            {
-                // The document writes `enabled` only when it is false.
-                if (yes)
-                    item.erase("enabled");
-                else
-                    item["enabled"] = false;
-                ++changed;
-            }
-            return true;
-        }
     }
 
     int answer(nlohmann::json &chain, const nlohmann::json &bindings, std::vector<std::string> *errors)
     {
         int changed = 0;
         eachScope(chain, bindings, nullptr, [&](nlohmann::json &top, const nlohmann::json &values) {
-            walkNode(top, [&](nlohmann::json &item, const char *what) {
-                if (item.contains(kKey) && item[kKey].is_string())
-                    switchTo(item, what, values, changed, errors);
-                return true;
+            walkChoosing(top, [&](nlohmann::json &item, const char *what, Choice *choice) {
+                decide(item, what, choice, values, Mode::SwitchTo, changed, errors);
             });
         });
         return changed;
@@ -311,16 +377,18 @@ namespace MediaDedup::Adjustments::Conditions
         int changed = 0;
         eachScope(chain, bindings ? *bindings : nlohmann::json::object(), group,
                   [&](nlohmann::json &top, const nlohmann::json &values) {
-                      walkNode(top, [&](nlohmann::json &item, const char *what) {
-                          if (!item.contains(kKey) || !item[kKey].is_string())
-                              return true;
-                          const std::string when = item[kKey].get<std::string>();
-                          if (!PipelineRequirements::usesParameters(when))
-                              return true;
-                          if (!bindings && !PipelineRequirements::fieldsRead(when).empty())
-                              return true;
-                          switchTo(item, what, values, changed, errors);
-                          return true;
+                      walkChoosing(top, [&](nlohmann::json &item, const char *what, Choice *choice) {
+                          // The branches a fork chooses among stand or fall together.
+                          bool params = choice && choice->params, fields = choice && choice->fields;
+                          if (!choice && item.contains(kKey) && item[kKey].is_string())
+                          {
+                              const std::string when = item[kKey].get<std::string>();
+                              params = PipelineRequirements::usesParameters(when);
+                              fields = !PipelineRequirements::fieldsRead(when).empty();
+                          }
+                          if (!params || (!bindings && fields))
+                              return;
+                          decide(item, what, choice, values, Mode::SwitchTo, changed, errors);
                       });
                   });
         return changed;
@@ -333,6 +401,8 @@ namespace MediaDedup::Adjustments::Conditions
         walk(chain, [&](const nlohmann::json &item, const char *) {
             if (item.contains(kKey) && item[kKey].is_string())
                 out += std::to_string(position) + ":" + item[kKey].get<std::string>() + "\n";
+            if (chooses(item))
+                out += std::to_string(position) + "?" + kChooseFirst + "\n";
             ++position;
             return true;
         });

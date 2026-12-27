@@ -17,10 +17,21 @@ namespace MediaDedup::Adjustments::Conditions
 {
     constexpr const char *kKey = "when";
 
+    // CAP-1b: choose-one branches. A lane may carry "choose": "first".
+    // Among the lanes of one split that carry it, only the first whose
+    // condition holds is on; one with no condition always holds, so placed
+    // last it is the "otherwise". Lanes without the key are as before:
+    // every one that holds. Answered where `when` is, by the functions
+    // below; the engine never reads it.
+    constexpr const char *kChoose = "choose";
+    constexpr const char *kChooseFirst = "first";
+
     // Every `when` in the chain (nodes, lanes, lane steps, nested) is text
-    // that checks against the pipeline environment. `error` names the node.
+    // that checks against the pipeline environment, and every `choose` is
+    // "first" on a lane. `error` names the node.
     bool validate(const nlohmann::json &chain, std::string &error);
 
+    // A `when` or a `choose` anywhere.
     bool hasAny(const nlohmann::json &chain);
 
     // CAP-1b: a condition may read a recipe parameter, `params.<id>`. As a

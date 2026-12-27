@@ -119,6 +119,8 @@ namespace MediaDedup::Adjustments::PipelineRequirements
                         if (!lane.is_object())
                             continue;
                         condition(lane, out);
+                        if (lane.contains("choose"))
+                            out.insert(kChooseFeature);
                         drivers(lane, out);
                         if (lane.contains("merge") && lane["merge"].is_object() && lane["merge"].contains("blend") &&
                             lane["merge"]["blend"].is_string())
@@ -172,7 +174,8 @@ namespace MediaDedup::Adjustments::PipelineRequirements
                 return SceneSignals::find(p.name) != nullptr;
             if (p.kind == "field")
                 return hasField(p.name);
-            if (requirement == kParametersFeature || requirement == kParameterConditionsFeature)
+            if (requirement == kParametersFeature || requirement == kParameterConditionsFeature ||
+                requirement == kChooseFeature)
                 return true;
             return false;
         }
@@ -215,6 +218,8 @@ namespace MediaDedup::Adjustments::PipelineRequirements
                 return "recipe parameters";
             if (requirement == kParameterConditionsFeature)
                 return "conditions that read a recipe parameter";
+            if (requirement == kChooseFeature)
+                return "branches of which one is chosen";
             return "'" + requirement + "'";
         }
     }
@@ -235,6 +240,7 @@ namespace MediaDedup::Adjustments::PipelineRequirements
             out.insert("field." + field.path);
         out.insert(kParametersFeature);
         out.insert(kParameterConditionsFeature);
+        out.insert(kChooseFeature);
         return {out.begin(), out.end()};
     }
 
