@@ -121,7 +121,7 @@ public:
         return sameFolder(folder, paths.imports().string()) || sameFolder(folder, paths.linked().string());
     }
 
-    grpc::Status AddToCatalogue(grpc::ServerContext*, const vurio::dedup::AddToCatalogueRequest* request,
+    grpc::Status AddToCatalogue(grpc::ServerContext* context, const vurio::dedup::AddToCatalogueRequest* request,
                                 vurio::dedup::AddToCatalogueResponse* reply) override {
         namespace Cat = MediaDedup::Catalogue;
         if (!Manager::instance().status().open || !files_ || !media_processor_) {
@@ -137,6 +137,7 @@ public:
             return info ? Cat::Importer::dayFromExif(info->datetime) : std::string();
         };
         const std::vector<std::string> dropped(request->paths().begin(), request->paths().end());
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         Cat::AddResult r;
         int folders = 0;
         if (request->link()) {
@@ -166,6 +167,20 @@ public:
         reply->set_already_present(r.already);
         for (const auto& s : r.skipped) reply->add_skipped(s);
         for (const auto& s : r.failed) reply->add_failed(s);
+        // AUDIT-1: one row for the drop, in the catalogue's own trail; what
+        // was dropped is in the detail (a long drop is cut short there).
+        if (auto db = MediaDedup::Adjustments::AdjustmentStore::instance().database();
+            db && (r.imported > 0 || r.linked > 0 || folders > 0)) {
+            nlohmann::json detail = {{"how", request->link() ? "link" : "import"}, {"imported", r.imported},
+                                     {"linked", r.linked}, {"folders", folders}, {"already", r.already},
+                                     {"skipped", r.skipped.size()}, {"failed", r.failed.size()},
+                                     {"dropped", dropped.size()}};
+            nlohmann::json first = nlohmann::json::array();
+            for (size_t i = 0; i < dropped.size() && i < 20; ++i) first.push_back(dropped[i]);
+            detail["paths"] = first;
+            MediaDedup::AuditOps::record(*db, MediaDedup::Audit::kAdd,
+                                         request->link() ? paths.linked().string() : paths.imports().string(), detail.dump());
+        }
         Poco::Logger::get("Catalogue").information(
             "Drop (%s): %d imported, %d linked, %d folders, %d already there, %d skipped, %d failed",
             std::string(request->link() ? "link" : "import"), r.imported, r.linked, folders, r.already,
@@ -192,8 +207,9 @@ public:
         return grpc::Status::OK;
     }
 
-    grpc::Status CreateCatalogue(grpc::ServerContext*, const vurio::dedup::CreateCatalogueRequest* request,
+    grpc::Status CreateCatalogue(grpc::ServerContext* context, const vurio::dedup::CreateCatalogueRequest* request,
                                  vurio::dedup::CatalogueActionResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         auto made = Manager::instance().create(request->name(), request->parent());
         ActionResult r;
         r.ok = made.ok;
@@ -202,33 +218,39 @@ public:
         return finish(r, reply);
     }
 
-    grpc::Status OpenCatalogue(grpc::ServerContext*, const vurio::dedup::CatalogueIdRequest* request,
+    grpc::Status OpenCatalogue(grpc::ServerContext* context, const vurio::dedup::CatalogueIdRequest* request,
                                vurio::dedup::CatalogueActionResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         return finish(Manager::instance().select(request->id()), reply);
     }
 
-    grpc::Status SetDefaultCatalogue(grpc::ServerContext*, const vurio::dedup::CatalogueIdRequest* request,
+    grpc::Status SetDefaultCatalogue(grpc::ServerContext* context, const vurio::dedup::CatalogueIdRequest* request,
                                      vurio::dedup::CatalogueActionResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         return finish(Manager::instance().setDefault(request->id()), reply);
     }
 
-    grpc::Status RenameCatalogue(grpc::ServerContext*, const vurio::dedup::RenameCatalogueRequest* request,
+    grpc::Status RenameCatalogue(grpc::ServerContext* context, const vurio::dedup::RenameCatalogueRequest* request,
                                  vurio::dedup::CatalogueActionResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         return finish(Manager::instance().rename(request->id(), request->name()), reply);
     }
 
-    grpc::Status MoveCatalogue(grpc::ServerContext*, const vurio::dedup::MoveCatalogueRequest* request,
+    grpc::Status MoveCatalogue(grpc::ServerContext* context, const vurio::dedup::MoveCatalogueRequest* request,
                                vurio::dedup::CatalogueActionResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         return finish(Manager::instance().move(request->id(), request->parent()), reply);
     }
 
-    grpc::Status DeleteCatalogue(grpc::ServerContext*, const vurio::dedup::CatalogueIdRequest* request,
+    grpc::Status DeleteCatalogue(grpc::ServerContext* context, const vurio::dedup::CatalogueIdRequest* request,
                                  vurio::dedup::CatalogueActionResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         return finish(Manager::instance().remove(request->id()), reply);
     }
 
-    grpc::Status LocateCatalogue(grpc::ServerContext*, const vurio::dedup::LocateCatalogueRequest* request,
+    grpc::Status LocateCatalogue(grpc::ServerContext* context, const vurio::dedup::LocateCatalogueRequest* request,
                                  vurio::dedup::CatalogueActionResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         return finish(Manager::instance().locate(request->id(), request->folder()), reply);
     }
 };

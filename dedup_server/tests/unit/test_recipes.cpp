@@ -29,6 +29,7 @@
 #include "core/grpc_server/recipes_service.hpp"
 #include "adjustments/scene_signals.hpp"
 #include "adjustments/sidecar_store.hpp"
+#include "database/audit_ops.hpp"
 #include "database/database_manager.hpp"
 #include "database/scanned_files_ops.hpp"
 #include "database/thumbnail_cache_ops.hpp"
@@ -101,6 +102,79 @@ protected:
     std::shared_ptr<DatabaseManager> db_;
 };
 int RecipeStoreTest::counter_ = 0;
+
+// AUDIT-1: a recipe saved, changed, archived, deleted or imported through
+// the service leaves a row that names it; applying one is an edit of the
+// photograph.
+TEST_F(RecipeStoreTest, RecipeChangesAndAppliedRecipesAreAudited)
+{
+    ASSERT_TRUE(AuditOps::ensureTable(*db_));
+    MediaDedup::Core::RecipesServiceImpl service;
+
+    vurio::dedup::SaveRecipeRequest save;
+    save.set_name("Mono");
+    save.set_chain_json(kMono);
+    vurio::dedup::RecipeResponse saved;
+    ASSERT_TRUE(service.SaveRecipe(nullptr, &save, &saved).ok());
+    const std::string id = saved.recipe().id();
+    ASSERT_FALSE(id.empty());
+    vurio::dedup::RecipeResponse refused;
+    EXPECT_FALSE(service.SaveRecipe(nullptr, &save, &refused).ok()) << "the name is taken";
+
+    vurio::dedup::UpdateRecipeRequest update;
+    update.set_id(id);
+    update.set_name("Mono red");
+    vurio::dedup::RecipeResponse updated;
+    ASSERT_TRUE(service.UpdateRecipe(nullptr, &update, &updated).ok());
+
+    vurio::dedup::SetRecipeArchivedRequest archive;
+    archive.set_id(id);
+    archive.set_archived(true);
+    ASSERT_TRUE(service.SetRecipeArchived(nullptr, &archive, &updated).ok());
+
+    vurio::dedup::ApplyRecipeRequest apply;
+    apply.set_file_path(asset_);
+    apply.set_recipe_id(id);
+    vurio::dedup::SetAdjustmentsResponse applied;
+    ASSERT_TRUE(service.ApplyRecipe(nullptr, &apply, &applied).ok());
+
+    vurio::dedup::RecipeIdsRequest ids;
+    ids.add_ids(id);
+    vurio::dedup::RecipesFile file;
+    ASSERT_TRUE(service.ExportRecipes(nullptr, &ids, &file).ok());
+
+    vurio::dedup::RecipeIdRequest which;
+    which.set_id(id);
+    vurio::dedup::Empty nothing;
+    ASSERT_TRUE(service.DeleteRecipe(nullptr, &which, &nothing).ok());
+    EXPECT_FALSE(service.DeleteRecipe(nullptr, &which, &nothing).ok()) << "gone already";
+
+    vurio::dedup::ImportRecipesRequest import;
+    import.set_json(file.json());
+    vurio::dedup::ImportRecipesResult imported;
+    ASSERT_TRUE(service.ImportRecipes(nullptr, &import, &imported).ok());
+    ASSERT_EQ(imported.imported(), 1) << imported.error_message();
+
+    auto events = AuditOps::list(*db_);
+    std::vector<std::string> kinds;
+    for (auto it = events.rbegin(); it != events.rend(); ++it)
+        kinds.push_back(it->event);
+    EXPECT_EQ(kinds, (std::vector<std::string>{"recipe.save", "recipe.update", "recipe.archive", "edit",
+                                               "recipe.delete", "recipe.import"}));
+    ASSERT_EQ(events.size(), 6u);
+    auto detail = json::parse(events[4].detail); // the update
+    EXPECT_EQ(detail.value("name", ""), "Mono red");
+    EXPECT_EQ(detail.value("was_name", ""), "Mono");
+    EXPECT_EQ(detail.value("id", ""), id);
+    detail = json::parse(events[2].detail); // the edit
+    EXPECT_EQ(events[2].file_path, asset_);
+    EXPECT_NE(detail.value("step", "").find("Mono red"), std::string::npos) << detail.dump();
+    detail = json::parse(events[1].detail);
+    EXPECT_EQ(detail.value("name", ""), "Mono red") << "a deleted recipe is still named";
+    detail = json::parse(events[0].detail);
+    EXPECT_EQ(detail.value("imported", 0), 1);
+    EXPECT_EQ(detail["names"], json::array({"Mono red"}));
+}
 
 TEST_F(RecipeStoreTest, SaveDropsGeometryByDefaultAndValidates)
 {
