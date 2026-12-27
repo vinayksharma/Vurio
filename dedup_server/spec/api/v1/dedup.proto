@@ -182,14 +182,17 @@ service MediaLocationsService {
   // set, `success` is true and `error_message` says why.
   rpc RegisterLocation(RegisterLocationRequest) returns (RegisterLocationResponse);
   // Removes a media location: the catalogue forgets its files, their
-  // duplicate
-  // groups, cached images and edits. The photographs stay on disk. Files that
-  // were ejected from the location are moved back to where they were first.
+  // duplicate groups, cached images and edits. The photographs stay on disk.
+  // Files that were ejected from the location are moved back to where they
+  // were first; one whose original place now holds another file stays in its
+  // eject folder, on disk, and nothing is replaced.
   // Work waiting in the server's queues is dropped and a running scan is
   // stopped.
   //
-  // `success` false: the location is the open catalogue's own imports or
-  // linked folder (nothing is changed), or the path was not registered.
+  // The call can be repeated: a path that is not registered answers `success`
+  // true and changes nothing. `success` false: the location is the open
+  // catalogue's own imports or linked folder (nothing is changed), or the
+  // registration could not be removed.
   rpc DeregisterLocation(DeregisterLocationRequest) returns (DeregisterLocationResponse);
   // Tells the catalogue that a location's folder is now at another path,
   // after

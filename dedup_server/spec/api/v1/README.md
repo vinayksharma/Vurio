@@ -110,6 +110,29 @@ edit is the last one written: there is no check that the edit you read
 is still the current one, so do not edit a photograph the user is
 editing in the app.
 
+**Straighten and crop.** After a straighten the canvas is the box around
+the turned picture, with empty corners, and the crop that must follow is
+given in fractions of that box. For a picture W by H turned by t degrees
+(either way; use the angle's size), and a crop of aspect a = width /
+height:
+
+```
+box_w = W cos t + H sin t        box_h = W sin t + H cos t
+h = min( W / (a cos t + sin t),  H / (a sin t + cos t) )      w = a h
+width = w / box_w    height = h / box_h    left = (1 - width) / 2    top = (1 - height) / 2
+```
+
+Take w and h about half a percent smaller than this: the box is a pixel
+or two larger than the formula and the corners must lie on the picture.
+`ValidateChain` with `file_path` says whether they do. For a 6000 by 4000
+picture turned 2 degrees counter-clockwise and cropped 4:5 upright:
+
+```json
+[{"tool": "rotate", "params": {"version": 1, "quarter_turns": 0, "angle": -2}},
+ {"tool": "crop", "params": {"version": 1, "left": 0.2464, "top": 0.0377, "width": 0.5072, "height": 0.9247,
+                             "aspect": "custom", "custom_aspect": 0.8}}]
+```
+
 A **chain** is the edit as an ordered list of steps, which is what the
 server stores and renders. A **pipeline file** is the same thing in the
 exchange format, a graph of nodes and edges. Where a chain has a branch

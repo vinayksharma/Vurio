@@ -145,10 +145,14 @@ What it may read is in `environment.yaml` and `environment.proto`:
 picture measures as), `content` (what is in the picture: sky, people,
 faces, subject), and `params` (the recipe's own parameters).
 
-A value may be absent (a scan has no ISO). Reading an absent value makes
-the condition have no answer, and the step is then switched off. Guard
-with `has()` where the other outcome is wanted:
-`!has(source.iso) || source.iso < 800`.
+A value marked `optional` may be absent (a scan has no ISO; a picture
+not yet looked at for sky). **An absent number reads as 0 and an absent
+text as empty**, so `source.iso < 800` is true for a scan. Say what you
+mean with `has()`: `has(source.iso) && source.iso >= 3200` for "known to
+be high", `!has(source.iso) || source.iso < 800` for "low or unknown".
+For what is in the picture, 0 and absent both mean "not found" for most
+purposes: `content.sky > 0.02`, `content.people > 0`, `content.subject >
+0.02` are the usual tests.
 
 `RecipesService.CheckCondition` parses an expression and, given a
 photograph, returns what it evaluates to and every value it read.
@@ -229,7 +233,10 @@ with its knobs at the given values. See
 
 ## What this format cannot do yet
 
-- There is no mask for skin; `people` and `faces` are the nearest.
+- There is no mask for skin; `people` (whole bodies) and `faces` are the
+  nearest.
+- `scene.brightness` has no fixed line for "dark"; below about 0.35 is a
+  reasonable one. It is the same measure as the signal `scene_brightness`.
 - No value says "this photograph is black and white"; `scene.colourfulness`
   near 0 is the nearest.
 - A value follows one signal or one knob, not a formula of several.

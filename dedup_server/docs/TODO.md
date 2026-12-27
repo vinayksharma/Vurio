@@ -144,6 +144,14 @@ Each with what has to be said before it can be built.
   the harness does not know this yet and `start` hangs for minutes, so
   ask `screencapture -x -R0,0,8,8 /tmp/probe.png` first.
 
+- **AGENT-1: how an agent reaches a running Vurio (found 2026-12-27,
+  API-FIX-1).** The spec now lets an agent write a recipe that fits, but
+  the server takes one client and that is the app. To decide: whether an
+  agent may work beside the app at all, and how (a second kind of client
+  the server admits next to the app; a bridge inside the app; or files
+  only, imported by the user); what it may do without asking (read,
+  check a file, apply to a photograph, export, eject); and how the user
+  sees and undoes what it did (the audit trail has an actor field).
 - **AUTO-1: Auto and a look (found 2026-12-27, container 9).** Auto is
   specified as measuring "the photo as it looks now", so after a recipe
   it measured the look and undid it. The run made it hold back instead
@@ -1109,24 +1117,104 @@ installed again, or a session started by hand.
   their values included (`DuplicateGroupUpdate.UpdateType`). A
   description says what the server does today; where that looked like a
   fault it is listed under API-FIX-1 and left alone.*
-- **API-FIX-1 — faults seen while describing the API.**
-  *Found 2026-12-27 by reading the handlers for SPEC-2; none was run to
-  confirm it and none is fixed. Most serious first:*
-  - *`StartDatabaseIntegrityCheck` tests only whether a file exists, with
-    no check that its volume is mounted: as the code reads, a check run
-    with a drive unplugged removes those files' catalogue records.*
-  - *`EjectErrors` ejects every file with `processed < 0`, which takes in
-    files that are only queued (-99) or held back (-2); `ResetErrors`
-    skips those on purpose.*
-  - *`UndoEjectErrors`, `UndoEjectIgnored` copy back with overwrite: a
-    different file now at the original path is replaced.
-    `UndoEjectDuplicates` with `undo_all` takes every eject record whose
-    path contains "/ejected_", and a file gone from disk is counted as
-    failed with no message while its eject record is deleted.*
-  - *`DeregisterLocation` for a path that is not registered answers
-    `success` false after it has already cleared the work queues,
-    removed eject settings, restored ejected files and deleted rows with
-    that location key.*
+- **API-FIX-1 — the API and its spec are enough for an agent to write an
+  edit that fits; faults seen while describing the API.**
+  *Owner's objective, 2026-12-27: "when the specs are provided to an AI
+  agent, it should be able to use the specs to make a toolchain that fits
+  what the user wants to do."*
+
+  *First part built 2026-12-27 on branch `api-fix-1`. How it was
+  measured: agents were given `spec/` and nothing else, and a wish in a
+  user's words (a landscape recipe with one knob; a faded film look; find
+  a photo, fix its lens, straighten, crop 16:9, brighten, export). Each
+  wrote a file or a chain and listed where it had to guess. What they
+  wrote was then run on a trial server.*
+
+  *What the first round showed: all three results were accepted and
+  rendered as asked, so the format was sound, but every direction was a
+  guess (which sign is warmer, which way a turn goes, what a crop is a
+  fraction of), the wiring rules were in a design document outside the
+  folder, a file could not be checked without storing it, an import did
+  not say what id it stored, and nothing said how to connect.*
+
+  *Built:*
+  - *Every tool, parameter, mask source, blend mode and signal has a
+    description in words: unit, direction, what leaves the picture
+    unchanged, when to choose it over a neighbour
+    (`assets/tool_help.json`, written from the code by reading each
+    tool). The schema publishes them and `DescribeTools` sends them
+    (`ToolDescriptor.description`, `ParamSpec.description`).
+    `ToolHelpTest` fails for anything published without one. Checked on
+    a picture: temperature, tint, hue, quarter turns, straighten angle.*
+  - *`spec/README.md` (where to start), `spec/pipeline/v1/README.md` (the
+    format, wiring, masks, conditions, knobs and drivers, `requires`,
+    what the format cannot do), `spec/api/v1/README.md` (connecting, how
+    to tell whether a call worked, the calls in order, the edit
+    document, the straighten-and-crop arithmetic). A new example,
+    `landscape_punch`, is the first agent's own file.*
+  - *The definition is published as `spec/api/v1/dedup.proto`, and a test
+    refuses any file under `spec/` that names a path outside it. The
+    maintainer's notes moved to `docs/api_spec_maintenance.md`.*
+  - *`ImportRecipes`: `check_only` checks a file and stores nothing
+    (outcome "valid" or the reason); every outcome carries `recipe_id`; a
+    refusal names the node by the id its author wrote.*
+  - *Schema corrected where it disagreed with the server: `feather` has
+    its maximum (0.5), `requires` lists all its names.*
+
+  *Second round, a fresh agent with the new folder ("Evening portrait":
+  cooler, background darker but not the subject, skin softened where
+  there are people, shadows lifted only when dark, grain following ISO,
+  two knobs; and a 2 degree counter-clockwise straighten with a 4:5
+  crop): no direction was guessed, each came from a quoted sentence. The
+  file passed `check_only`, imported, and on two trial photographs did
+  what was asked (a stork kept bright against a darkened lawn; a
+  seascape with no subject only cooled and grained; the grain's amount
+  differed with each file's ISO). It caught one mistake of mine in the
+  new guide (what a missing value reads as), since corrected.*
+
+  *Still open for an agent:*
+  - ***Reaching a running Vurio.** The server has one client, the app;
+    a second is answered BUSY, and the build check wants the app's own
+    version and commit. An agent can write a file for the user to
+    import, or drive a server of its own. Working beside the app is not
+    designed: see "Needs the owner".*
+  - *No skin mask; nothing says a photograph is black and white; a value
+    follows one signal or one knob, not both.*
+  - *Search is one free-text query: no structured camera or date
+    filter, no score, no camera in a result. An agent asked to "find the
+    photo of the cake" has to open thumbnails.*
+  - *`SetAdjustments` takes no expected revision: last write wins.*
+  - *The size of the canvas after a straighten is not published to the
+    pixel (the guide tells authors to leave half a percent).*
+  - *The app does not show the new descriptions (tooltips on the
+    sliders would be the place).*
+  - *Not asked of an agent yet: masks drawn by hand (linear, radial,
+    brush), a LUT step, a recipe that calls another.*
+
+  *Faults fixed the same day (each with a test):*
+  - *`StartDatabaseIntegrityCheck` removed the records of every file it
+    could not see, so a check run with a drive unplugged emptied that
+    drive's part of the catalogue. A file whose volume is not mounted,
+    or whose location's folder cannot be read, is left alone and counted
+    in the new `files_unreachable`.*
+  - *`EjectErrors` took files that were only queued or held back. It
+    takes what `ResetErrors` would retry.*
+  - *A restore never replaces a file (`UndoEjectDuplicates`,
+    `UndoEjectErrors`, `UndoEjectIgnored`, and the restore inside
+    `DeregisterLocation`): with something at the original path the
+    ejected file stays where it is with its record, and the reply says
+    why. The bulk undos skip a drive that is not connected
+    (`skipped_unavailable`) and give the last failure's reason whenever
+    a file failed.*
+  - *`DeregisterLocation` for a path that is not registered: read again,
+    it answers `success` true and changes nothing (a test holds this);
+    the published text said false and is corrected.*
+
+  *Found 2026-12-27 by reading the handlers for SPEC-2; none of the
+  rest was run to confirm it and none is fixed:*
+  - *`UndoEjectDuplicates` with `undo_all` takes every eject record whose
+    path contains "/ejected_"; a file gone from disk has its eject
+    record deleted (it now says so in the reply).*
   - *`ChangePath` does not move the edit rows
     (`AdjustmentStore::onFilePathChanged` is called only from
     `RegisterLocation`'s own path update), so edits may not follow a

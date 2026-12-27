@@ -225,7 +225,15 @@ namespace MediaDedup
         {
             try
             {
-                if (std::filesystem::exists(history.ejected_path))
+                // API-FIX-1: a restore never replaces a file. With something
+                // already at the original path the ejected file is left in
+                // its eject folder, on disk, for the user to find.
+                if (std::filesystem::exists(history.ejected_path) && std::filesystem::exists(history.original_file_path))
+                {
+                    logger_.warning("Deregister: %s is left in its eject folder, a file is already at %s",
+                                    history.ejected_path, history.original_file_path);
+                }
+                else if (std::filesystem::exists(history.ejected_path))
                 {
                     logger_.information("Deregister: Restoring physically ejected file %s back to %s", 
                                         history.ejected_path, history.original_file_path);
@@ -237,8 +245,8 @@ namespace MediaDedup
                     }
 
                     // Copy and delete to handle mount boundaries safely
-                    std::filesystem::copy_file(history.ejected_path, history.original_file_path, 
-                                            std::filesystem::copy_options::overwrite_existing);
+                    std::filesystem::copy_file(history.ejected_path, history.original_file_path,
+                                            std::filesystem::copy_options::none);
                     try {
                         std::error_code ec;
                         std::filesystem::last_write_time(history.original_file_path, std::filesystem::last_write_time(history.ejected_path, ec), ec);
