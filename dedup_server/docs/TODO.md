@@ -13,6 +13,73 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
 
 ## Open
 
+- **PIPE-OPT-1 — a faster processing pipeline.** *Planned 2026-12-26;
+  work is on the branch `processing-pipe-optimization`. Nothing measured
+  yet: the order below is from reading the render code.*
+
+  **How it works today.** In the live preview the server keeps the
+  picture as it stood after each trunk step, per photo, at the preview
+  size, and a change resumes from the nearest saved step before it
+  (`PreviewSession::render`, keyed by each node's prefix hash). So only
+  the steps from the changed one onward re-run. A split with all its
+  lanes is one step: changing one tool in one lane re-renders every lane
+  of that split and any split nested in it. Every preview ends with a
+  fit, a JPEG encode and a send. Full-size renders, exports and
+  thumbnails run the whole chain from the start each time; only the
+  finished full-size picture is kept, per revision. The tools are OpenCV
+  on float pixels on the CPU, with no GPU path.
+
+  **What the measurements are for.** They are developer instrumentation,
+  not a per-photo feature: a timer around each stage of a render, read
+  over a few representative chains and photos. They pick which step
+  below to build first, set a target (a slider feels live at about 30 ms
+  a tick and is usable to about 100 ms), prove a change worked on the
+  same chains before and after, guard against later regressions, and
+  say whether the GPU work is needed at all. They also answer EXPORT-2
+  (is export time render, AI finishing or file writing).
+
+  **Hardware.** Absolute times differ per machine; which stages dominate
+  mostly does not, and each before/after comparison is run on one
+  machine. Targets are checked on the floor machines (an M3, an RTX 4070
+  class PC). The benchmark ships as a command that runs on built-in
+  synthetic pictures and chains, so anyone can produce the table on
+  their own hardware.
+
+  **Measuring and adapting share the timers.** The same per-stage timers
+  serve two readers: we read them to decide what to optimise, and the
+  app reads them while running to keep a drag responsive on any machine
+  (step 6). Adapting at run time needs no per-machine setup, but it only
+  chooses among what exists and trades sharpness for speed, so it does
+  not replace steps 2 to 5; it needs smoothing so the size does not
+  flicker between ticks.
+
+  1. **Measure.** Per-stage timers in the preview and export paths
+     (base load and scale, cache lookup, each node, each lane's steps,
+     mask and merge, fit, encode), returned with a preview and logged;
+     a benchmark command over synthetic pictures and chains; a baseline
+     table on this Mac from copies of real photos.
+  2. **Cache inside splits.** Keep each lane's rendered result and its
+     mask coverage, keyed by the lane's own content and the split's
+     input, so a change in one lane redoes that lane and the merges
+     after it. Nested splits get the same treatment.
+  3. **Fuse colour-only steps.** A run of consecutive per-pixel tools
+     (exposure, contrast, saturation, curves, grade and the like)
+     becomes one pass, or one 3D lookup table, instead of a pass over
+     the picture each. Needs each tool to declare itself point-wise.
+  4. **A cheaper round trip.** The JPEG encode on the server and decode
+     in the app on every tick is fixed overhead: a faster encoding for
+     the local case, or shared memory.
+  5. **A lighter cache.** Each saved step is a full float picture (about
+     50 MB at preview size), copied in and out. Half-float storage, or
+     saving every few steps, cuts memory traffic.
+  6. **Render only what is seen.** While dragging, render smaller and
+     refine on release, with the size adapted from the measured tick
+     time; when zoomed in, render the visible region.
+  7. **GPU.** Per-pixel tools and blurs on Metal, with an equivalent
+     elsewhere. The largest gain and the largest job; done last, and
+     only if the numbers after steps 2 to 6 still call for it. A
+     discrete card pays to copy pixels to and from it, so this needs
+     numbers from both floor machines.
 - **AUDIT-1 — audit trail.** *First part built 2026-12-26, not yet run in
   the app.* A table `audit_events` (event, file, path before, a JSON
   detail, who asked, when) that is only ever added to; `AuditOps` writes
