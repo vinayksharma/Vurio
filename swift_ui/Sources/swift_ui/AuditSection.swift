@@ -150,6 +150,20 @@ struct AuditLine: Equatable {
         }
     }
 
+    /// Who asked, for the list. The trail keeps the client's address as
+    /// the server saw it; the app on this Mac reaches its server over a
+    /// local socket, whose "address" is a run of escaped zero bytes, so
+    /// that and the loopback addresses read "this Mac". Anything else is
+    /// shown as it is. (What an actor should be is still to be decided.)
+    static func actorLabel(_ actor: String) -> String {
+        if actor.isEmpty { return "" }
+        if actor.hasPrefix("unix") || actor.hasPrefix("ipv4:127.") || actor.hasPrefix("ipv6:[::1]")
+            || actor.hasPrefix("ipv6:%5B::1%5D") {
+            return "this Mac"
+        }
+        return actor
+    }
+
     /// The server's time (UTC, "YYYY-MM-DDTHH:MM:SSZ"; the database's own
     /// "YYYY-MM-DD HH:MM:SS" is read too) as a date; nil when it is
     /// something else.
@@ -385,7 +399,7 @@ private struct AuditRow: View {
             }
             Spacer(minLength: 8)
             if !event.actor.isEmpty {
-                Text(event.actor)
+                Text(AuditLine.actorLabel(event.actor))
                     .font(.caption)
                     .foregroundColor(Theme.textSecondary)
                     .lineLimit(1)

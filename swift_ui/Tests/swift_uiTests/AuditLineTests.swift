@@ -62,6 +62,14 @@ import Testing
     #expect(AuditLine.kindLabel("edit") == "Edits")
 }
 
+@Test func theAppOnThisMacIsNotShownAsARunOfZeroBytes() {
+    #expect(AuditLine.actorLabel("unix-abstract:%00%00%00%00") == "this Mac")
+    #expect(AuditLine.actorLabel("unix:/tmp/x.sock") == "this Mac")
+    #expect(AuditLine.actorLabel("ipv4:127.0.0.1:51234") == "this Mac")
+    #expect(AuditLine.actorLabel("ipv4:192.168.1.20:51234") == "ipv4:192.168.1.20:51234")
+    #expect(AuditLine.actorLabel("") == "")
+}
+
 @Test func theServersTimeIsUTC() {
     let date = AuditLine.date("2026-12-27T14:05:09Z")
     #expect(date != nil)
