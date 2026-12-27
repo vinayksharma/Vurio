@@ -200,6 +200,12 @@ row of the run is merged; a session started by the hourly job reads
 this and ends. What the run left open is in each entry's "Open" lines
 and under API-FIX-1.
 
+**2026-12-27, end: the hourly job is removed** at the owner's word (the
+launch agent `com.vurio.unattended-run` and `~/.vurio-run/hourly.sh`;
+its logs stay in `~/.vurio-run/logs`). Rule 7's "a job on this Mac
+starts a session every hour" no longer holds: a new run needs the job
+installed again, or a session started by hand.
+
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
 | 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
