@@ -71,6 +71,10 @@ namespace MediaDedup::Adjustments
         int height = 0;
         bool exif_copied = false;
         std::string warning; // why EXIF was not copied, when it was not
+        // PIPE-OPT-1, step 1: where the export's time went: "decode", each
+        // node of the chain, "fit", "denoise", "upscale", "metadata",
+        // "encode", "write". Logged with the export.
+        RenderTimings timings;
         bool replaced = false; // an existing file of that name was replaced (overwrite)
     };
 

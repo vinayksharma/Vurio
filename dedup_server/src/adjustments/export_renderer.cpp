@@ -1,5 +1,8 @@
 // CHAIN-6 (docs/todo_tool_chain.md §8): export — see the header.
 #include "adjustments/export_renderer.hpp"
+#include <memory>
+#include <cmath>
+#include <chrono>
 #include "adjustments/export_models.hpp"
 #include "adjustments/chain_engine.hpp"
 
@@ -1066,24 +1069,33 @@ namespace MediaDedup::Adjustments
         try
         {
             // ---- render at native resolution
-            cv::Mat base = loader(request.file_path);
-            if (base.empty())
-                return finish(ExportResult::Outcome::Internal, "the source could not be decoded");
-            Frame frame = ChainEngine::fromBgr8(base);
-            base.release();
+            auto timings = std::make_shared<RenderTimings>();
+            Frame frame;
+            {
+                StageTimer timer(timings.get(), "decode");
+                cv::Mat base = loader(request.file_path);
+                if (base.empty())
+                    return finish(ExportResult::Outcome::Internal, "the source could not be decoded");
+                frame = ChainEngine::fromBgr8(base);
+            }
             RenderPlan::RenderOptions options;
             options.file_path = request.file_path;
             options.inline_masks = true; // an export waits for its masks
+            options.timings = timings;
             plan.render(frame, 0, nullptr, options);
             // CHAIN-7h: the long-side limit first, then denoise, then
             // upscale: the models only see the pixels that stay ("limit to
             // 2048 and ×2" gives 4096), and noise is removed before it
             // could be enlarged.
             if (request.max_side > 0)
+            {
+                StageTimer timer(timings.get(), "fit");
                 ChainEngine::fitFrame(frame, request.max_side);
+            }
             std::string ai_error;
             if (request.denoise > 0)
             {
+                StageTimer timer(timings.get(), "denoise");
                 auto progress = [&](int done, int total) {
                     if (done == total || done % 20 == 0)
                         log().information("AI denoise of %s: tile %d/%d", request.file_path, done, total);
@@ -1103,6 +1115,7 @@ namespace MediaDedup::Adjustments
                     if (done == total || done % 20 == 0)
                         log().information("AI upscale of %s: tile %d/%d", request.file_path, done, total);
                 };
+                StageTimer timer(timings.get(), "upscale");
                 if (!ExportModels::upscale(frame.pixels, &ai_error, progress))
                     return finish(ExportResult::Outcome::Internal, "AI upscale failed: " + ai_error);
             }
@@ -1111,9 +1124,12 @@ namespace MediaDedup::Adjustments
 
             // ---- metadata
             std::string note;
+            const auto metadata_from = std::chrono::steady_clock::now();
             std::vector<uint8_t> exif = ExifTransplant::fromSource(request.file_path, result.width, result.height,
                                                                    format == "jpeg" ? ExifTransplant::kMaxJpegApp1 : 0,
                                                                    &note);
+            timings->add("metadata",
+                         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - metadata_from).count());
             result.exif_copied = !exif.empty();
             result.warning = note;
             exif = ExifTransplant::withResolution(exif, request.dpi);
@@ -1130,11 +1146,18 @@ namespace MediaDedup::Adjustments
             const std::string &path = target.write;
 
             bool ok = false;
+            // Encoding and writing are one stage for TIFF (the writer
+            // does both) and two for the rest.
+            const auto encode_from = std::chrono::steady_clock::now();
+            auto since = [](std::chrono::steady_clock::time_point from) {
+                return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+            };
             if (format == "tiff")
             {
                 cv::Mat bgr16;
                 frame.pixels.convertTo(bgr16, CV_16UC3, 65535.0);
                 ok = ExifTransplant::writeTiff16(path, bgr16, exif, error, request.dpi);
+                timings->add("encode", since(encode_from));
             }
             else
             {
@@ -1156,11 +1179,15 @@ namespace MediaDedup::Adjustments
                     if (ok)
                         bytes = ExifTransplant::intoPng(ExifTransplant::pngDensity(std::move(bytes), request.dpi), exif);
                 }
+                timings->add("encode", since(encode_from));
                 if (ok)
                 {
+                    const auto write_from = std::chrono::steady_clock::now();
                     std::ofstream out(path, std::ios::binary | std::ios::trunc);
                     out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                    out.flush();
                     ok = out.good();
+                    timings->add("write", since(write_from));
                     if (!ok)
                         error = "writing the export failed";
                 }
@@ -1179,6 +1206,9 @@ namespace MediaDedup::Adjustments
             log().information("exported %s -> %s (%dx%d, %s%s%s)", request.file_path, target.final, result.width,
                               result.height, format, std::string(result.exif_copied ? ", EXIF copied" : ", no EXIF"),
                               std::string(result.replaced ? ", replacing the file that was there" : ""));
+            result.timings = *timings;
+            log().information("export of %s took %d ms: %s", request.file_path,
+                              static_cast<int>(std::lround(timings->total())), timings->summary());
             return finish(ExportResult::Outcome::Ok, "");
         }
         catch (const std::exception &e)

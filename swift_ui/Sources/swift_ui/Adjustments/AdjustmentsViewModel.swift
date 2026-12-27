@@ -2418,7 +2418,7 @@ final class AdjustmentsViewModel: ObservableObject {
             return
         }
         var req = PreviewFrameRequest(filePath: path, documentJSON: document.serialize(),
-                                      maxSide: isInteracting ? PreviewRenderer.dragMaxSide : PreviewRenderer.restMaxSide)
+                                      maxSide: isInteracting ? preview.dragMaxSide : PreviewRenderer.restMaxSide)
         if isCropEditing, let id = editingCropID { req.truncateAtNodeID = id }
         req.before = showBefore
         req.soloLaneID = soloLaneID ?? ""

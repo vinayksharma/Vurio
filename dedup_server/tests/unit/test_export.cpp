@@ -775,3 +775,27 @@ TEST_F(ExportTest, AiFinishingRefusesBadRequestsAndRunsWhenTheModelsArePresent)
     EXPECT_EQ(written.cols, up.width);
     ExportModels::unload();
 }
+
+// PIPE-OPT-1, step 1: an export says where its time went.
+TEST_F(ExportTest, AnExportIsTimedStageByStage)
+{
+    RenderPlan plan = monochromePlan();
+    ExportRequest r = request();
+    r.max_side = 64;
+    ExportResult out = Exporter::instance().run(r, plan);
+    ASSERT_EQ(out.outcome, ExportResult::Outcome::Ok) << out.error;
+    std::vector<std::string> names;
+    for (const auto &s : out.timings.stages)
+        if (s.depth == 0)
+            names.push_back(s.name);
+    auto at = [&](const std::string &name) { return std::find(names.begin(), names.end(), name) - names.begin(); };
+    const auto none = static_cast<std::ptrdiff_t>(names.size());
+    for (const char *stage : {"decode", "monochrome", "fit", "metadata", "encode", "write"})
+        EXPECT_LT(at(stage), none) << "no stage " << stage;
+    // In the order they happen.
+    EXPECT_LT(at("decode"), at("monochrome"));
+    EXPECT_LT(at("monochrome"), at("fit"));
+    EXPECT_LT(at("fit"), at("encode"));
+    EXPECT_LT(at("encode"), at("write"));
+    EXPECT_GT(out.timings.total(), 0.0);
+}

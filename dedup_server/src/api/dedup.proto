@@ -1420,6 +1420,21 @@ message PreviewFrame {
   repeated string pending_lane_ids = 11;
   // PIPE-OPT-1: set in place of `jpeg` when the request accepted it.
   SharedFrame shared = 12;
+  // PIPE-OPT-1: where `render_ms` went, in the order the stages ran.
+  repeated PreviewStage stages = 13;
+}
+
+// One timed stage of a preview render.
+message PreviewStage {
+  // "base", "resume@<from>/<nodes>", a tool's id, "split", "colour run
+  // x<n>", "store", "fit", "pack" or "encode"; inside a split "fork",
+  // "lane steps", "lane mask", "lane box", "lane merge".
+  string name = 1;
+  // Milliseconds.
+  float ms = 2;
+  // 0 for a stage of the render itself; 1 and deeper for the parts of a
+  // split, which are already counted in the split's own stage.
+  int32 depth = 3;
 }
 
 // PIPE-OPT-1: a frame as raw pixels in a POSIX shared memory object, for
