@@ -25,6 +25,7 @@ fileprivate struct _GeneratedWithProtocGenSwiftVersion: SwiftProtobuf.ProtobufAP
   typealias Version = _2
 }
 
+/// Asks for the pairing lock.
 struct Vurio_Dedup_SessionRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -38,6 +39,9 @@ struct Vurio_Dedup_SessionRequest: Sendable {
   init() {}
 }
 
+/// A sign that the pairing stands. The first is written as soon as the lock
+/// is taken, then one about every second until the client closes the stream
+/// or the server shuts down.
 struct Vurio_Dedup_SessionEvent: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -51,22 +55,30 @@ struct Vurio_Dedup_SessionEvent: Sendable {
   init() {}
 }
 
+/// The cookie and the client's build identity.
 struct Vurio_Dedup_HandshakeRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The server's startup cookie, as read from its cookie file. Compared in
+  /// full; a wrong or empty one is refused.
   var cookie: String = String()
 
-  /// VER-1: client build identity, checked by the server. Version and commit
-  /// must equal the server's for pairing to succeed; branch/dirty are logged
-  /// only.
+  /// The client's version, e.g. "1.4.0". Must equal the server's. Empty is
+  /// refused as a version mismatch.
   var clientVersion: String = String()
 
+  /// The commit the client was built from. Must equal the server's. Empty is
+  /// refused as a version mismatch.
   var clientCommit: String = String()
 
+  /// The branch the client was built from. Logged and quoted in the mismatch
+  /// message only; not checked.
   var clientBranch: String = String()
 
+  /// True when the client was built from a tree with uncommitted changes.
+  /// Logged only; not checked.
   var clientDirty: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -74,26 +86,43 @@ struct Vurio_Dedup_HandshakeRequest: Sendable {
   init() {}
 }
 
+/// The session token, or why pairing was refused.
 struct Vurio_Dedup_HandshakeResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True when the client is paired and `session_token` is set.
   var ok: Bool = false
 
+  /// The token to send in the "x-vurio-token" metadata header of every other
+  /// call. The same for the life of this server process. "" when `ok` is
+  /// false.
   var sessionToken: String = String()
 
+  /// Why pairing was refused; "" when `ok` is true. One of three, told apart
+  /// by
+  /// how the text starts: "Handshake failed: invalid pairing cookie";
+  /// "VERSION_MISMATCH: " followed by both builds; "BUSY: instance already
+  /// paired with " followed by the holder's `client_description`. Clients
+  /// match
+  /// on those prefixes.
   var errorMessage: String = String()
 
-  /// VER-1: server build identity. Filled whenever the cookie was valid
-  /// (success or version mismatch); left empty on cookie rejection so an
-  /// unpaired caller learns nothing about the build.
+  /// The server's version. Set whenever the cookie was valid, whether or not
+  /// pairing then succeeded; "" when the cookie was refused, so an unpaired
+  /// caller learns nothing about the build.
   var serverVersion: String = String()
 
+  /// The commit the server was built from. "" when the cookie was refused.
   var serverCommit: String = String()
 
+  /// The branch the server was built from. "" when the cookie was refused.
   var serverBranch: String = String()
 
+  /// True when the server was built from a tree with uncommitted changes.
+  /// False
+  /// when the cookie was refused.
   var serverDirty: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -101,12 +130,14 @@ struct Vurio_Dedup_HandshakeResponse: Sendable {
   init() {}
 }
 
+/// Asks for the settings.
 struct Vurio_Dedup_GetConfigRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// empty for all
+  /// Not read by the server: every setting is returned whatever is sent here.
+  /// Leave it empty.
   var key: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -114,11 +145,20 @@ struct Vurio_Dedup_GetConfigRequest: Sendable {
   init() {}
 }
 
+/// The settings.
 struct Vurio_Dedup_GetConfigResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// A JSON object with one member per setting, named by the setting's key
+  /// (e.g. "logging.level"). Each member is an object of four strings: `value`
+  /// (the value as text: "true" or "false", a whole number, a number with six
+  /// decimals, or the text itself), `description` (a line for the user),
+  /// `longDescription` (a paragraph; may be empty) and `options` (the values
+  /// the setting takes, separated by ", "; "" when it takes any). The set of
+  /// keys depends on the build. No published schema describes this text yet.
+  /// @json none
   var jsonPayload: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -126,13 +166,23 @@ struct Vurio_Dedup_GetConfigResponse: Sendable {
   init() {}
 }
 
+/// One setting to change.
 struct Vurio_Dedup_UpdateConfigRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The setting's key, as GetConfig names it. An unknown key is refused.
   var key: String = String()
 
+  /// The new value as plain text, not JSON, despite the field's name. A
+  /// true-or-false setting takes true, 1, yes, on, false, 0, no or off, in any
+  /// case; a whole number or number setting takes its digits with nothing
+  /// after
+  /// them; a text setting takes the text as it is, so quotation marks sent
+  /// here
+  /// become part of the value.
+  /// @text
   var valueJson: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -140,13 +190,19 @@ struct Vurio_Dedup_UpdateConfigRequest: Sendable {
   init() {}
 }
 
+/// What became of the change.
 struct Vurio_Dedup_UpdateConfigResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True when the value was set and the configuration saved.
   var success: Bool = false
 
+  /// "Failed to parse or set configuration value for key: " and the key when
+  /// the change was refused; "" otherwise. It does not say which of the
+  /// reasons
+  /// applied.
   var errorMessage: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -154,16 +210,21 @@ struct Vurio_Dedup_UpdateConfigResponse: Sendable {
   init() {}
 }
 
+/// The folder to register.
 struct Vurio_Dedup_RegisterLocationRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Absolute path of the folder. Empty is refused.
   var path: String = String()
 
-  /// ADJ-1: optional folder for the location's edit files (sidecars). Empty =
-  /// the location itself. Refused (success=false) when another location
-  /// already uses it or nests with it.
+  /// Folder for the location's edit files (sidecars). Empty: the location
+  /// itself. Refused (`success` false, nothing registered) when it is, holds
+  /// or
+  /// lies inside another location or another location's edits folder. Created
+  /// when it does not exist. Ignored while the server's edit store is not
+  /// running.
   var editsRoot: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -171,13 +232,18 @@ struct Vurio_Dedup_RegisterLocationRequest: Sendable {
   init() {}
 }
 
+/// What became of the registration.
 struct Vurio_Dedup_RegisterLocationResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True: the location is registered and its scan was started.
   var success: Bool = false
 
+  /// Why the request was refused; "" otherwise. Also set with `success` true
+  /// when the location was registered but `edits_root` could not be applied
+  /// (its volume is not mounted, or the folder is not writable).
   var errorMessage: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -185,15 +251,20 @@ struct Vurio_Dedup_RegisterLocationResponse: Sendable {
   init() {}
 }
 
+/// The location to remove.
 struct Vurio_Dedup_DeregisterLocationRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The location's path, as registered.
   var path: String = String()
 
-  /// ADJ-1: also unlink the location's sidecar files (the user's choice in
-  /// the confirmation; the edit rows always go with the registration).
+  /// True: the location's edit files (sidecars) are deleted from disk as well.
+  /// False: they are kept, and an edit still waiting to be written is written
+  /// first if its folder can be reached. The catalogue forgets the edits
+  /// either
+  /// way.
   var deleteAdjustmentFiles: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -201,16 +272,21 @@ struct Vurio_Dedup_DeregisterLocationRequest: Sendable {
   init() {}
 }
 
+/// What became of the removal.
 struct Vurio_Dedup_DeregisterLocationResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True: the location was registered and is now removed.
   var success: Bool = false
 
+  /// Why the location was not removed; "" otherwise.
   var errorMessage: String = String()
 
-  /// ADJ-1
+  /// Number of edit files deleted from disk. 0 unless
+  /// `delete_adjustment_files`
+  /// was set.
   var adjustmentFilesDeleted: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -218,13 +294,18 @@ struct Vurio_Dedup_DeregisterLocationResponse: Sendable {
   init() {}
 }
 
+/// A location and the path it has now.
 struct Vurio_Dedup_ChangePathRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The location's path, as registered. A trailing slash more or less is
+  /// accepted.
   var oldPath: String = String()
 
+  /// Absolute path of the folder that holds the location's files now. It must
+  /// exist and be a folder.
   var newPath: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -232,15 +313,23 @@ struct Vurio_Dedup_ChangePathRequest: Sendable {
   init() {}
 }
 
+/// What became of the path change.
 struct Vurio_Dedup_ChangePathResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True: every file of the location now has its path under `new_path` and
+  /// the
+  /// location is registered there. False with `files_updated` above 0: some
+  /// files were rewritten and some were not.
   var success: Bool = false
 
+  /// Why the request was refused, or how many files could not be rewritten; ""
+  /// otherwise.
   var errorMessage: String = String()
 
+  /// Number of files whose stored path was rewritten. 0 when refused.
   var filesUpdated: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -248,6 +337,7 @@ struct Vurio_Dedup_ChangePathResponse: Sendable {
   init() {}
 }
 
+/// A file of a disconnected location and where the user found it.
 struct Vurio_Dedup_LocateMissingFileRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -264,21 +354,29 @@ struct Vurio_Dedup_LocateMissingFileRequest: Sendable {
   init() {}
 }
 
+/// What became of the relink.
 struct Vurio_Dedup_LocateMissingFileResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True: at least one file of the location was relinked.
   var success: Bool = false
 
+  /// Why the request was refused; "" otherwise. May be set with `success` true
+  /// when some files could not be relinked.
   var errorMessage: String = String()
 
+  /// Number of files whose stored path was rewritten.
   var filesUpdated: Int32 = 0
 
-  /// old registered root
+  /// The location's root before the relink. "" when the request was refused
+  /// before the root was known.
   var oldPath: String = String()
 
-  /// newly remapped root
+  /// The root taken from `located_path`. "" when the request was refused
+  /// before
+  /// it was known. Set even when the relink itself was then refused.
   var newPath: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -286,6 +384,7 @@ struct Vurio_Dedup_LocateMissingFileResponse: Sendable {
   init() {}
 }
 
+/// Takes nothing.
 struct Vurio_Dedup_GetStatusRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -296,66 +395,87 @@ struct Vurio_Dedup_GetStatusRequest: Sendable {
   init() {}
 }
 
+/// The locations and the progress counts. Every count is of the open
+/// catalogue as a whole, not of one location.
 struct Vurio_Dedup_GetStatusResponse: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Path of every registered location, as registered. In no particular order;
+  /// the order may differ between calls.
   var registeredDirs: [String] {
     get {_storage._registeredDirs}
     set {_uniqueStorage()._registeredDirs = newValue}
   }
 
+  /// Files the scan has found.
   var scannedFilesCount: Int32 {
     get {_storage._scannedFilesCount}
     set {_uniqueStorage()._scannedFilesCount = newValue}
   }
 
+  /// Files whose analysis is finished: analysed with success, or left out on
+  /// purpose (an image below the smallest size the catalogue takes).
   var processedFilesCount: Int32 {
     get {_storage._processedFilesCount}
     set {_uniqueStorage()._processedFilesCount = newValue}
   }
 
+  /// Files whose analysis failed. Files that are queued, or were put off
+  /// because the server was busy, are not counted.
   var errorFilesCount: Int32 {
     get {_storage._errorFilesCount}
     set {_uniqueStorage()._errorFilesCount = newValue}
   }
 
+  /// Tasks running on the server's worker threads now.
   var threadCount: Int32 {
     get {_storage._threadCount}
     set {_uniqueStorage()._threadCount = newValue}
   }
 
+  /// The most tasks the server runs at once, as currently limited.
   var maxThreads: Int32 {
     get {_storage._maxThreads}
     set {_uniqueStorage()._maxThreads = newValue}
   }
 
+  /// Duplicate groups found.
   var duplicateGroupsCount: Int32 {
     get {_storage._duplicateGroupsCount}
     set {_uniqueStorage()._duplicateGroupsCount = newValue}
   }
 
+  /// The folders ejected files are moved to: up to three per location
+  /// (duplicates, failed files, ignored files). The list does not say which
+  /// location or kind a folder belongs to.
   var ejectedDirs: [String] {
     get {_storage._ejectedDirs}
     set {_uniqueStorage()._ejectedDirs = newValue}
   }
 
+  /// Files that are duplicates of another: the members of all groups, not
+  /// counting the one file each group keeps.
   var duplicateFilesCount: Int32 {
     get {_storage._duplicateFilesCount}
     set {_uniqueStorage()._duplicateFilesCount = newValue}
   }
 
+  /// Files that are to be compared for duplicates: the ones analysed with
+  /// success.
   var duplicateFindingTotal: Int32 {
     get {_storage._duplicateFindingTotal}
     set {_uniqueStorage()._duplicateFindingTotal = newValue}
   }
 
+  /// How many of `duplicate_finding_total` have been compared.
   var duplicateFindingCompleted: Int32 {
     get {_storage._duplicateFindingCompleted}
     set {_uniqueStorage()._duplicateFindingCompleted = newValue}
   }
 
+  /// True while the user has paused background processing.
   var isPaused: Bool {
     get {_storage._isPaused}
     set {_uniqueStorage()._isPaused = newValue}
@@ -370,6 +490,7 @@ struct Vurio_Dedup_GetStatusResponse: @unchecked Sendable {
     set {_uniqueStorage()._repairTotal = newValue}
   }
 
+  /// How many of `repair_total` are done. 0 when no repair is running.
   var repairCompleted: Int32 {
     get {_storage._repairCompleted}
     set {_uniqueStorage()._repairCompleted = newValue}
@@ -384,6 +505,8 @@ struct Vurio_Dedup_GetStatusResponse: @unchecked Sendable {
     set {_uniqueStorage()._faceScanTotal = newValue}
   }
 
+  /// How many of `face_scan_total` have been scanned for faces. 0 while face
+  /// scanning is switched off.
   var faceScanCompleted: Int32 {
     get {_storage._faceScanCompleted}
     set {_uniqueStorage()._faceScanCompleted = newValue}
@@ -403,48 +526,65 @@ struct Vurio_Dedup_GetStatusResponse: @unchecked Sendable {
   fileprivate var _storage = _StorageClass.defaultInstance
 }
 
+/// A face cluster: the faces the face scan takes to be one person.
 struct Vurio_Dedup_FaceClusterInfo: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The cluster's id. It ends when the cluster is merged away or dissolved.
   var id: Int32 = 0
 
-  /// empty = unnamed
+  /// The person's name; empty when the cluster is not named.
   var name: String = String()
 
+  /// How many faces are in the cluster.
   var faceCount: Int32 = 0
 
-  /// distinct photos
+  /// How many different photographs those faces are in.
   var fileCount: Int32 = 0
 
-  /// Cover face: crop the cover file's thumbnail with this normalized bbox
-  /// (top-left origin) client-side — no extra image RPC needed.
+  /// The photograph the cover face is in. The client crops it with the box
+  /// below. When the cover's photograph is no longer in the catalogue, the
+  /// best
+  /// face that still has one stands in. Empty when no face of the cluster has
+  /// a
+  /// photograph.
   var coverFilePath: String = String()
 
+  /// Left edge of the cover face's box, as a fraction of the photograph's
+  /// width
+  /// (0 to 1, from the left).
   var coverX: Double = 0
 
+  /// Top edge of the box, as a fraction of the photograph's height (0 to 1,
+  /// from the top).
   var coverY: Double = 0
 
+  /// Width of the box, as a fraction of the photograph's width.
   var coverW: Double = 0
 
+  /// Height of the box, as a fraction of the photograph's height.
   var coverH: Double = 0
 
+  /// The cluster is hidden from the list of people (SetFaceClusterHidden).
   var hidden: Bool = false
 
-  /// FACE-5: the person's alternative names ("mom", "ma"); search resolves
-  /// them like the canonical name (canonical wins on collision).
+  /// The person's other names ("mom", "ma"). Search finds the person by any of
+  /// them. Empty for an unnamed cluster.
   var aliases: [String] = []
 
-  /// FACE-6: the cover face was pinned by the user (survives automatic
-  /// quality-based re-election), and which face is the cover today — the
-  /// popup rings it so the user can see the current representative.
+  /// The cover was chosen by the user (SetFaceClusterCover) and is not
+  /// replaced
+  /// by a better face.
   var coverPinned: Bool = false
 
+  /// The face that is the cover now; 0 when the cluster has none.
   var coverFaceID: Int32 = 0
 
-  /// CHAIN-5: the person this cluster is named as (0 = unnamed); the
-  /// faces mask's `person_ids` picker uses it.
+  /// The person the cluster is named as; 0 when it is not named. The faces
+  /// mask
+  /// of an edit names people by this id.
   var personID: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -452,11 +592,13 @@ struct Vurio_Dedup_FaceClusterInfo: Sendable {
   init() {}
 }
 
+/// Which clusters to list.
 struct Vurio_Dedup_ListFaceClustersRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// List hidden clusters too.
   var includeHidden: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -464,12 +606,14 @@ struct Vurio_Dedup_ListFaceClustersRequest: Sendable {
   init() {}
 }
 
+/// The clusters.
 struct Vurio_Dedup_ListFaceClustersResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// size desc
+  /// Largest cluster first, then by id. Empty when the catalogue could not be
+  /// read.
   var clusters: [Vurio_Dedup_FaceClusterInfo] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -477,17 +621,22 @@ struct Vurio_Dedup_ListFaceClustersResponse: Sendable {
   init() {}
 }
 
+/// The name to give a cluster.
 struct Vurio_Dedup_NameFaceClusterRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The cluster.
   var clusterID: Int32 = 0
 
-  /// empty clears the name
+  /// The person's name. Empty clears the name; `aliases` is then ignored.
   var name: String = String()
 
-  /// FACE-5: replaces the person's alias set
+  /// The person's other names. They replace the ones stored: an empty list
+  /// removes them all. A name another person already has is left out without
+  /// an
+  /// error.
   var aliases: [String] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -495,13 +644,17 @@ struct Vurio_Dedup_NameFaceClusterRequest: Sendable {
   init() {}
 }
 
+/// The clusters to merge into one.
 struct Vurio_Dedup_MergeFaceClustersRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The cluster that stays.
   var targetID: Int32 = 0
 
+  /// The clusters whose faces move into the target. Ids that name no cluster
+  /// are ignored; at least one must exist.
   var sourceIds: [Int32] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -509,13 +662,16 @@ struct Vurio_Dedup_MergeFaceClustersRequest: Sendable {
   init() {}
 }
 
+/// A cluster to hide or show.
 struct Vurio_Dedup_SetFaceClusterHiddenRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The cluster.
   var clusterID: Int32 = 0
 
+  /// True hides it, false shows it again.
   var hidden: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -523,18 +679,23 @@ struct Vurio_Dedup_SetFaceClusterHiddenRequest: Sendable {
   init() {}
 }
 
+/// Whether a change to the people was made.
 struct Vurio_Dedup_FaceClusterActionResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// False when the change was refused or could not be saved.
   var success: Bool = false
 
+  /// Why, in a short English sentence, when success is false; empty otherwise.
   var errorMessage: String = String()
 
-  /// FACE-8: faces detached back to the unclustered pool by the merge-time
-  /// purge filter (0 when purging is disabled or nothing fell below the
-  /// cutoff). The client surfaces the count so members don't silently vanish.
+  /// How many faces a merge set loose because they fit the merged cluster
+  /// worse
+  /// than the setting media.face.mergePurgeCutoff allows. Set by
+  /// NameFaceCluster and MergeFaceClusters only. 0 when nothing fell below it
+  /// or the setting is 0.
   var purgedFaces: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -542,33 +703,44 @@ struct Vurio_Dedup_FaceClusterActionResponse: Sendable {
   init() {}
 }
 
-/// FACE-3b: the cluster's individual faces, for the review grid.
+/// One face of a cluster.
 struct Vurio_Dedup_ClusterFaceInfo: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The face's id.
   var faceID: Int32 = 0
 
-  /// crop the thumbnail with the bbox client-side
+  /// The photograph the face is in; empty when it is no longer in the
+  /// catalogue. The client crops it with the box below.
   var filePath: String = String()
 
+  /// Left edge of the face's box, as a fraction of the photograph's width (0
+  /// to
+  /// 1, from the left).
   var x: Double = 0
 
+  /// Top edge of the box, as a fraction of the photograph's height (0 to 1,
+  /// from the top).
   var y: Double = 0
 
+  /// Width of the box, as a fraction of the photograph's width.
   var w: Double = 0
 
+  /// Height of the box, as a fraction of the photograph's height.
   var h: Double = 0
 
+  /// How good the face is for recognition; higher is better.
   var quality: Double = 0
 
-  /// FACE-7d: the face's score against its own cluster (best of centroid and
-  /// exemplars, the exemplar set excluding the face itself). `suspect` marks
-  /// it for review in the popup — surfaced, never auto-removed; the pinned
-  /// cover is never suspect.
+  /// How well the face matches the rest of its cluster: a cosine similarity, 1
+  /// is a perfect match.
   var fit: Double = 0
 
+  /// The fit is below the setting media.face.mergePurgeCutoff: the face may be
+  /// someone else. It is only marked for the user to look at; nothing removes
+  /// it. The pinned cover is never suspect.
   var suspect: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -576,15 +748,19 @@ struct Vurio_Dedup_ClusterFaceInfo: Sendable {
   init() {}
 }
 
+/// A page of one cluster's faces.
 struct Vurio_Dedup_ListClusterFacesRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The cluster.
   var clusterID: Int32 = 0
 
+  /// How many faces to skip.
   var offset: Int32 = 0
 
+  /// The most faces to return. 0 or less means 200.
   var limit: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -592,14 +768,16 @@ struct Vurio_Dedup_ListClusterFacesRequest: Sendable {
   init() {}
 }
 
+/// The faces of the page.
 struct Vurio_Dedup_ListClusterFacesResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// quality desc
+  /// Best quality first. Empty for a cluster that does not exist.
   var faces: [Vurio_Dedup_ClusterFaceInfo] = []
 
+  /// How many faces the cluster has in all.
   var total: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -607,14 +785,13 @@ struct Vurio_Dedup_ListClusterFacesResponse: Sendable {
   init() {}
 }
 
-/// "Not this person": detach the face from its cluster, record a
-/// cannot-link so re-clustering never re-joins it (the constraint follows
-/// merges), and let the sweep's catch-up re-adopt the face elsewhere.
+/// The face to take out of its cluster.
 struct Vurio_Dedup_RemoveFaceFromClusterRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The face, a ClusterFaceInfo.face_id.
   var faceID: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -622,15 +799,13 @@ struct Vurio_Dedup_RemoveFaceFromClusterRequest: Sendable {
   init() {}
 }
 
-/// FACE-7e "Regroup faces": dissolve the cluster — detach its faces
-/// (embeddings kept), delete the cluster/exemplars/pin, orphan-clean the
-/// person + aliases, drop cannot-links against it. The sweep's catch-up
-/// regroups the loose faces within a few ticks under current match rules.
+/// The cluster to dissolve.
 struct Vurio_Dedup_DissolveFaceClusterRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The cluster.
   var clusterID: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -638,16 +813,16 @@ struct Vurio_Dedup_DissolveFaceClusterRequest: Sendable {
   init() {}
 }
 
-/// FACE-6: pin a specific face as the cluster's representative (cover) face.
-/// A pinned cover survives automatic quality-based re-election permanently;
-/// it unpins only when that face leaves the cluster.
+/// The face to pin as a cluster's cover.
 struct Vurio_Dedup_SetFaceClusterCoverRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The cluster.
   var clusterID: Int32 = 0
 
+  /// The face. It must be in the cluster.
   var faceID: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -655,11 +830,14 @@ struct Vurio_Dedup_SetFaceClusterCoverRequest: Sendable {
   init() {}
 }
 
+/// The group to look up.
 struct Vurio_Dedup_GetGroupIndexRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The group's id, a DuplicateGroup.group_id. Text that is not a number
+  /// answers found false.
   var groupID: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -667,15 +845,19 @@ struct Vurio_Dedup_GetGroupIndexRequest: Sendable {
   init() {}
 }
 
+/// Where the group is in the list.
 struct Vurio_Dedup_GetGroupIndexResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// false when the group no longer exists
+  /// False when the group no longer exists; `index` is then 0.
   var found: Bool = false
 
-  /// 0-based row index in GetDuplicateGroups order
+  /// The group's row, counted from 0, in GetDuplicateGroups order: the
+  /// `offset`
+  /// that makes it the first group of a page. Groups with fewer than two
+  /// members are counted.
   var index: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -683,14 +865,15 @@ struct Vurio_Dedup_GetGroupIndexResponse: Sendable {
   init() {}
 }
 
+/// How close to its representative a member must be to be listed.
 struct Vurio_Dedup_GetEligibleDuplicatePathsRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// Max distance (1 - similarity_score) for a non-representative, not-yet-
-  /// ejected member to count as eligible; members with score <= 0 are treated
-  /// as distance 0 (exact duplicates). Mirrors the client-side slider rule.
+  /// The largest distance from the representative that is still listed, where
+  /// distance is 1 minus DuplicateFile.similarity_score. 0 lists exact
+  /// duplicates only. A member with a score of 0 or less counts as distance 0.
   var tightness: Double = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -698,13 +881,14 @@ struct Vurio_Dedup_GetEligibleDuplicatePathsRequest: Sendable {
   init() {}
 }
 
+/// A list of file paths.
 struct Vurio_Dedup_DuplicatePathsResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// Newest group first, best match first within a group — the same order the
-  /// BINNED view displays, so chunked progress walks the list top-down.
+  /// Absolute paths. Newest group first, and within a group the best match
+  /// first: the order the duplicate list shows them.
   var filePaths: [String] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -712,13 +896,16 @@ struct Vurio_Dedup_DuplicatePathsResponse: Sendable {
   init() {}
 }
 
+/// A page of duplicate groups.
 struct Vurio_Dedup_GetGroupsRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The most groups to return. 0 or less means 100.
   var limit: Int32 = 0
 
+  /// How many groups to skip. Below 0 means 0.
   var offset: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -726,48 +913,61 @@ struct Vurio_Dedup_GetGroupsRequest: Sendable {
   init() {}
 }
 
+/// A photograph as a member of a duplicate group.
 struct Vurio_Dedup_DuplicateFile: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The file's id in the catalogue, a whole number as text.
   var id: String = String()
 
+  /// The file's absolute path. For an ejected file, its place in the eject
+  /// folder.
   var filePath: String = String()
 
+  /// The file's size in bytes.
   var sizeBytes: Int64 = 0
 
+  /// Never filled: always empty. Use display_width and display_height.
   var resolution: String = String()
 
+  /// The member the group is shown by and the others are compared with. One
+  /// per
+  /// group.
   var isRepresentative: Bool = false
 
+  /// How alike the file and the representative are, 0 to 1. 1 for the
+  /// representative itself.
   var similarityScore: Double = 0
 
+  /// The file lies in an eject folder.
   var isEjected: Bool = false
 
+  /// The thumbnail file to use for a 256-pixel tile, a path on the server's
+  /// machine. Empty when no thumbnail has been made yet.
   var cachedThumbnailPath: String = String()
 
-  /// false when the volume this file lives on is disconnected
+  /// False when the volume the file is on is disconnected.
   var isAvailable: Bool = false
 
-  /// THUMB-1: the image's DISPLAY geometry — the dimensions it will have once
-  /// rendered. Today that is the source's auto-oriented size; once the
-  /// non-destructive edit pipeline lands it is that size with the user's
-  /// crop/rotate chain applied (docs/todo_aspect_ratio_thumbnails.md §3.1).
-  /// 0 when unknown — the client falls back to a square tile.
+  /// The width in pixels the photograph is shown at: turned upright, with the
+  /// crop and rotation of its edit applied. 0 when not known; the client then
+  /// draws a square tile.
   var displayWidth: Int32 = 0
 
+  /// The height in pixels, as display_width.
   var displayHeight: Int32 = 0
 
-  /// STRIP-2: every cached thumbnail bucket that exists for this file, so the
-  /// client can pick the smallest one that covers its current tile size and
-  /// decode it straight from disk. cached_thumbnail_path stays as the
-  /// best fit for the 256 bucket (older clients).
+  /// Every thumbnail file that exists for the file at its current revision, so
+  /// the client can take the smallest one that covers its tile. Empty when
+  /// none
+  /// has been made yet.
   var cachedThumbnails: [Vurio_Dedup_CachedThumbnail] = []
 
-  /// ADJ-1: the file's render revision (0 = no edits). Part of every
-  /// thumbnail cache key on the client; display_width/height above are the
-  /// post-edit geometry.
+  /// The revision of the file's edit; 0 when it has no edit. It changes with
+  /// every saved edit, so a client keeps it in the key of whatever it caches
+  /// for the file.
   var renderRevision: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -775,15 +975,16 @@ struct Vurio_Dedup_DuplicateFile: Sendable {
   init() {}
 }
 
-/// STRIP-2: one on-disk thumbnail asset of a file: its pixel bucket (128,
-/// 256, 512, 1024) and server-local path.
+/// One thumbnail file of a photograph.
 struct Vurio_Dedup_CachedThumbnail: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The thumbnail file, a path on the server's machine.
   var path: String = String()
 
+  /// The thumbnail's size class in pixels: 128, 256, 512 or 1024.
   var size: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -791,13 +992,17 @@ struct Vurio_Dedup_CachedThumbnail: Sendable {
   init() {}
 }
 
+/// A set of photographs the duplicate finder takes to be the same picture.
 struct Vurio_Dedup_DuplicateGroup: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The group's id, a whole number as text. A rebuild of the groups keeps the
+  /// id of a group whose representative is still in it.
   var groupID: String = String()
 
+  /// The members, most alike first; the representative leads.
   var files: [Vurio_Dedup_DuplicateFile] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -805,13 +1010,17 @@ struct Vurio_Dedup_DuplicateGroup: Sendable {
   init() {}
 }
 
+/// A page of duplicate groups.
 struct Vurio_Dedup_GetGroupsResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The groups of the page that have two or more members.
   var groups: [Vurio_Dedup_DuplicateGroup] = []
 
+  /// How many groups there are in all, those with fewer than two members
+  /// included. `offset` runs over this count.
   var totalGroups: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -819,41 +1028,49 @@ struct Vurio_Dedup_GetGroupsResponse: Sendable {
   init() {}
 }
 
+/// A page of the day view, with an optional search and people filter.
 struct Vurio_Dedup_GetDayGroupsRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// days per page
+  /// The most days to return. 0 or less means 30.
   var limit: Int32 = 0
 
-  /// day offset (0 = newest day)
+  /// How many days to skip, counted from the newest. Below 0 means 0.
   var offset: Int32 = 0
 
-  /// max files returned per day (0 = all files)
+  /// The most photographs to return for each day; the rest come from
+  /// GetDayFiles. 0 or less returns them all.
   var filesPerDay: Int32 = 0
 
-  /// Semantic text filter (CLIP text->image search). Empty = no filter.
-  /// When set, days/files are restricted to the ranked matches; each matched
-  /// file appears on its own capture day (group anchoring is bypassed).
+  /// What to search for, in the user's words ("beach at sunset", "iso 100 last
+  /// summer", a person's name). Empty means no search. The server splits it
+  /// into a part matched against what the pictures show and facts matched
+  /// against EXIF data, places and people. With a query, only the matches are
+  /// listed, each on its own capture day.
   var searchQuery: String = String()
 
-  /// The ai/xf toggles: select which PIPELINE answers the query. Only-ai
-  /// re-runs it as pure CLIP over the parsed semantic part (facts ignored);
-  /// only-xf as the fact algebra alone (no facts parsed => empty result).
-  /// Both true — or both false, from an older client — is the hybrid
-  /// default.
+  /// Let the query be answered by what the pictures show. The three
+  /// search_include_ fields choose which parts of the search run: one switched
+  /// off is left out of the query, which then runs on the others alone. All
+  /// three false means all three on.
   var searchIncludeAi: Bool = false
 
+  /// Let the query be answered by EXIF facts: camera, ISO, aperture, date,
+  /// place. See search_include_ai.
   var searchIncludeExif: Bool = false
 
-  /// FACE-3: restrict the day view to one face cluster's photos (the People
-  /// tab drill-down). 0 = no filter. Combines with search_query by
-  /// intersection when both are set.
+  /// Lists only the photographs with a face of this cluster (a
+  /// FaceClusterInfo.id). 0 means no filter. With a query as well, a
+  /// photograph
+  /// must satisfy both. Like a query, it lists each match on its own day and
+  /// nothing is folded.
   var filterClusterID: Int32 = 0
 
-  /// Third route beside ai/xf: face facts (person names, face counts).
-  /// All three false, from an older client, is the everything-on default.
+  /// Let the query be answered by face facts: people's names and how many
+  /// faces
+  /// a photograph has. See search_include_ai.
   var searchIncludeFace: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -861,37 +1078,48 @@ struct Vurio_Dedup_GetDayGroupsRequest: Sendable {
   init() {}
 }
 
+/// A photograph in the day view.
 struct Vurio_Dedup_DayFile: @unchecked Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The file's id in the catalogue, a whole number as text.
   var id: String {
     get {_storage._id}
     set {_uniqueStorage()._id = newValue}
   }
 
+  /// The file's absolute path. For an ejected file, its place in the eject
+  /// folder.
   var filePath: String {
     get {_storage._filePath}
     set {_uniqueStorage()._filePath = newValue}
   }
 
-  /// normalized "YYYY-MM-DD HH:MM:SS"
+  /// The file's own capture time, "YYYY-MM-DD HH:MM:SS", with no time zone:
+  /// the
+  /// EXIF date and time, else the file's modification time, else the time it
+  /// was scanned.
   var takenTime: String {
     get {_storage._takenTime}
     set {_uniqueStorage()._takenTime = newValue}
   }
 
+  /// The file's size in bytes; 0 when not known.
   var sizeBytes: Int64 {
     get {_storage._sizeBytes}
     set {_uniqueStorage()._sizeBytes = newValue}
   }
 
+  /// The thumbnail file to use for a 256-pixel tile, a path on the server's
+  /// machine. Empty when none has been made yet.
   var cachedThumbnailPath: String {
     get {_storage._cachedThumbnailPath}
     set {_uniqueStorage()._cachedThumbnailPath = newValue}
   }
 
+  /// The file lies in an eject folder.
   var isEjected: Bool {
     get {_storage._isEjected}
     set {_uniqueStorage()._isEjected = newValue}
@@ -903,54 +1131,62 @@ struct Vurio_Dedup_DayFile: @unchecked Sendable {
     set {_uniqueStorage()._isAvailable = newValue}
   }
 
-  /// duplicate group id; empty when the file is unique
+  /// The duplicate group the file is in, a DuplicateGroup.group_id; empty when
+  /// it is in none.
   var groupID: String {
     get {_storage._groupID}
     set {_uniqueStorage()._groupID = newValue}
   }
 
+  /// The file is its group's representative. False when it is in no group.
   var isRepresentative: Bool {
     get {_storage._isRepresentative}
     set {_uniqueStorage()._isRepresentative = newValue}
   }
 
+  /// How alike the file and its group's representative are, 0 to 1; 0 when it
+  /// is in no group.
   var similarityScore: Double {
     get {_storage._similarityScore}
     set {_uniqueStorage()._similarityScore = newValue}
   }
 
-  /// THUMB-1, see DuplicateFile
+  /// The width in pixels the photograph is shown at; see
+  /// DuplicateFile.display_width. 0 when not known.
   var displayWidth: Int32 {
     get {_storage._displayWidth}
     set {_uniqueStorage()._displayWidth = newValue}
   }
 
+  /// The height in pixels, as display_width.
   var displayHeight: Int32 {
     get {_storage._displayHeight}
     set {_uniqueStorage()._displayHeight = newValue}
   }
 
-  /// How the active search_query admitted THIS file (all false when no
-  /// search is active): matched_ai = CLIP ranked it for the semantic text;
-  /// matched_exif = it satisfied the parsed EXIF constraints; matched_face =
-  /// it satisfied the parsed face facts (person names, face counts). Results
-  /// are a union of the routes, so any combination can appear.
+  /// The query matched what the picture shows. The three matched_ fields say
+  /// which parts of the search let this file in; more than one can be true.
+  /// All
+  /// false when there is no query, also when only filter_cluster_id is set.
   var matchedAi: Bool {
     get {_storage._matchedAi}
     set {_uniqueStorage()._matchedAi = newValue}
   }
 
+  /// The file satisfied the query's EXIF facts. See matched_ai.
   var matchedExif: Bool {
     get {_storage._matchedExif}
     set {_uniqueStorage()._matchedExif = newValue}
   }
 
+  /// The file satisfied the query's face facts. See matched_ai.
   var matchedFace: Bool {
     get {_storage._matchedFace}
     set {_uniqueStorage()._matchedFace = newValue}
   }
 
-  /// STRIP-2, see DuplicateFile
+  /// Every thumbnail file that exists for the file; see
+  /// DuplicateFile.cached_thumbnails.
   var cachedThumbnails: [Vurio_Dedup_CachedThumbnail] {
     get {_storage._cachedThumbnails}
     set {_uniqueStorage()._cachedThumbnails = newValue}
@@ -964,15 +1200,18 @@ struct Vurio_Dedup_DayFile: @unchecked Sendable {
     set {_uniqueStorage()._placeLabel = newValue}
   }
 
-  /// ADJ-1, see DuplicateFile
+  /// The revision of the file's edit, 0 when it has none; see
+  /// DuplicateFile.render_revision.
   var renderRevision: Int32 {
     get {_storage._renderRevision}
     set {_uniqueStorage()._renderRevision = newValue}
   }
 
-  /// EJECT-FOLD-1: ejected longer ago than EjectSettings allows. The client
-  /// does not show this file on its own; it is one of the day's
-  /// DayGroup.folded_ejected. Never set while a search is active.
+  /// The file is ejected and folded: by hand (SetDayEjectFold), or because it
+  /// was ejected longer ago than EjectSettings allows. The client does not
+  /// show
+  /// it on its own; it is one of the day's DayGroup.folded_ejected. Never set
+  /// while a search or a people filter is active.
   var ejectedFolded: Bool {
     get {_storage._ejectedFolded}
     set {_uniqueStorage()._ejectedFolded = newValue}
@@ -985,28 +1224,34 @@ struct Vurio_Dedup_DayFile: @unchecked Sendable {
   fileprivate var _storage = _StorageClass.defaultInstance
 }
 
+/// One day of the day view.
 struct Vurio_Dedup_DayGroup: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// "YYYY-MM-DD"
+  /// The day, "YYYY-MM-DD".
   var day: String = String()
 
-  /// ascending taken_time; may be a prefix when
+  /// The day's photographs, earliest first. A duplicate group stands at its
+  /// representative's time: the representative, then the other members, most
+  /// alike first. With a search, each match stands at its own time. Only the
+  /// first files_per_day of them when that is set.
   var files: [Vurio_Dedup_DayFile] = []
 
-  /// GetDayGroupsRequest.files_per_day is set
+  /// How many photographs the day has in all, folded ones included; with a
+  /// search, how many match.
   var totalFiles: Int32 = 0
 
-  /// EJECT-FOLD-1: how many of total_files are folded ejected photos, over
-  /// the whole day and not only the files returned. 0 while a search is
+  /// How many of total_files are folded ejected photographs, over the whole
+  /// day
+  /// and not only the files returned. 0 while a search or a people filter is
   /// active.
   var foldedEjected: Int32 = 0
 
-  /// EJECT-FOLD-2: how many of total_files are ejected photos still shown
-  /// on their own (the ones SetDayEjectFold would fold), over the whole day.
-  /// 0 while a search is active.
+  /// How many of total_files are ejected photographs still shown on their own
+  /// (the ones SetDayEjectFold would fold), over the whole day. 0 while a
+  /// search or a people filter is active.
   var unfoldedEjected: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1014,17 +1259,20 @@ struct Vurio_Dedup_DayGroup: Sendable {
   init() {}
 }
 
-/// EJECT-FOLD-1: when an ejected photo is folded into its day's single
-/// restore tile. Stored in the catalogue.
+/// When an ejected photograph is folded into its day's single restore tile.
+/// Stored in the catalogue.
 struct Vurio_Dedup_EjectSettings: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// Off: an ejected photo is always shown on its own.
+  /// Fold ejected photographs by themselves once fold_after_hours have passed.
+  /// Off: an ejected photograph is shown on its own until it is folded by
+  /// hand.
   var fold: Bool = false
 
-  /// How long after its eject a photo is folded, in hours. 0: at once.
+  /// How long after its eject, or after it was last unfolded by hand, a
+  /// photograph is folded, in hours. 0: at once. 0 to 87600.
   var foldAfterHours: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1032,12 +1280,13 @@ struct Vurio_Dedup_EjectSettings: Sendable {
   init() {}
 }
 
+/// The day whose folded ejected photographs to restore.
 struct Vurio_Dedup_RestoreDayEjectedRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// "YYYY-MM-DD", a DayGroup.day
+  /// The day, "YYYY-MM-DD", a DayGroup.day.
   var day: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1045,13 +1294,13 @@ struct Vurio_Dedup_RestoreDayEjectedRequest: Sendable {
   init() {}
 }
 
-/// EJECT-FOLD-2: fold or unfold the ejected photos of one day by hand.
+/// A day whose ejected photographs to fold or unfold by hand.
 struct Vurio_Dedup_SetDayEjectFoldRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// "YYYY-MM-DD", a DayGroup.day
+  /// The day, "YYYY-MM-DD", a DayGroup.day.
   var day: String = String()
 
   /// True: every ejected photo of the day still shown on its own is folded
@@ -1067,6 +1316,7 @@ struct Vurio_Dedup_SetDayEjectFoldRequest: Sendable {
   init() {}
 }
 
+/// What a fold or unfold changed.
 struct Vurio_Dedup_SetDayEjectFoldResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1076,10 +1326,12 @@ struct Vurio_Dedup_SetDayEjectFoldResponse: Sendable {
   /// fold or unfold.
   var changed: Int32 = 0
 
-  /// The day's counts after the change, as DayGroup carries them outside a
-  /// search.
+  /// The day's folded ejected photographs after the change, as
+  /// DayGroup.folded_ejected outside a search.
   var foldedEjected: Int32 = 0
 
+  /// The day's ejected photographs still shown on their own after the change,
+  /// as DayGroup.unfolded_ejected outside a search.
   var unfoldedEjected: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1087,43 +1339,49 @@ struct Vurio_Dedup_SetDayEjectFoldResponse: Sendable {
   init() {}
 }
 
+/// A page of the day view and what the search did.
 struct Vurio_Dedup_GetDayGroupsResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The days of the page, newest first. Empty when a search matched nothing.
   var days: [Vurio_Dedup_DayGroup] = []
 
+  /// How many days there are in all; with a search, how many have a match.
   var totalDays: Int32 = 0
 
-  /// Which routes of the hybrid search RAN for the active query (all false
-  /// when no query): search_used_ai = the CLIP semantic half succeeded;
-  /// search_used_exif = EXIF constraints were parsed and evaluated;
-  /// search_used_face = face facts (person names, face counts) were parsed
-  /// and evaluated. Per-file attribution lives on DayFile.matched_*.
+  /// The query was matched against what the pictures show. The three
+  /// search_used_ fields say which parts of the search ran for the query; all
+  /// false when there is no query. Which part let a file in is on
+  /// DayFile.matched_ai and its neighbours.
   var searchUsedAi: Bool = false
 
+  /// EXIF facts were found in the query and applied. See search_used_ai.
   var searchUsedExif: Bool = false
 
+  /// Face facts (people's names, face counts) were found in the query and
+  /// applied. See search_used_ai.
   var searchUsedFace: Bool = false
 
-  /// True when the query was answered by the fallback pattern parser even
-  /// though the LLM structurer was expected to run (model failed, stalled,
-  /// or its output was fully rejected). Fact semantics may be simplified —
-  /// e.g. camera MODEL names are only understood by the LLM path. Lets the
-  /// client show "simplified query parsing" instead of degrading silently.
+  /// The query was read by the simple pattern reader although the language
+  /// model was meant to read it (it failed, took too long, or its answer was
+  /// refused). Facts may be understood more coarsely: camera model names, for
+  /// one, are only understood by the model. The client can say so.
   var searchParseDegraded: Bool = false
 
-  /// How many files of the active query's result set each route admitted
-  /// (0 when no query, and after filter_cluster_id has been intersected in,
-  /// so they always describe the set the day list is actually showing). The
-  /// routes overlap — a file matched by both ai and xf counts in both — so
-  /// these do not sum to the total. Drives the per-route counts on the
-  /// ai/xf/fc chips.
+  /// How many of the listed matches the query matched by what the picture
+  /// shows. The three counts are taken after filter_cluster_id has been
+  /// applied. A file let in by two parts counts in both, so they do not add up
+  /// to the total. 0 when there is no query.
   var searchMatchCountAi: Int32 = 0
 
+  /// How many of the listed matches satisfied the query's EXIF facts. See
+  /// search_match_count_ai.
   var searchMatchCountExif: Int32 = 0
 
+  /// How many of the listed matches satisfied the query's face facts. See
+  /// search_match_count_ai.
   var searchMatchCountFace: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1131,29 +1389,38 @@ struct Vurio_Dedup_GetDayGroupsResponse: Sendable {
   init() {}
 }
 
+/// A page of one day's photographs.
 struct Vurio_Dedup_GetDayFilesRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// "YYYY-MM-DD"
+  /// The day, "YYYY-MM-DD", a DayGroup.day. Required.
   var day: String = String()
 
-  /// file offset within the day (taken_time order)
+  /// How many of the day's photographs to skip, in DayGroup.files order. Below
+  /// 0 means 0.
   var offset: Int32 = 0
 
+  /// The most photographs to return. 0 or less means 60.
   var limit: Int32 = 0
 
-  /// Must match the search_query the day list was fetched with (or empty).
+  /// The query the day list was fetched with, or empty; see
+  /// GetDayGroupsRequest.search_query. The search is answered again for this
+  /// call.
   var searchQuery: String = String()
 
-  /// see GetDayGroupsRequest
+  /// As sent to GetDayGroups; see GetDayGroupsRequest.search_include_ai.
   var searchIncludeAi: Bool = false
 
+  /// As sent to GetDayGroups; see GetDayGroupsRequest.search_include_exif.
   var searchIncludeExif: Bool = false
 
+  /// As sent to GetDayGroups; see GetDayGroupsRequest.filter_cluster_id. 0
+  /// means no filter.
   var filterClusterID: Int32 = 0
 
+  /// As sent to GetDayGroups; see GetDayGroupsRequest.search_include_face.
   var searchIncludeFace: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1161,29 +1428,34 @@ struct Vurio_Dedup_GetDayFilesRequest: Sendable {
   init() {}
 }
 
+/// A page of one day's photographs.
 struct Vurio_Dedup_GetDayFilesResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photographs of the page, in DayGroup.files order.
   var files: [Vurio_Dedup_DayFile] = []
 
-  /// total files in this day
+  /// How many photographs the day has in all; with a search, how many match.
   var totalFiles: Int32 = 0
 
-  /// see GetDayGroupsResponse
+  /// See GetDayGroupsResponse.search_used_ai.
   var searchUsedAi: Bool = false
 
+  /// See GetDayGroupsResponse.search_used_exif.
   var searchUsedExif: Bool = false
 
+  /// See GetDayGroupsResponse.search_parse_degraded.
   var searchParseDegraded: Bool = false
 
+  /// See GetDayGroupsResponse.search_used_face.
   var searchUsedFace: Bool = false
 
-  /// see DayGroup
+  /// The day's DayGroup.folded_ejected.
   var foldedEjected: Int32 = 0
 
-  /// see DayGroup
+  /// The day's DayGroup.unfolded_ejected.
   var unfoldedEjected: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1191,11 +1463,14 @@ struct Vurio_Dedup_GetDayFilesResponse: Sendable {
   init() {}
 }
 
+/// The files to eject.
 struct Vurio_Dedup_EjectDuplicatesRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Absolute paths of files in the catalogue, as the lists return them. The
+  /// client sends them in chunks to show progress.
   var filePaths: [String] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1203,20 +1478,30 @@ struct Vurio_Dedup_EjectDuplicatesRequest: Sendable {
   init() {}
 }
 
+/// What an eject did, file by file in counts.
 struct Vurio_Dedup_EjectDuplicatesResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True when at least one file was ejected, or when none failed and at least
+  /// one was skipped. False for an empty request.
   var success: Bool = false
 
+  /// How many files are now in an eject folder, those that already were
+  /// included.
   var successCount: Int32 = 0
 
+  /// How many files could not be ejected: not in the catalogue, not on the
+  /// disk, the move failed, or the catalogue could not be updated.
   var failureCount: Int32 = 0
 
+  /// Why the last failed file failed, in English; empty when none failed.
+  /// Earlier failures are in the server's log only.
   var errorMessage: String = String()
 
-  /// files skipped because their volume is disconnected
+  /// How many files were left alone because their volume is disconnected. Not
+  /// counted as failures.
   var skippedUnavailable: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1224,13 +1509,18 @@ struct Vurio_Dedup_EjectDuplicatesResponse: Sendable {
   init() {}
 }
 
+/// The ejected files to restore.
 struct Vurio_Dedup_UndoEjectDuplicatesRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Absolute paths of ejected files: where each lies now in the eject folder,
+  /// or where it was before the eject. Ignored when undo_all is set.
   var filePaths: [String] = []
 
+  /// Restore every ejected file the catalogue has a record of, whatever
+  /// file_paths holds.
   var undoAll: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1238,20 +1528,29 @@ struct Vurio_Dedup_UndoEjectDuplicatesRequest: Sendable {
   init() {}
 }
 
+/// What a restore did, file by file in counts.
 struct Vurio_Dedup_UndoEjectDuplicatesResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True when at least one file was restored or none failed. So true for an
+  /// empty request and when every file was skipped.
   var success: Bool = false
 
+  /// How many files were moved back.
   var successCount: Int32 = 0
 
+  /// How many files could not be restored: no record of the eject, the ejected
+  /// file is gone, the move failed, or the catalogue could not be updated.
   var failureCount: Int32 = 0
 
+  /// Why the last failed file failed, in English. Empty when none failed, and
+  /// also when the only failures were ejected files gone from the disk.
   var errorMessage: String = String()
 
-  /// files skipped because their volume is disconnected
+  /// How many files were left alone because the volume of the eject folder or
+  /// of the original place is disconnected. Not counted as failures.
   var skippedUnavailable: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1259,15 +1558,22 @@ struct Vurio_Dedup_UndoEjectDuplicatesResponse: Sendable {
   init() {}
 }
 
+/// One message of the SubscribeToDuplicateUpdates stream.
 struct Vurio_Dedup_DuplicateGroupUpdate: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// What changed.
   var type: Vurio_Dedup_DuplicateGroupUpdate.UpdateType = .added
 
+  /// The group's row in GetDuplicateGroups order, for ADDED and UPDATED.
+  /// Always
+  /// 0 as the server stands, since only RELOAD is sent.
   var index: Int32 = 0
 
+  /// The group as it now is, for ADDED and UPDATED. Not set as the server
+  /// stands, since only RELOAD is sent.
   var group: Vurio_Dedup_DuplicateGroup {
     get {_group ?? Vurio_Dedup_DuplicateGroup()}
     set {_group = newValue}
@@ -1279,17 +1585,26 @@ struct Vurio_Dedup_DuplicateGroupUpdate: Sendable {
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
+  /// What changed. The server sends RELOAD only.
   enum UpdateType: SwiftProtobuf.Enum, Swift.CaseIterable {
     typealias RawValue = Int
+
+    /// A group was made; `group` holds it and `index` its row. Never sent: the
+    /// duplicate finder reports every change as RELOAD.
     case added // = 0
+
+    /// A group's members changed; `group` holds it and `index` its row. Never
+    /// sent.
     case updated // = 1
+
+    /// A group was removed. Never sent: the server has no code that sends it.
     case deleted // = 2
 
-    /// The finder re-clustered: groups may have been added, dropped, merged or
-    /// re-ordered (a new representative changes a group's capture date, which
-    /// is what the list sorts on). No per-row delta is meaningful, so the
-    /// client re-fetches its loaded pages and re-anchors its scroll position.
-    /// `index` and `group` are unset.
+    /// The duplicate finder rebuilt the groups: groups may have been added,
+    /// dropped, merged or moved to another row. The client fetches the pages
+    /// it
+    /// shows again and finds its place with GetGroupIndex. `index` and `group`
+    /// are not set.
     case reload // = 3
     case UNRECOGNIZED(Int)
 
@@ -1332,6 +1647,7 @@ struct Vurio_Dedup_DuplicateGroupUpdate: Sendable {
   fileprivate var _group: Vurio_Dedup_DuplicateGroup? = nil
 }
 
+/// Which trail, which kind of event and which page.
 struct Vurio_Dedup_ListAuditEventsRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
@@ -1356,13 +1672,24 @@ struct Vurio_Dedup_ListAuditEventsRequest: Sendable {
   init() {}
 }
 
+/// One row of an audit trail: one thing that was done.
 struct Vurio_Dedup_AuditEventRecord: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The row's number in its trail. Rows are numbered in the order they were
+  /// written, so a higher id is a later event. Pass the last one of a page as
+  /// `before_id` for the next.
   var id: Int64 = 0
 
+  /// The kind of event. In a catalogue's trail: "eject", "restore", "purge",
+  /// "export", "edit", "edits.root", "catalogue.add", "location.add",
+  /// "location.remove", "location.move", "file.relink", "recipe.save",
+  /// "recipe.update", "recipe.delete", "recipe.archive", "recipe.import". In
+  /// the app's: "catalogue.create", "catalogue.open", "catalogue.default",
+  /// "catalogue.rename", "catalogue.move", "catalogue.delete",
+  /// "catalogue.locate". More kinds may be added.
   var event: String = String()
 
   /// The file the event is about, as the catalogue numbered it then; 0
@@ -1375,6 +1702,7 @@ struct Vurio_Dedup_AuditEventRecord: Sendable {
   var filePath: String = String()
 
   /// A JSON object; its keys depend on `event`.
+  /// @json none
   var detailJson: String = String()
 
   /// Who asked: the client's address today; empty when the server acted on
@@ -1389,11 +1717,13 @@ struct Vurio_Dedup_AuditEventRecord: Sendable {
   init() {}
 }
 
+/// A page of an audit trail.
 struct Vurio_Dedup_ListAuditEventsResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The rows, newest first. Empty past the end of the trail.
   var events: [Vurio_Dedup_AuditEventRecord] = []
 
   /// Rows the trail holds for this filter, whatever the page.
@@ -1421,17 +1751,30 @@ struct Vurio_Dedup_Empty: Sendable {
   init() {}
 }
 
+/// The outcome of a maintenance action. The call itself answers OK; whether
+/// the action worked is said here.
 struct Vurio_Dedup_AdvancedActionResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True when the action was done. For an eject, an undo and the purge, which
+  /// work file by file: true when at least one file was done or none failed,
+  /// so
+  /// true with a non-zero `failure_count` means some files were left.
   var success: Bool = false
 
+  /// Files done. Filled only by the ejects, their undos and the purge; 0 from
+  /// every other call.
   var successCount: Int32 = 0
 
+  /// Files that could not be done and were left as they were. Filled only by
+  /// the ejects, their undos and the purge; 0 from every other call.
   var failureCount: Int32 = 0
 
+  /// Why the action failed, in English, for a log or an alert. Empty on
+  /// success. For an eject, set only when no file was done, and then it is the
+  /// last file's error. Some failures give no message.
   var errorMessage: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1439,29 +1782,55 @@ struct Vurio_Dedup_AdvancedActionResponse: Sendable {
   init() {}
 }
 
+/// The progress of the integrity check that is running, or the result of the
+/// last one.
 struct Vurio_Dedup_IntegrityCheckStatusResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True from the start of a check until its last phase ends or it fails.
   var running: Bool = false
 
+  /// Per cent, 0 to 100. Not steady: it reaches 100 when the clean-up is done
+  /// and starts again from 0 for each of the two phases that follow (RAW
+  /// metadata, place names).
   var progress: Int32 = 0
 
+  /// Files the current phase has to look at: every file of the catalogue while
+  /// their existence is checked, then the files each later phase works on. 0
+  /// while a phase is counting.
   var totalFiles: Int32 = 0
 
+  /// Files of `total_files` the current phase has looked at. Updated every 50
+  /// files during the existence check.
   var processedFiles: Int32 = 0
 
+  /// Files whose records were removed from the catalogue because the file is
+  /// no
+  /// longer on disk.
   var filesRemoved: Int32 = 0
 
+  /// Duplicate groups removed because one member or none was left. A group can
+  /// be counted twice.
   var groupsRemoved: Int32 = 0
 
+  /// Thumbnails deleted, file and record, because their photograph is no
+  /// longer
+  /// in the catalogue.
   var thumbnailsRemoved: Int32 = 0
 
+  /// Analysis records (embeddings and the like) removed because their
+  /// photograph is no longer in the catalogue.
   var artifactsRemoved: Int32 = 0
 
+  /// Processing error records removed: those of files no longer in the
+  /// catalogue and those of files that have since been processed.
   var errorsRemoved: Int32 = 0
 
+  /// What the check is doing, in English, to show as it is; the wording may
+  /// change. "Complete" when it ended well, "Failed: " and the reason when it
+  /// did not, empty when none has run.
   var currentPhase: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1469,17 +1838,23 @@ struct Vurio_Dedup_IntegrityCheckStatusResponse: Sendable {
   init() {}
 }
 
+/// The outcome of ClearAllCaches.
 struct Vurio_Dedup_ClearCachesResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True when both the thumbnail files and the preview files were deleted.
   var success: Bool = false
 
+  /// True when the thumbnail files were deleted.
   var thumbnailCacheCleared: Bool = false
 
+  /// True when the preview files were deleted.
   var diskCacheCleared: Bool = false
 
+  /// Set only when the clearing stopped on an unexpected error; empty
+  /// otherwise, also when one of the two flags is false.
   var errorMessage: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1487,11 +1862,20 @@ struct Vurio_Dedup_ClearCachesResponse: Sendable {
   init() {}
 }
 
+/// The order of the tests that choose which file of a duplicate group to
+/// keep.
 struct Vurio_Dedup_ConfigurePurityOrderRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The tests, first one first, separated by commas: "CAMERA_RAW" (a RAW file
+  /// wins), "EXIF_CAPTURE_DATE" (a file with a capture date wins, then the
+  /// earlier date), "FILE_SIZE" (the larger file wins). Upper or lower case,
+  /// spaces ignored. A test left out is not used; files still equal are
+  /// settled
+  /// by the lower file id. An unknown name is skipped. Empty, or with no known
+  /// name, means "CAMERA_RAW, EXIF_CAPTURE_DATE, FILE_SIZE".
   var purityOrder: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1499,11 +1883,14 @@ struct Vurio_Dedup_ConfigurePurityOrderRequest: Sendable {
   init() {}
 }
 
+/// The stored colour theme.
 struct Vurio_Dedup_GetUserThemeResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The text SetUserTheme stored, as it was given; "os" when nothing was
+  /// stored.
   var theme: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1511,11 +1898,14 @@ struct Vurio_Dedup_GetUserThemeResponse: Sendable {
   init() {}
 }
 
+/// The colour theme to store.
 struct Vurio_Dedup_SetUserThemeRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The theme's name. The server stores any text and gives it back unchanged;
+  /// "os" is what it answers before anything is stored. May be empty.
   var theme: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1523,26 +1913,42 @@ struct Vurio_Dedup_SetUserThemeRequest: Sendable {
   init() {}
 }
 
+/// Which image of which photograph.
 struct Vurio_Dedup_GetMediaRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph: its absolute path in the library.
   var filePath: String = String()
 
+  /// GetThumbnail: the longer edge wanted, in pixels, as decimal text ("256").
+  /// Empty or not a number counts as 80, which gives 128. GetPreview: "full"
+  /// for the full size; anything else, also empty, for the screen-sized
+  /// preview.
   var size: String = String()
 
-  /// STRIP-2: drop the cached asset that would have been served (the client
-  /// could not decode it) and generate it again.
+  /// GetThumbnail only: the cached thumbnail that would have been served is
+  /// deleted and made again, because the client could not decode it. The
+  /// answer
+  /// is then UNAVAILABLE. GetPreview ignores it.
   var regenerate: Bool = false
 
-  /// ADJ-1: informational; the server resolves the file's current revision
-  /// itself and echoes it in MediaPathResponse.render_revision.
+  /// GetPreview with `size` "full": the revision to render. 0: the original,
+  /// without edits, also for an edited photograph. Otherwise the photograph's
+  /// current revision, or one this client or another asked for since the
+  /// server
+  /// started; any other is refused with ABORTED. Ignored by GetThumbnail and
+  /// by
+  /// the screen-sized preview: the server takes the photograph's current
+  /// revision itself.
   var renderRevision: Int32 = 0
 
-  /// FULLRES-1: nobody is looking at this file right now (the viewer moved on
-  /// while its full size was loading). The generation queues behind the ones
-  /// a user is waiting on instead of jumping to the front.
+  /// GetPreview with `size` "full" only: nobody is looking at this photograph
+  /// now. Its render waits behind the ones a user is waiting for. At most 4
+  /// full sizes wait at a time; the ones waiting longest are dropped without
+  /// an
+  /// event, and the client asks again if it still wants one.
   var background: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1550,19 +1956,24 @@ struct Vurio_Dedup_GetMediaRequest: Sendable {
   init() {}
 }
 
+/// The image that is no longer needed.
 struct Vurio_Dedup_CancelMediaRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph, as it was asked for.
   var filePath: String = String()
 
+  /// Which kind of image: "thumbnail_generator", "preview_generator" (the
+  /// screen-sized preview) or "fullres_generator" (the full size). Any other
+  /// text drops nothing.
   var type: String = String()
 
-  /// STRIP-2: thumbnail generations are queued per (path, size bucket); 0
-  /// targets the legacy path-only key.
-  /// FULLRES-1: for "fullres_generator" this is the render revision (full
-  /// sizes are queued per (path, revision)).
+  /// For "thumbnail_generator": the thumbnail size that was asked for, in
+  /// pixels; it is rounded as GetThumbnail rounds it. 0 matches nothing
+  /// GetThumbnail queues. For "fullres_generator": the `render_revision` that
+  /// was asked for. For "preview_generator": not read.
   var size: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1570,25 +1981,33 @@ struct Vurio_Dedup_CancelMediaRequest: Sendable {
   init() {}
 }
 
+/// Where the image is.
 struct Vurio_Dedup_MediaPathResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Absolute path, on the server's disk, of the file to show: a JPEG in the
+  /// server's cache, or the photograph itself when it needs no conversion. A
+  /// cache file may be deleted later; ask again when it cannot be read.
   var filePath: String = String()
 
-  /// True when the returned path is already full resolution (the original
-  /// file, or a cached full-res render) — the viewer can skip its zoom-time
-  /// full-resolution upgrade.
+  /// True: the file is at the photograph's own resolution, either the original
+  /// or a full-size render, and there is nothing larger to ask for. Always
+  /// false from GetThumbnail.
   var isFullResolution: Bool = false
 
-  /// ADJ-1: the revision the served asset was rendered at (thumbnails and
-  /// native renders carry the edits; the QHD preview is base pixels and the
-  /// viewer applies the chain itself).
+  /// GetThumbnail: the revision of the edits the thumbnail shows; 0: none.
+  /// GetPreview "full": the revision that was asked for and is shown.
+  /// GetPreview otherwise: the photograph's current revision. The pixels are
+  /// without edits all the same: the viewer applies the edits. Not delivered
+  /// with an answer other than OK.
   var renderRevision: Int32 = 0
 
-  /// FULLRES-1: the RAW's sensor data could not be developed; this full size
-  /// is (or was rendered on) the camera's embedded preview. The client says so.
+  /// GetPreview "full" only. True: the RAW file's sensor data could not be
+  /// developed and the image was made from the preview the camera stored in
+  /// the
+  /// file. The client says so.
   var developFallback: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -1596,39 +2015,56 @@ struct Vurio_Dedup_MediaPathResponse: Sendable {
   init() {}
 }
 
+/// Something about a photograph, a volume or a location changed. Which fields
+/// carry a value depends on `media_type`; the others are 0, false or "".
 struct Vurio_Dedup_MediaReadyEvent: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The photograph the event is about. For "availability" the volume's root;
+  /// for "relink_offer" the location's registered path.
   var filePath: String = String()
 
   /// "thumbnail" | "preview" | "preview_full" | "adjustments" | "mask" (CHAIN-5: a detected mask finished) | "export" (CHAIN-6: an export finished; success says how) | "availability" (OFFLINE-1: a volume came or went; file_path is its root, e.g. "/Volumes/USB", success says whether it is mounted now) | "relink_offer" (OFFLINE-1: see relink_to)
   var mediaType: String = String()
 
+  /// "thumbnail", "preview", "preview_full", "export": true when the image or
+  /// export was made; false when it could not be, and asking again starts
+  /// another try unless the file has failed three times. "availability": true
+  /// when the volume is mounted now. Always true for "adjustments", "mask" and
+  /// "relink_offer".
   var success: Bool = false
 
-  /// set when success == false
+  /// Why it failed, when `success` is false for an image or an export; ""
+  /// otherwise.
   var errorMessage: String = String()
 
-  /// STRIP-2: pixel bucket of a finished thumbnail; 0 for previews and for
-  /// events from paths that do not know the size.
+  /// "thumbnail": the size that was made, one of 128, 256, 512, 1024. 0 for
+  /// every other event.
   var size: Int32 = 0
 
-  /// ADJ-1: media_type "adjustments" — the file's edits changed. The new
-  /// revision and display geometry let the client re-key its caches and
-  /// reshape the tile without reloading the list.
+  /// "adjustments": the photograph's edits changed and this is its new
+  /// revision; 0 when it has no edits now. The client drops what it cached
+  /// under the old revision. 0 for every other event, also for "preview_full":
+  /// that event does not say which revision finished.
   var renderRevision: Int32 = 0
 
+  /// "adjustments": width in pixels of the photograph as its edits now show it
+  /// (after crop and rotation). 0 for every other event.
   var displayWidth: Int32 = 0
 
+  /// "adjustments": height in pixels of the photograph as its edits now show
+  /// it. 0 for every other event.
   var displayHeight: Int32 = 0
 
-  /// OFFLINE-1: media_type "relink_offer": a volume that was just mounted
-  /// holds the files of a disconnected location under another path.
-  /// file_path is the location's registered path, relink_to the path it
-  /// seems to have now; ChangePath(old_path, new_path) with the two relinks
-  /// it. Sent once per mount; nothing is changed until the client asks.
+  /// "relink_offer": a volume that was just mounted holds the files of a
+  /// disconnected location under another path. `file_path` is the location's
+  /// registered path and this is the path it seems to have now, found when at
+  /// least 4 in 5 of up to 20 sampled files are there. ChangePath with the two
+  /// relinks it; nothing changes until the client asks. Sent once per mount.
+  /// ""
+  /// for every other event.
   var relinkTo: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3344,15 +3780,16 @@ struct Vurio_Dedup_SetEditsRootResponse: Sendable {
   init() {}
 }
 
+/// What to add and how.
 struct Vurio_Dedup_AddToCatalogueRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// files and folders
+  /// Absolute paths of files and folders.
   var paths: [String] = []
 
-  /// false = import
+  /// True to link, false to import (copy).
   var link: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3360,34 +3797,45 @@ struct Vurio_Dedup_AddToCatalogueRequest: Sendable {
   init() {}
 }
 
+/// What became of each thing that was to be added. The counts are of files
+/// unless said otherwise.
 struct Vurio_Dedup_AddToCatalogueResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// false: nothing was done (error_message)
+  /// False when nothing was done because no catalogue is open. True otherwise,
+  /// even if every file failed.
   var success: Bool = false
 
+  /// "No catalogue is open." when `success` is false; "" otherwise.
   var errorMessage: String = String()
 
+  /// How many files were copied in. 0 when linking.
   var imported: Int32 = 0
 
-  /// files
+  /// How many files were linked. 0 when importing.
   var linked: Int32 = 0
 
-  /// folders now scanned as locations
+  /// How many folders became locations, to be scanned. 0 when importing.
   var foldersLinked: Int32 = 0
 
-  /// the same photo, or folder, was there already
+  /// How many were in the catalogue already and left as they were: a file with
+  /// the same content imported before under that name and day, a file already
+  /// linked, a file or folder inside the catalogue's own folder, a folder that
+  /// is a location already.
   var alreadyPresent: Int32 = 0
 
-  /// not a kind of file the catalogue takes
+  /// The paths of files left out because the catalogue does not take that kind
+  /// of file.
   var skipped: [String] = []
 
-  /// "path: reason"
+  /// One entry per path that could not be added, as "path: reason", e.g.
+  /// "/a/b.jpg: not found".
   var failed: [String] = []
 
-  /// import: <catalogue>/vurio
+  /// Import: the folder the day folders are in, <catalogue>/vurio. "" when
+  /// linking.
   var destination: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3395,29 +3843,40 @@ struct Vurio_Dedup_AddToCatalogueResponse: Sendable {
   init() {}
 }
 
+/// One catalogue in the app's list.
 struct Vurio_Dedup_Catalogue: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The catalogue's identity, given when it is made and kept in its folder.
+  /// It
+  /// does not change with a rename or a move.
   var id: String = String()
 
+  /// The name shown to the user; also the name of its folder. Unique in the
+  /// list.
   var name: String = String()
 
-  /// its folder
+  /// The absolute path of its folder, as last recorded.
   var path: String = String()
 
+  /// When it was made, Unix seconds.
   var createdAt: Int64 = 0
 
+  /// When a server last opened it, Unix seconds; 0 when never.
   var lastOpenedAt: Int64 = 0
 
-  /// open in this server
+  /// True when it is the one open in this server. Set in ListCatalogues and
+  /// GetCurrentCatalogue; always false in a CatalogueActionResponse.
   var current: Bool = false
 
-  /// its folder is there and holds this catalogue
+  /// True when its folder is at `path` and holds this catalogue. In a
+  /// CatalogueActionResponse it is not checked and repeats `success`.
   var available: Bool = false
 
-  /// the one a launch opens
+  /// True when it is the one a launch opens. There is always one once a
+  /// catalogue has been opened.
   var isDefault: Bool = false
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3425,14 +3884,17 @@ struct Vurio_Dedup_Catalogue: Sendable {
   init() {}
 }
 
+/// The catalogues the app knows.
 struct Vurio_Dedup_CatalogueList: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The catalogues, the most recently opened first.
   var catalogues: [Vurio_Dedup_Catalogue] = []
 
-  /// where a new one goes unless the user picks a place
+  /// The absolute path of the folder a new catalogue goes into unless another
+  /// is given; normally ~/Pictures/Vurio.
   var defaultParent: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3440,21 +3902,30 @@ struct Vurio_Dedup_CatalogueList: Sendable {
   init() {}
 }
 
+/// What this server runs on.
 struct Vurio_Dedup_CurrentCatalogue: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// False: the catalogue below could not be opened and the server runs on
-  /// an empty stand-in. `problem` is one of unknown, missing,
-  /// not_a_catalogue, wrong_catalogue, in_use, unusable; `detail` is a
-  /// sentence for the user.
+  /// True when the catalogue below is open. False when it could not be opened
+  /// and the server runs on an empty stand-in that is thrown away when it
+  /// stops.
   var `open`: Bool = false
 
+  /// Why the catalogue is not open; "" when it is. One of: unknown (no
+  /// catalogue of that name or id), missing (its folder is not there),
+  /// not_a_catalogue (the folder holds no catalogue), wrong_catalogue (it
+  /// holds
+  /// another one), in_use (another server has it open), unusable (the folder
+  /// could not be prepared or the database is damaged).
   var problem: String = String()
 
+  /// A sentence for the user about `problem`; "" when open.
   var detail: String = String()
 
+  /// The open catalogue, or the one that could not be opened. For `unknown`
+  /// only its name is set, to what was asked for.
   var catalogue: Vurio_Dedup_Catalogue {
     get {_catalogue ?? Vurio_Dedup_Catalogue()}
     set {_catalogue = newValue}
@@ -3464,7 +3935,9 @@ struct Vurio_Dedup_CurrentCatalogue: Sendable {
   /// Clears the value of `catalogue`. Subsequent reads from it will return its default value.
   mutating func clearCatalogue() {self._catalogue = nil}
 
-  /// Something asked for before the last restart did not work out. Shown once.
+  /// Why a rename, move or deletion asked for before the last restart failed,
+  /// as a sentence for the user; "" when nothing failed. The server returns it
+  /// on every call until it starts again, so a client shows it once.
   var notice: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3474,14 +3947,19 @@ struct Vurio_Dedup_CurrentCatalogue: Sendable {
   fileprivate var _catalogue: Vurio_Dedup_Catalogue? = nil
 }
 
+/// A catalogue to make.
 struct Vurio_Dedup_CreateCatalogueRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// Its name, which is also its folder's name: 1 to 100 bytes, no "/", ":",
+  /// "\" or control characters, no space at either end, no dot at the start.
   var name: String = String()
 
-  /// empty = the default parent
+  /// The absolute path of the folder to make it in. "" means the default
+  /// parent
+  /// (CatalogueList.default_parent).
   var parent: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3489,11 +3967,13 @@ struct Vurio_Dedup_CreateCatalogueRequest: Sendable {
   init() {}
 }
 
+/// Names a catalogue.
 struct Vurio_Dedup_CatalogueIdRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The catalogue's `id` from the list.
   var id: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3501,13 +3981,16 @@ struct Vurio_Dedup_CatalogueIdRequest: Sendable {
   init() {}
 }
 
+/// A new name for a catalogue.
 struct Vurio_Dedup_RenameCatalogueRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The catalogue's `id` from the list.
   var id: String = String()
 
+  /// The new name, under the rules of CreateCatalogueRequest.name.
   var name: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3515,13 +3998,17 @@ struct Vurio_Dedup_RenameCatalogueRequest: Sendable {
   init() {}
 }
 
+/// A new place for a catalogue.
 struct Vurio_Dedup_MoveCatalogueRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The catalogue's `id` from the list.
   var id: String = String()
 
+  /// The absolute path of the folder to move it into. Must not be empty; there
+  /// is no default here.
   var parent: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3529,13 +4016,16 @@ struct Vurio_Dedup_MoveCatalogueRequest: Sendable {
   init() {}
 }
 
+/// Where a catalogue's folder is now.
 struct Vurio_Dedup_LocateCatalogueRequest: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// The catalogue's `id` from the list.
   var id: String = String()
 
+  /// The absolute path of the catalogue's folder itself, not of its parent.
   var folder: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
@@ -3543,15 +4033,24 @@ struct Vurio_Dedup_LocateCatalogueRequest: Sendable {
   init() {}
 }
 
+/// What became of an action on a catalogue.
 struct Vurio_Dedup_CatalogueActionResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
+  /// True when the action was done, or was accepted and will be done as the
+  /// server starts again (`restarting`).
   var success: Bool = false
 
+  /// Why the action was refused, as a sentence for the user; "" otherwise.
   var errorMessage: String = String()
 
+  /// The catalogue as it stands after the action; before it, when the action
+  /// is
+  /// put off to the restart or was refused. Not set when the id was not in the
+  /// list or a new catalogue could not be made. Its `current` is always false
+  /// and its `available` repeats `success`.
   var catalogue: Vurio_Dedup_Catalogue {
     get {_catalogue ?? Vurio_Dedup_Catalogue()}
     set {_catalogue = newValue}
@@ -3561,11 +4060,18 @@ struct Vurio_Dedup_CatalogueActionResponse: Sendable {
   /// Clears the value of `catalogue`. Subsequent reads from it will return its default value.
   mutating func clearCatalogue() {self._catalogue = nil}
 
+  /// True when the server starts again about 0.4 seconds after this reply.
+  /// Calls and streams then end, and the client pairs with the new server as
+  /// it
+  /// does at launch.
   var restarting: Bool = false
 
-  /// delete: where the imported photos still are
+  /// DeleteCatalogue: the absolute path of the folder the imported photos are
+  /// still in. "" when there were none, and for every other call.
   var keptFolder: String = String()
 
+  /// DeleteCatalogue: how many files were kept in `kept_folder`. 0 for every
+  /// other call.
   var keptFiles: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()

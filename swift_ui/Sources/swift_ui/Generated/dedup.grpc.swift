@@ -47,7 +47,18 @@ extension Vurio_Dedup_SecurityServiceClientProtocol {
     return "vurio.dedup.SecurityService"
   }
 
-  /// Unary call to Handshake
+  /// Exchanges the server's startup cookie for the session token. The only
+  /// call
+  /// that needs no token; every other call without a valid one is closed with
+  /// UNAUTHENTICATED.
+  /// A refusal is reported in the reply (`ok` false, `error_message`), not as
+  /// a
+  /// status. The checks run in this order: the cookie, then the build (version
+  /// and commit must equal the server's), then whether another client holds
+  /// the
+  /// Session stream.
+  /// UNAVAILABLE: the server is about to start again on another catalogue; try
+  /// again and pair with the new one.
   ///
   /// - Parameters:
   ///   - request: Request to send to Handshake.
@@ -288,9 +299,10 @@ internal enum Vurio_Dedup_SecurityServiceClientMetadata {
   }
 }
 
-/// ---------------------------------------------------------
-/// Config & Settings Services
-/// ---------------------------------------------------------
+/// The server's settings: named values of four kinds (true or false, whole
+/// number, number, text), each with a description. A change is kept in the
+/// server's configuration file and takes effect in the parts of the server
+/// that watch that setting.
 ///
 /// Usage: instantiate `Vurio_Dedup_ConfigServiceClient`, then call methods of this protocol to make API calls.
 internal protocol Vurio_Dedup_ConfigServiceClientProtocol: GRPCClient {
@@ -313,7 +325,8 @@ extension Vurio_Dedup_ConfigServiceClientProtocol {
     return "vurio.dedup.ConfigService"
   }
 
-  /// Unary call to GetConfig
+  /// Every setting with its value and descriptions, as one JSON text. The
+  /// request's `key` is not read: the reply always holds all of them.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetConfig.
@@ -331,7 +344,12 @@ extension Vurio_Dedup_ConfigServiceClientProtocol {
     )
   }
 
-  /// Unary call to UpdateConfig
+  /// Sets one setting and saves the configuration. A refusal is reported in
+  /// the
+  /// reply (`success` false, `error_message`), not as a status: the key is not
+  /// a setting, the text cannot be read as the setting's kind, or the
+  /// setting's
+  /// own check turned the value down. Nothing is saved then.
   ///
   /// - Parameters:
   ///   - request: Request to send to UpdateConfig.
@@ -407,9 +425,10 @@ internal struct Vurio_Dedup_ConfigServiceNIOClient: Vurio_Dedup_ConfigServiceCli
   }
 }
 
-/// ---------------------------------------------------------
-/// Config & Settings Services
-/// ---------------------------------------------------------
+/// The server's settings: named values of four kinds (true or false, whole
+/// number, number, text), each with a description. A change is kept in the
+/// server's configuration file and takes effect in the parts of the server
+/// that watch that setting.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
 internal protocol Vurio_Dedup_ConfigServiceAsyncClientProtocol: GRPCClient {
   static var serviceDescriptor: GRPCServiceDescriptor { get }
@@ -539,9 +558,14 @@ internal enum Vurio_Dedup_ConfigServiceClientMetadata {
   }
 }
 
-/// ---------------------------------------------------------
-/// Media Locations Service
-/// ---------------------------------------------------------
+/// Media locations: the folders the catalogue scans for photographs and
+/// videos.
+///
+/// A location is named by its path as it was registered. Paths are matched
+/// without regard to case, to "\" against "/" or to a trailing slash. The
+/// calls here answer OK and report a refusal in `success` and
+/// `error_message`; no call moves or deletes a photograph, except that
+/// DeregisterLocation puts ejected files back.
 ///
 /// Usage: instantiate `Vurio_Dedup_MediaLocationsServiceClient`, then call methods of this protocol to make API calls.
 internal protocol Vurio_Dedup_MediaLocationsServiceClientProtocol: GRPCClient {
@@ -579,7 +603,16 @@ extension Vurio_Dedup_MediaLocationsServiceClientProtocol {
     return "vurio.dedup.MediaLocationsService"
   }
 
-  /// Unary call to RegisterLocation
+  /// Registers a folder as a media location and starts scanning it.
+  /// Registering
+  /// a folder that is already registered scans it again. The folder is not
+  /// required to exist: a location on a drive that is not connected can be
+  /// registered.
+  ///
+  /// `success` false: the path is empty, the registration could not be stored,
+  /// or the edits folder is in use by another location (nothing is registered
+  /// then). When the location was registered but its edits folder could not be
+  /// set, `success` is true and `error_message` says why.
   ///
   /// - Parameters:
   ///   - request: Request to send to RegisterLocation.
@@ -597,7 +630,15 @@ extension Vurio_Dedup_MediaLocationsServiceClientProtocol {
     )
   }
 
-  /// Unary call to DeregisterLocation
+  /// Removes a media location: the catalogue forgets its files, their
+  /// duplicate
+  /// groups, cached images and edits. The photographs stay on disk. Files that
+  /// were ejected from the location are moved back to where they were first.
+  /// Work waiting in the server's queues is dropped and a running scan is
+  /// stopped.
+  ///
+  /// `success` false: the location is the open catalogue's own imports or
+  /// linked folder (nothing is changed), or the path was not registered.
   ///
   /// - Parameters:
   ///   - request: Request to send to DeregisterLocation.
@@ -615,7 +656,24 @@ extension Vurio_Dedup_MediaLocationsServiceClientProtocol {
     )
   }
 
-  /// Unary call to ChangePath
+  /// Tells the catalogue that a location's folder is now at another path,
+  /// after
+  /// the user moved it or a drive came back under another name. Nothing is
+  /// moved on disk: the stored path of every file of the location is
+  /// rewritten.
+  ///
+  /// Before anything changes the server looks for up to 20 of the location's
+  /// files under `new_path`, by relative path and byte size, and refuses
+  /// unless
+  /// at least 80% are there. `success` false also when a path is empty,
+  /// `old_path` is not a location, `new_path` is not an existing folder, or
+  /// the
+  /// location has no files.
+  ///
+  /// When only some files could be rewritten `success` is false,
+  /// `files_updated` is above 0, and both paths stay registered so the call
+  /// can
+  /// be repeated.
   ///
   /// - Parameters:
   ///   - request: Request to send to ChangePath.
@@ -633,7 +691,10 @@ extension Vurio_Dedup_MediaLocationsServiceClientProtocol {
     )
   }
 
-  /// Unary call to GetStatus
+  /// The registered locations and the counts behind the status bar: files
+  /// scanned, processed and failed, duplicate finding, face scanning, worker
+  /// threads. Cheap enough to poll; the app asks every 2 seconds. Never
+  /// refuses: a count the server cannot read is 0.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetStatus.
@@ -651,9 +712,18 @@ extension Vurio_Dedup_MediaLocationsServiceClientProtocol {
     )
   }
 
-  /// Relink a disconnected media location: the user points to a file they
-  /// located on disk; the server validates it against stored metadata, derives
-  /// the new root, and remaps the whole location.
+  /// Relinks a disconnected location from one file the user found.
+  /// `located_path` must be the same file as `member_path`: same byte size and
+  /// same path below the location's root. The server takes the new root from
+  /// it
+  /// and then does what ChangePath does, with the same check of a sample of
+  /// files.
+  ///
+  /// `success` is true when at least one file was relinked; `error_message`
+  /// may
+  /// still name files that were not. `success` false: a path is empty,
+  /// `member_path` is not in the catalogue, `located_path` is not a file, the
+  /// size or sub-path differs, or ChangePath refused.
   ///
   /// - Parameters:
   ///   - request: Request to send to LocateMissingFile.
@@ -729,9 +799,14 @@ internal struct Vurio_Dedup_MediaLocationsServiceNIOClient: Vurio_Dedup_MediaLoc
   }
 }
 
-/// ---------------------------------------------------------
-/// Media Locations Service
-/// ---------------------------------------------------------
+/// Media locations: the folders the catalogue scans for photographs and
+/// videos.
+///
+/// A location is named by its path as it was registered. Paths are matched
+/// without regard to case, to "\" against "/" or to a trailing slash. The
+/// calls here answer OK and report a refusal in `success` and
+/// `error_message`; no call moves or deletes a photograph, except that
+/// DeregisterLocation puts ejected files back.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
 internal protocol Vurio_Dedup_MediaLocationsServiceAsyncClientProtocol: GRPCClient {
   static var serviceDescriptor: GRPCServiceDescriptor { get }
@@ -978,9 +1053,14 @@ internal enum Vurio_Dedup_MediaLocationsServiceClientMetadata {
   }
 }
 
-/// ---------------------------------------------------------
-/// Duplicates Service
-/// ---------------------------------------------------------
+/// The photographs of the open catalogue as the app lists them: by capture
+/// day, with search and the people filter, and by duplicate group. Also
+/// ejecting (moving a file aside into its location's eject folder) and
+/// restoring, folding old ejects into one tile a day, and the people the face
+/// scan has grouped.
+/// A call answers INTERNAL "Database missing" when no catalogue is open.
+/// Calls that move files or change people answer OK and report a refusal in
+/// the reply's success flag and error_message.
 ///
 /// Usage: instantiate `Vurio_Dedup_DuplicatesServiceClient`, then call methods of this protocol to make API calls.
 internal protocol Vurio_Dedup_DuplicatesServiceClientProtocol: GRPCClient {
@@ -1099,7 +1179,11 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     return "vurio.dedup.DuplicatesService"
   }
 
-  /// Unary call to GetDuplicateGroups
+  /// One page of the duplicate groups, each with all its members. Groups are
+  /// ordered by their representative's date, newest first, then by id, highest
+  /// first. A group with fewer than two members is left out of the reply but
+  /// still counted in the offset and in total_groups, so a page can hold fewer
+  /// groups than `limit`.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetDuplicateGroups.
@@ -1117,9 +1201,19 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Day-based "ALL" view: every scanned file grouped by capture day
-  /// (EXIF datetime, falling back to file mtime, then scan time),
-  /// paginated over days (newest day first).
+  /// One page of the day view: the photographs grouped by capture day, newest
+  /// day first. Videos, ignored files and files that failed processing are
+  /// left
+  /// out. The capture time is the EXIF date and time, else the file's
+  /// modification time, else the time it was scanned.
+  /// Without a search, a duplicate group is shown whole on its
+  /// representative's
+  /// day: the other members sit beside it whatever their own day. With
+  /// `search_query` or `filter_cluster_id` set, only the matches are listed,
+  /// each on its own day.
+  /// UNIMPLEMENTED: a query was given and text search is not available.
+  /// UNAVAILABLE: the search failed (the message says why), or the catalogue
+  /// was busy; the client keeps what it has and asks again.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetDayGroups.
@@ -1137,7 +1231,7 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// FACE-3: People tab.
+  /// The face clusters (people) the face scan has made, largest first.
   ///
   /// - Parameters:
   ///   - request: Request to send to ListFaceClusters.
@@ -1155,7 +1249,13 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Unary call to NameFaceCluster
+  /// Names a cluster as a person, or clears its name, and replaces that
+  /// person's other names. A name is matched without regard to case. When
+  /// another cluster already carries the name, all clusters of that person are
+  /// merged into the largest one, and faces that fit the merged cluster badly
+  /// are set loose again (purged_faces). A person left with no cluster is
+  /// deleted.
+  /// Refused with success false and "Failed to name cluster".
   ///
   /// - Parameters:
   ///   - request: Request to send to NameFaceCluster.
@@ -1173,7 +1273,14 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Unary call to MergeFaceClusters
+  /// Moves the faces of the source clusters into the target and deletes the
+  /// sources. The target keeps its name, or takes the first named source's
+  /// when
+  /// it has none. A pinned cover is kept; the target's wins when both are
+  /// pinned. Faces that fit the merged cluster badly are set loose again
+  /// (purged_faces).
+  /// Refused with success false and "Failed to merge clusters" when the target
+  /// does not exist or none of the sources does.
   ///
   /// - Parameters:
   ///   - request: Request to send to MergeFaceClusters.
@@ -1191,7 +1298,9 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Unary call to SetFaceClusterHidden
+  /// Hides a cluster from the list of people, or shows it again. Its faces and
+  /// name are kept. An id that names no cluster changes nothing and is not
+  /// reported.
   ///
   /// - Parameters:
   ///   - request: Request to send to SetFaceClusterHidden.
@@ -1209,7 +1318,8 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Unary call to ListClusterFaces
+  /// One page of a cluster's faces, best quality first, each with how well it
+  /// fits the cluster.
   ///
   /// - Parameters:
   ///   - request: Request to send to ListClusterFaces.
@@ -1227,7 +1337,12 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Unary call to RemoveFaceFromCluster
+  /// Takes one face out of its cluster ("not this person"). The server
+  /// remembers that the face does not belong there, so grouping never puts it
+  /// back, also after a merge. The face scan may place it in another cluster
+  /// later. A cluster left with no face is deleted.
+  /// Refused with success false and "Failed to remove face" when the face does
+  /// not exist or is in no cluster.
   ///
   /// - Parameters:
   ///   - request: Request to send to RemoveFaceFromCluster.
@@ -1245,7 +1360,10 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Unary call to SetFaceClusterCover
+  /// Pins one face as the cluster's cover. A pinned cover is no longer
+  /// replaced
+  /// by a better face; the pin ends only when that face leaves the cluster.
+  /// Refused with success false and "face is not in this cluster".
   ///
   /// - Parameters:
   ///   - request: Request to send to SetFaceClusterCover.
@@ -1263,7 +1381,12 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Unary call to DissolveFaceCluster
+  /// Deletes a cluster and sets its faces loose, so the face scan groups them
+  /// again under the current rules. The person and their other names are
+  /// deleted when this was their only cluster. What "not this person" recorded
+  /// against the cluster is forgotten.
+  /// Refused with success false and "Failed to dissolve cluster" when the
+  /// cluster does not exist.
   ///
   /// - Parameters:
   ///   - request: Request to send to DissolveFaceCluster.
@@ -1281,8 +1404,11 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Fetch more files for a single day (horizontal-scroll pagination within a
-  /// day row); offset/limit page over the day's files in taken_time order.
+  /// More photographs of one day of the day view, in the order GetDayGroups
+  /// lists them. Send the same search fields the day list was fetched with. A
+  /// day with no photographs answers an empty list.
+  /// INVALID_ARGUMENT: `day` is empty. UNIMPLEMENTED and UNAVAILABLE: as
+  /// GetDayGroups.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetDayFiles.
@@ -1300,7 +1426,18 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Unary call to EjectDuplicates
+  /// Ejects files: moves each into the eject folder of its location and points
+  /// the catalogue at the new place. Any file of the catalogue can be ejected,
+  /// not only a duplicate. The eject folder is a folder "ejected_<uuid>" in
+  /// the
+  /// location, made at the location's first eject. A file whose name is taken
+  /// there goes into a sub-folder "<name>_<n>". Each eject is written to the
+  /// audit trail.
+  /// The catalogue is updated once, after all the moves. If that fails every
+  /// move is taken back and every file counts as failed. A file already in an
+  /// eject folder counts as a success. A file on a disconnected volume is
+  /// skipped.
+  /// Always answers OK; the reply carries the counts.
   ///
   /// - Parameters:
   ///   - request: Request to send to EjectDuplicates.
@@ -1318,7 +1455,14 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Unary call to UndoEjectDuplicates
+  /// Restores ejected files: moves each back to the place it was ejected from
+  /// and points the catalogue at it again. Each restore is written to the
+  /// audit
+  /// trail. An eject folder left empty is removed.
+  /// A file is skipped when the volume of its eject folder or of its original
+  /// place is disconnected. An ejected file that is gone from the disk counts
+  /// as failed and its eject record is dropped.
+  /// Always answers OK; the reply carries the counts.
   ///
   /// - Parameters:
   ///   - request: Request to send to UndoEjectDuplicates.
@@ -1336,8 +1480,11 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// EJECT-FOLD-1: restores every folded ejected photo of one day of the
-  /// day view (DayGroup.folded_ejected of them).
+  /// Restores every folded ejected photograph of one day of the day view, as
+  /// UndoEjectDuplicates does. Ejected photographs of the day that are still
+  /// shown on their own are left alone. A day with nothing folded answers
+  /// success with all counts 0.
+  /// INVALID_ARGUMENT: `day` is empty.
   ///
   /// - Parameters:
   ///   - request: Request to send to RestoreDayEjected.
@@ -1355,9 +1502,11 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// EJECT-FOLD-2: folds every ejected photo of one day into the day's
-  /// tile, or unfolds them so each is shown on its own again. Moves no file
-  /// and is not written to the audit trail.
+  /// Folds every ejected photograph of one day into the day's tile, or unfolds
+  /// them so each is shown on its own again. Moves no file and is not written
+  /// to the audit trail.
+  /// INVALID_ARGUMENT: `day` is empty. INTERNAL: the change could not be
+  /// saved.
   ///
   /// - Parameters:
   ///   - request: Request to send to SetDayEjectFold.
@@ -1375,7 +1524,8 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// EJECT-FOLD-1: when an ejected photo stops being shown on its own.
+  /// When an ejected photograph stops being shown on its own. Until something
+  /// is stored: folding on, after 24 hours.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetEjectSettings.
@@ -1393,7 +1543,9 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Unary call to SetEjectSettings
+  /// Stores the eject settings in the catalogue and answers what was stored.
+  /// INVALID_ARGUMENT: fold_after_hours is below 0 or above 87600 (ten years).
+  /// INTERNAL: the settings could not be saved.
   ///
   /// - Parameters:
   ///   - request: Request to send to SetEjectSettings.
@@ -1411,9 +1563,12 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Paths-only queries for bulk eject/restore: the client keeps its chunked
-  /// operation (per-chunk progress, cancellable between chunks) without first
-  /// downloading every group's full member payload just to build a path list.
+  /// The paths an "eject all duplicates" would take: every member of a group
+  /// of
+  /// two or more that is not the representative, is not ejected yet and is
+  /// within `tightness` of the representative. Only paths are returned, so the
+  /// client can eject them in chunks. A catalogue that cannot be read answers
+  /// an empty list.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetEligibleDuplicatePaths.
@@ -1431,7 +1586,10 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Unary call to GetEjectedDuplicatePaths
+  /// The paths a "restore all duplicates" would take: every member of a group
+  /// of two or more, representatives included, that lies in an eject folder.
+  /// Files ejected for another reason (failed or ignored files) are not
+  /// listed.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetEjectedDuplicatePaths.
@@ -1449,7 +1607,12 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Server streaming call to SubscribeToDuplicateUpdates
+  /// A stream that tells the client the duplicate groups changed. Nothing is
+  /// sent when the stream opens. One RELOAD is sent each time the duplicate
+  /// finder has rebuilt the groups; a RELOAD is not queued behind one the
+  /// client has not read yet. The stream stays open until the client cancels
+  /// it.
+  /// The server sends RELOAD only: ADDED, UPDATED and DELETED are never sent.
   ///
   /// - Parameters:
   ///   - request: Request to send to SubscribeToDuplicateUpdates.
@@ -1470,8 +1633,8 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
-  /// Current row index of one group in the BINNED display order. The client
-  /// uses it to re-anchor its scroll position after a re-cluster moves rows.
+  /// The row of one group in the order GetDuplicateGroups lists them, so a
+  /// client can find a group again after a RELOAD moved the rows.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetGroupIndex.
@@ -1547,9 +1710,14 @@ internal struct Vurio_Dedup_DuplicatesServiceNIOClient: Vurio_Dedup_DuplicatesSe
   }
 }
 
-/// ---------------------------------------------------------
-/// Duplicates Service
-/// ---------------------------------------------------------
+/// The photographs of the open catalogue as the app lists them: by capture
+/// day, with search and the people filter, and by duplicate group. Also
+/// ejecting (moving a file aside into its location's eject folder) and
+/// restoring, folding old ejects into one tile a day, and the people the face
+/// scan has grouped.
+/// A call answers INTERNAL "Database missing" when no catalogue is open.
+/// Calls that move files or change people answer OK and report a refusal in
+/// the reply's success flag and error_message.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
 internal protocol Vurio_Dedup_DuplicatesServiceAsyncClientProtocol: GRPCClient {
   static var serviceDescriptor: GRPCServiceDescriptor { get }
@@ -2420,9 +2588,16 @@ internal enum Vurio_Dedup_DuplicatesServiceClientMetadata {
   }
 }
 
-/// ---------------------------------------------------------
-/// Advanced Settings Service
-/// ---------------------------------------------------------
+/// Maintenance of the open catalogue and a few settings: retrying and
+/// ejecting files that failed or were set aside, forgetting what was ejected,
+/// starting duplicate finding or face grouping over, pausing background work,
+/// the integrity check, clearing caches, and reading the audit trail.
+/// No call here deletes a photograph. An eject moves files into a folder
+/// inside their own location; every other action changes only the catalogue's
+/// records or files the server made itself (thumbnails, previews, renders).
+/// The actions answer OK and report failure in the reply: `success` is false
+/// and `error_message` says why. Only ListAuditEvents refuses with a gRPC
+/// status.
 ///
 /// Usage: instantiate `Vurio_Dedup_AdvancedSettingsServiceClient`, then call methods of this protocol to make API calls.
 internal protocol Vurio_Dedup_AdvancedSettingsServiceClientProtocol: GRPCClient {
@@ -2520,7 +2695,14 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     return "vurio.dedup.AdvancedSettingsService"
   }
 
-  /// Unary call to ResetErrors
+  /// Marks every file whose processing failed as not yet processed, so the
+  /// next
+  /// scan tries it again. Files that are only waiting (queued, or held back
+  /// while the server is busy) are left as they are. Nothing is moved or
+  /// deleted.
+  /// `success` is false when the catalogue could not be written. The counts
+  /// are
+  /// not filled.
   ///
   /// - Parameters:
   ///   - request: Request to send to ResetErrors.
@@ -2538,7 +2720,23 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to EjectErrors
+  /// Moves every file whose processing failed out of the library, into a
+  /// folder
+  /// named `errored_<uuid>` at the top of the file's own location. The folder
+  /// is made on first use and reused after that. A file is copied, the copy is
+  /// compared with the original (SHA-1), the catalogue is updated to the new
+  /// path, and only then is the original removed: a file is never lost half
+  /// way. A file of the same name already in the folder is not overwritten;
+  /// the
+  /// new one goes into a subfolder `<name>_1`, `<name>_2`, ...
+  /// Each file moved leaves an `eject` row in the audit trail with `category`
+  /// "errored". UndoEjectErrors puts the files back.
+  /// The files taken are all those with a negative processing state, which
+  /// today includes files that are only queued or held back, not just the ones
+  /// ResetErrors would retry.
+  /// `success_count` and `failure_count` count files. A file fails when its
+  /// location is not registered, the file is not on disk, or the copy did not
+  /// match.
   ///
   /// - Parameters:
   ///   - request: Request to send to EjectErrors.
@@ -2556,7 +2754,14 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to UndoEjectErrors
+  /// Moves every file that EjectErrors moved back to the path it came from,
+  /// verified the same way, and marks it as not yet processed with its
+  /// recorded
+  /// errors cleared, so it is tried again. A file already at the original path
+  /// is overwritten. The eject folder is removed once it is empty.
+  /// Each file restored leaves a `restore` row in the audit trail. A file no
+  /// longer in the eject folder counts as a failure and its eject record is
+  /// dropped.
   ///
   /// - Parameters:
   ///   - request: Request to send to UndoEjectErrors.
@@ -2574,7 +2779,10 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to EjectIgnored
+  /// Moves every file the server set aside as not worth processing (an ignored
+  /// file) out of the library, into a folder named `ignored_<uuid>` at the top
+  /// of the file's own location. Works as EjectErrors does, with `category`
+  /// "ignored" in the audit trail. UndoEjectIgnored puts the files back.
   ///
   /// - Parameters:
   ///   - request: Request to send to EjectIgnored.
@@ -2592,7 +2800,10 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to UndoEjectIgnored
+  /// Moves every file that EjectIgnored moved back to the path it came from
+  /// and
+  /// marks it as not yet processed, so it is looked at again. Works as
+  /// UndoEjectErrors does, but recorded errors are kept.
   ///
   /// - Parameters:
   ///   - request: Request to send to UndoEjectIgnored.
@@ -2610,7 +2821,15 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to PurgeEjectedAndErrored
+  /// Forgets every ejected file: those ejected by hand as duplicates and those
+  /// ejected as errored or ignored. Their records leave the catalogue (the
+  /// file's row, its duplicate memberships, errors, thumbnails and the record
+  /// of the eject); a duplicate group that loses its representative gets the
+  /// next best one. The files themselves stay in the eject folders and are not
+  /// deleted.
+  /// Not reversible: a purged file can no longer be restored by an undo call.
+  /// Each file leaves a `purge` row in the audit trail.
+  /// `success_count` and `failure_count` count files.
   ///
   /// - Parameters:
   ///   - request: Request to send to PurgeEjectedAndErrored.
@@ -2628,7 +2847,12 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to ResetDuplicates
+  /// Starts duplicate finding over: deletes every duplicate group and its
+  /// members and marks every file as not yet compared. The finder builds the
+  /// groups again in the background. No file is touched.
+  /// `success` is false when the catalogue could not be written. The counts
+  /// are
+  /// not filled.
   ///
   /// - Parameters:
   ///   - request: Request to send to ResetDuplicates.
@@ -2666,7 +2890,12 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to PauseProcessing
+  /// Pauses background work: scheduled jobs and the worker pool stop taking
+  /// work, and a scan or duplicate search that is running is abandoned. Stays
+  /// paused until ResumeProcessing or a restart of the server. Calling it
+  /// while
+  /// paused changes nothing.
+  /// `success` is false only when the server has no scheduler.
   ///
   /// - Parameters:
   ///   - request: Request to send to PauseProcessing.
@@ -2684,7 +2913,12 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to ResumeProcessing
+  /// Lets background work run again after PauseProcessing. Calling it when
+  /// nothing is paused changes nothing. An integrity check pauses and resumes
+  /// on its own; resuming while one runs lets other work write to the
+  /// catalogue
+  /// under it.
+  /// `success` is false only when the server has no scheduler.
   ///
   /// - Parameters:
   ///   - request: Request to send to ResumeProcessing.
@@ -2702,7 +2936,21 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to StartDatabaseIntegrityCheck
+  /// Starts the integrity check in the background and returns at once; follow
+  /// it with GetDatabaseIntegrityCheckStatus. Only one runs at a time: a
+  /// second
+  /// call answers `success` false with a message.
+  /// The check pauses background work, then removes from the catalogue the
+  /// records of every file that is no longer on disk, duplicate groups left
+  /// with one member or none, and thumbnails, analysis results, errors and
+  /// edit
+  /// records that belong to no file. It compacts the database, resumes
+  /// background work, then re-reads the metadata of RAW files and resolves
+  /// place names.
+  /// It never deletes a photograph or an edit's sidecar file; the only files
+  /// it
+  /// deletes are orphaned thumbnails. A file on a drive that is not connected
+  /// is not on disk and its records are removed like any other missing file's.
   ///
   /// - Parameters:
   ///   - request: Request to send to StartDatabaseIntegrityCheck.
@@ -2720,7 +2968,10 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to GetDatabaseIntegrityCheckStatus
+  /// Where the integrity check is and what it has removed so far. After a
+  /// check
+  /// the last one's numbers stay until the next starts. All zero with an empty
+  /// phase when none has run since the server started.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetDatabaseIntegrityCheckStatus.
@@ -2738,7 +2989,12 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to ClearAllCaches
+  /// Deletes everything the server can make again: every thumbnail and preview
+  /// file with their records, the viewer's full-resolution renders, generated
+  /// masks, and the memory of files whose thumbnail or preview failed to
+  /// generate, so they are tried again. Photographs, edits and the catalogue's
+  /// other records are untouched. Thumbnails and previews are made again when
+  /// next asked for.
   ///
   /// - Parameters:
   ///   - request: Request to send to ClearAllCaches.
@@ -2756,7 +3012,13 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to ConfigurePurityOrder
+  /// Sets the order of the tests that choose a duplicate group's
+  /// representative
+  /// (the file to keep) and saves it in the configuration. The duplicate
+  /// finder
+  /// then regroups with the new order. The text is not checked here: see
+  /// `purity_order` for how it is read.
+  /// `success` is false only when the server has no configuration.
   ///
   /// - Parameters:
   ///   - request: Request to send to ConfigurePurityOrder.
@@ -2774,7 +3036,8 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to GetUserTheme
+  /// The colour theme stored for the app's windows. "os" (follow the system)
+  /// when none was stored. The theme belongs to the app, not to one catalogue.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetUserTheme.
@@ -2792,7 +3055,10 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Unary call to SetUserTheme
+  /// Stores the colour theme. Any text is taken; the server does not check it.
+  /// `success` is false only when the server has no database to store it in;
+  /// no
+  /// message is given.
   ///
   /// - Parameters:
   ///   - request: Request to send to SetUserTheme.
@@ -2810,11 +3076,17 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// AUDIT-1: read the audit trail, newest first, a page at a time. There
-  /// are two trails: the open catalogue's own (ejects, restores, purges,
-  /// exports, edits, photographs added, locations, recipes) and the app's
-  /// (what was done to a catalogue as a whole), which outlives a catalogue.
-  /// Rows are only ever added; nothing here changes or removes one.
+  /// AUDIT-1: reads the audit trail, newest first, a page at a time. There are
+  /// two trails: the open catalogue's own (ejects, restores, purges, exports,
+  /// edits, photographs added, locations, recipes) and the app's (what was
+  /// done
+  /// to a catalogue as a whole), which outlives a catalogue. Rows are only
+  /// ever
+  /// added; nothing here changes or removes one.
+  /// INVALID_ARGUMENT: `limit` is negative or above 500, or `before_id` is
+  /// negative. The app's trail on a server that has no app database is an
+  /// empty
+  /// reply, not an error.
   ///
   /// - Parameters:
   ///   - request: Request to send to ListAuditEvents.
@@ -2890,9 +3162,16 @@ internal struct Vurio_Dedup_AdvancedSettingsServiceNIOClient: Vurio_Dedup_Advanc
   }
 }
 
-/// ---------------------------------------------------------
-/// Advanced Settings Service
-/// ---------------------------------------------------------
+/// Maintenance of the open catalogue and a few settings: retrying and
+/// ejecting files that failed or were set aside, forgetting what was ejected,
+/// starting duplicate finding or face grouping over, pausing background work,
+/// the integrity check, clearing caches, and reading the audit trail.
+/// No call here deletes a photograph. An eject moves files into a folder
+/// inside their own location; every other action changes only the catalogue's
+/// records or files the server made itself (thumbnails, previews, renders).
+/// The actions answer OK and report failure in the reply: `success` is false
+/// and `error_message` says why. Only ListAuditEvents refuses with a gRPC
+/// status.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
 internal protocol Vurio_Dedup_AdvancedSettingsServiceAsyncClientProtocol: GRPCClient {
   static var serviceDescriptor: GRPCServiceDescriptor { get }
@@ -3607,9 +3886,18 @@ internal enum Vurio_Dedup_AdvancedSettingsServiceClientMetadata {
   }
 }
 
-/// ---------------------------------------------------------
-/// Media Service
-/// ---------------------------------------------------------
+/// Images of a photograph for display: thumbnails, a screen-sized preview and
+/// the full size.
+///
+/// No call returns pixels. An answer is the path of a JPEG file on the
+/// server's disk, in its cache or the original itself; the client reads the
+/// file, so it must see the same file system as the server.
+///
+/// An image that is not made yet is made in the background. The call answers
+/// UNAVAILABLE at once, and a MediaReadyEvent tells when to ask again. A
+/// photograph is named by `file_path`, its absolute path in the library. An
+/// image already cached is served even while the photograph's drive is
+/// disconnected.
 ///
 /// Usage: instantiate `Vurio_Dedup_MediaServiceClient`, then call methods of this protocol to make API calls.
 internal protocol Vurio_Dedup_MediaServiceClientProtocol: GRPCClient {
@@ -3643,7 +3931,18 @@ extension Vurio_Dedup_MediaServiceClientProtocol {
     return "vurio.dedup.MediaService"
   }
 
-  /// Unary call to GetThumbnail
+  /// A small JPEG of the photograph with its saved edits applied, at the
+  /// photograph's current revision. `size` is rounded to the nearest of 128,
+  /// 256, 512 and 1024 pixels on the longer edge; the smallest cached
+  /// thumbnail
+  /// of at least that size is served, so the file may be larger than asked
+  /// for.
+  ///
+  /// UNAVAILABLE "Thumbnail generating": it is being made; wait for the event
+  /// "thumbnail" of that file and size, then ask again. UNAVAILABLE "Thumbnail
+  /// cache lookup busy": ask again, nothing was started. FAILED_PRECONDITION:
+  /// the file failed three times in a row and is not tried again; the message
+  /// is the reason.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetThumbnail.
@@ -3661,7 +3960,23 @@ extension Vurio_Dedup_MediaServiceClientProtocol {
     )
   }
 
-  /// Unary call to GetPreview
+  /// The image the viewer shows.
+  ///
+  /// With `size` "full": a JPEG at the photograph's own resolution, rendered
+  /// at
+  /// the revision asked for in `render_revision` (0: the original without
+  /// edits; a RAW file is developed). ABORTED "Revision superseded": that
+  /// revision is not the photograph's current one and was not asked for
+  /// earlier. UNAVAILABLE "Full resolution generating": wait for the event
+  /// "preview_full".
+  ///
+  /// With any other `size`: the photograph without its edits. A file that is
+  /// not RAW and not above the size limit (5 MB unless configured) is answered
+  /// with its own path. Otherwise a JPEG of at most 2560 pixels on the longer
+  /// edge is served; UNAVAILABLE "Preview generating": wait for the event
+  /// "preview".
+  ///
+  /// FAILED_PRECONDITION: as for GetThumbnail.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetPreview.
@@ -3679,7 +3994,12 @@ extension Vurio_Dedup_MediaServiceClientProtocol {
     )
   }
 
-  /// Unary call to CancelMediaGeneration
+  /// Drops an image that is waiting to be made because nobody needs it any
+  /// more. A preview that is already being made is stopped as well; a
+  /// thumbnail
+  /// or a full size that is being made is finished and cached. Always answers
+  /// OK, also when there was nothing to drop. No event is sent for a dropped
+  /// image.
   ///
   /// - Parameters:
   ///   - request: Request to send to CancelMediaGeneration.
@@ -3697,9 +4017,16 @@ extension Vurio_Dedup_MediaServiceClientProtocol {
     )
   }
 
-  /// Pushes an event whenever an async thumbnail/preview generation finishes
-  /// (success or failure), so clients don't have to poll GetThumbnail/GetPreview
-  /// on a guessed schedule after an UNAVAILABLE "generating" answer.
+  /// Events about the photographs, for as long as the client keeps the stream
+  /// open: an image asked for with GetThumbnail or GetPreview was made or
+  /// could
+  /// not be, a photograph's edits changed, a mask or an export finished, a
+  /// volume was connected or removed. `media_type` says which.
+  ///
+  /// Every subscriber gets every event sent after it subscribed; nothing
+  /// earlier is replayed. Thumbnails made by the scan are announced too. A
+  /// subscriber that falls more than 1024 events behind loses the oldest. The
+  /// server never ends the stream itself.
   ///
   /// - Parameters:
   ///   - request: Request to send to SubscribeToMediaReady.
@@ -3778,9 +4105,18 @@ internal struct Vurio_Dedup_MediaServiceNIOClient: Vurio_Dedup_MediaServiceClien
   }
 }
 
-/// ---------------------------------------------------------
-/// Media Service
-/// ---------------------------------------------------------
+/// Images of a photograph for display: thumbnails, a screen-sized preview and
+/// the full size.
+///
+/// No call returns pixels. An answer is the path of a JPEG file on the
+/// server's disk, in its cache or the original itself; the client reads the
+/// file, so it must see the same file system as the server.
+///
+/// An image that is not made yet is made in the background. The call answers
+/// UNAVAILABLE at once, and a MediaReadyEvent tells when to ask again. A
+/// photograph is named by `file_path`, its absolute path in the library. An
+/// image already cached is served even while the photograph's drive is
+/// disconnected.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
 internal protocol Vurio_Dedup_MediaServiceAsyncClientProtocol: GRPCClient {
   static var serviceDescriptor: GRPCServiceDescriptor { get }
@@ -6512,7 +6848,10 @@ extension Vurio_Dedup_CatalogueServiceClientProtocol {
     return "vurio.dedup.CatalogueService"
   }
 
-  /// Unary call to ListCatalogues
+  /// Every catalogue the app knows, the most recently opened first, and the
+  /// folder a new one goes into by default. Each one's folder is checked as
+  /// the
+  /// list is made (`available`).
   ///
   /// - Parameters:
   ///   - request: Request to send to ListCatalogues.
@@ -6530,7 +6869,10 @@ extension Vurio_Dedup_CatalogueServiceClientProtocol {
     )
   }
 
-  /// Unary call to GetCurrentCatalogue
+  /// The catalogue this server runs on, or the one it could not open and why.
+  /// Also carries the notice about an action that failed during the last
+  /// restart; the notice is the same on every call until the server starts
+  /// again.
   ///
   /// - Parameters:
   ///   - request: Request to send to GetCurrentCatalogue.
@@ -6548,7 +6890,15 @@ extension Vurio_Dedup_CatalogueServiceClientProtocol {
     )
   }
 
-  /// Unary call to CreateCatalogue
+  /// Makes a new, empty catalogue at <parent>/<name> and adds it to the list.
+  /// It is not opened: call OpenCatalogue for that, so `restarting` is never
+  /// set here. An existing folder is taken when it is empty or holds only the
+  /// photos a deleted catalogue of that name left behind. A refusal is
+  /// reported
+  /// in the reply (`success` false, `error_message`), not as a status.
+  /// Refused:
+  /// a name that cannot be a folder's name, a name already in the list, a
+  /// folder that is there and not empty, a folder that cannot be made.
   ///
   /// - Parameters:
   ///   - request: Request to send to CreateCatalogue.
@@ -6566,7 +6916,13 @@ extension Vurio_Dedup_CatalogueServiceClientProtocol {
     )
   }
 
-  /// Unary call to OpenCatalogue
+  /// Switches the server to another catalogue: the reply says `restarting` and
+  /// the server starts again on it. Opening the one already open succeeds and
+  /// restarts nothing. The folder is not checked here: when it turns out
+  /// unusable the restarted server runs on an empty stand-in and
+  /// GetCurrentCatalogue says why. A refusal is reported in the reply
+  /// (`success` false, `error_message`), not as a status. Refused: an id that
+  /// is not in the list.
   ///
   /// - Parameters:
   ///   - request: Request to send to OpenCatalogue.
@@ -6584,7 +6940,10 @@ extension Vurio_Dedup_CatalogueServiceClientProtocol {
     )
   }
 
-  /// Unary call to SetDefaultCatalogue
+  /// Makes a catalogue the one a launch opens. Nothing restarts. A refusal is
+  /// reported in the reply (`success` false, `error_message`), not as a
+  /// status.
+  /// Refused: an id that is not in the list.
   ///
   /// - Parameters:
   ///   - request: Request to send to SetDefaultCatalogue.
@@ -6602,7 +6961,19 @@ extension Vurio_Dedup_CatalogueServiceClientProtocol {
     )
   }
 
-  /// The name is also the folder's name: the folder is renamed with it.
+  /// Renames a catalogue and its folder, which carry the same name. The
+  /// locations inside the folder follow. A catalogue that is not open is
+  /// renamed before the reply. The open one is checked now, the reply says
+  /// `restarting`, and the rename is done as the server starts again on it; if
+  /// it fails then, CurrentCatalogue.notice says so. The same name succeeds
+  /// and
+  /// changes nothing. A refusal is reported in the reply (`success` false,
+  /// `error_message`), not as a status. Refused: an id that is not in the
+  /// list,
+  /// a name that cannot be a folder's name, a name already in the list, a
+  /// folder of the new name already there, the catalogue's folder not where
+  /// the
+  /// list has it, the catalogue open in another server.
   ///
   /// - Parameters:
   ///   - request: Request to send to RenameCatalogue.
@@ -6620,7 +6991,19 @@ extension Vurio_Dedup_CatalogueServiceClientProtocol {
     )
   }
 
-  /// To <parent>/<name>.
+  /// Moves a catalogue's folder to <parent>/<name>; the name stays. Across
+  /// volumes the folder is copied, the copy checked, and the original removed.
+  /// A catalogue that is not open is moved before the reply, however long the
+  /// copy takes. The open one is checked now, the reply says `restarting`, and
+  /// the move is done as the server starts again on it; if it fails then,
+  /// CurrentCatalogue.notice says so. A move to where it already is succeeds
+  /// and changes nothing. A refusal is reported in the reply (`success` false,
+  /// `error_message`), not as a status. Refused: an id that is not in the
+  /// list,
+  /// an empty `parent`, a place inside the catalogue itself, <parent>/<name>
+  /// already there, the catalogue's folder not where the list has it, the
+  /// catalogue open in another server, a copy that failed (nothing is moved
+  /// then).
   ///
   /// - Parameters:
   ///   - request: Request to send to MoveCatalogue.
@@ -6638,8 +7021,19 @@ extension Vurio_Dedup_CatalogueServiceClientProtocol {
     )
   }
 
-  /// Database, caches and everything else go; imported photos never do
-  /// (kept_folder says where they are).
+  /// Deletes a catalogue: its database, caches, edits and links go, and it
+  /// leaves the list. Imported photos are never deleted: when there are any,
+  /// their folder is left in place and `kept_folder` and `kept_files` say
+  /// where
+  /// and how many. Linked photos' originals are not touched. A folder that is
+  /// gone, or holds something else now, is left alone and only the list entry
+  /// goes. A catalogue that is not open is deleted before the reply. For the
+  /// open one the reply says `restarting` and what will be kept, and the
+  /// deletion is done as the server starts again on another catalogue. A
+  /// refusal is reported in the reply (`success` false, `error_message`), not
+  /// as a status. Refused: an id that is not in the list, the catalogue open
+  /// in
+  /// another server.
   ///
   /// - Parameters:
   ///   - request: Request to send to DeleteCatalogue.
@@ -6657,7 +7051,16 @@ extension Vurio_Dedup_CatalogueServiceClientProtocol {
     )
   }
 
-  /// The catalogue's folder is somewhere else now.
+  /// Records that a catalogue's folder is somewhere else now, after it was
+  /// moved or renamed outside the app. The folder must hold that same
+  /// catalogue. When the folder's name differs and no other catalogue has it,
+  /// the catalogue takes the folder's name. When it is the catalogue this
+  /// server failed to open, the reply says `restarting` and the server starts
+  /// again on it. A refusal is reported in the reply (`success` false,
+  /// `error_message`), not as a status. Refused: an id that is not in the
+  /// list,
+  /// the catalogue open in this server, a folder that holds no catalogue, a
+  /// folder that holds another catalogue.
   ///
   /// - Parameters:
   ///   - request: Request to send to LocateCatalogue.
@@ -6675,11 +7078,18 @@ extension Vurio_Dedup_CatalogueServiceClientProtocol {
     )
   }
 
-  /// CAT-4: what a drop onto the app does, one choice for the whole drop.
-  /// Import copies the photos into <catalogue>/vurio/<yyyy-mm-dd>/ (the day
-  /// taken, else the day the file was created); the originals stay as they
-  /// are. Link leaves them in place: a file is linked into the catalogue's
-  /// "linked" location, a folder becomes a location of its own.
+  /// Adds files and folders to the open catalogue, one choice for the whole
+  /// list: import or link.
+  /// Import copies every photo, folders searched to any depth and hidden files
+  /// left out, into <catalogue>/vurio/<yyyy-mm-dd>/ (the day taken, else the
+  /// day the file was created). The originals stay as they are. A file with a
+  /// name already taken that day is stored as "name (2).jpg".
+  /// Link leaves everything in place: a file gets a symbolic link in
+  /// <catalogue>/linked/, a folder becomes a location of its own.
+  /// The reply comes when the copies or links are made; the new photos appear
+  /// in the library as the scan that follows finds them. `success` is false
+  /// only when no catalogue is open; what went wrong with single files is in
+  /// `failed`, and the rest are still added.
   ///
   /// - Parameters:
   ///   - request: Request to send to AddToCatalogue.
@@ -7222,6 +7632,18 @@ internal enum Vurio_Dedup_CatalogueServiceClientMetadata {
 internal protocol Vurio_Dedup_SecurityServiceProvider: CallHandlerProvider {
   var interceptors: Vurio_Dedup_SecurityServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Exchanges the server's startup cookie for the session token. The only
+  /// call
+  /// that needs no token; every other call without a valid one is closed with
+  /// UNAUTHENTICATED.
+  /// A refusal is reported in the reply (`ok` false, `error_message`), not as
+  /// a
+  /// status. The checks run in this order: the cookie, then the build (version
+  /// and commit must equal the server's), then whether another client holds
+  /// the
+  /// Session stream.
+  /// UNAVAILABLE: the server is about to start again on another catalogue; try
+  /// again and pair with the new one.
   func handshake(request: Vurio_Dedup_HandshakeRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_HandshakeResponse>
 
   /// Requires the session token. The server writes a SessionEvent about once
@@ -7286,6 +7708,18 @@ internal protocol Vurio_Dedup_SecurityServiceAsyncProvider: CallHandlerProvider,
   static var serviceDescriptor: GRPCServiceDescriptor { get }
   var interceptors: Vurio_Dedup_SecurityServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Exchanges the server's startup cookie for the session token. The only
+  /// call
+  /// that needs no token; every other call without a valid one is closed with
+  /// UNAUTHENTICATED.
+  /// A refusal is reported in the reply (`ok` false, `error_message`), not as
+  /// a
+  /// status. The checks run in this order: the cookie, then the build (version
+  /// and commit must equal the server's), then whether another client holds
+  /// the
+  /// Session stream.
+  /// UNAVAILABLE: the server is about to start again on another catalogue; try
+  /// again and pair with the new one.
   func handshake(
     request: Vurio_Dedup_HandshakeRequest,
     context: GRPCAsyncServerCallContext
@@ -7379,16 +7813,25 @@ internal enum Vurio_Dedup_SecurityServiceServerMetadata {
     )
   }
 }
-/// ---------------------------------------------------------
-/// Config & Settings Services
-/// ---------------------------------------------------------
+/// The server's settings: named values of four kinds (true or false, whole
+/// number, number, text), each with a description. A change is kept in the
+/// server's configuration file and takes effect in the parts of the server
+/// that watch that setting.
 ///
 /// To build a server, implement a class that conforms to this protocol.
 internal protocol Vurio_Dedup_ConfigServiceProvider: CallHandlerProvider {
   var interceptors: Vurio_Dedup_ConfigServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Every setting with its value and descriptions, as one JSON text. The
+  /// request's `key` is not read: the reply always holds all of them.
   func getConfig(request: Vurio_Dedup_GetConfigRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_GetConfigResponse>
 
+  /// Sets one setting and saves the configuration. A refusal is reported in
+  /// the
+  /// reply (`success` false, `error_message`), not as a status: the key is not
+  /// a setting, the text cannot be read as the setting's kind, or the
+  /// setting's
+  /// own check turned the value down. Nothing is saved then.
   func updateConfig(request: Vurio_Dedup_UpdateConfigRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_UpdateConfigResponse>
 }
 
@@ -7428,9 +7871,10 @@ extension Vurio_Dedup_ConfigServiceProvider {
   }
 }
 
-/// ---------------------------------------------------------
-/// Config & Settings Services
-/// ---------------------------------------------------------
+/// The server's settings: named values of four kinds (true or false, whole
+/// number, number, text), each with a description. A change is kept in the
+/// server's configuration file and takes effect in the parts of the server
+/// that watch that setting.
 ///
 /// To implement a server, implement an object which conforms to this protocol.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -7438,11 +7882,19 @@ internal protocol Vurio_Dedup_ConfigServiceAsyncProvider: CallHandlerProvider, S
   static var serviceDescriptor: GRPCServiceDescriptor { get }
   var interceptors: Vurio_Dedup_ConfigServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Every setting with its value and descriptions, as one JSON text. The
+  /// request's `key` is not read: the reply always holds all of them.
   func getConfig(
     request: Vurio_Dedup_GetConfigRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_GetConfigResponse
 
+  /// Sets one setting and saves the configuration. A refusal is reported in
+  /// the
+  /// reply (`success` false, `error_message`), not as a status: the key is not
+  /// a setting, the text cannot be read as the setting's kind, or the
+  /// setting's
+  /// own check turned the value down. Nothing is saved then.
   func updateConfig(
     request: Vurio_Dedup_UpdateConfigRequest,
     context: GRPCAsyncServerCallContext
@@ -7527,25 +7979,80 @@ internal enum Vurio_Dedup_ConfigServiceServerMetadata {
     )
   }
 }
-/// ---------------------------------------------------------
-/// Media Locations Service
-/// ---------------------------------------------------------
+/// Media locations: the folders the catalogue scans for photographs and
+/// videos.
+///
+/// A location is named by its path as it was registered. Paths are matched
+/// without regard to case, to "\" against "/" or to a trailing slash. The
+/// calls here answer OK and report a refusal in `success` and
+/// `error_message`; no call moves or deletes a photograph, except that
+/// DeregisterLocation puts ejected files back.
 ///
 /// To build a server, implement a class that conforms to this protocol.
 internal protocol Vurio_Dedup_MediaLocationsServiceProvider: CallHandlerProvider {
   var interceptors: Vurio_Dedup_MediaLocationsServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Registers a folder as a media location and starts scanning it.
+  /// Registering
+  /// a folder that is already registered scans it again. The folder is not
+  /// required to exist: a location on a drive that is not connected can be
+  /// registered.
+  ///
+  /// `success` false: the path is empty, the registration could not be stored,
+  /// or the edits folder is in use by another location (nothing is registered
+  /// then). When the location was registered but its edits folder could not be
+  /// set, `success` is true and `error_message` says why.
   func registerLocation(request: Vurio_Dedup_RegisterLocationRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_RegisterLocationResponse>
 
+  /// Removes a media location: the catalogue forgets its files, their
+  /// duplicate
+  /// groups, cached images and edits. The photographs stay on disk. Files that
+  /// were ejected from the location are moved back to where they were first.
+  /// Work waiting in the server's queues is dropped and a running scan is
+  /// stopped.
+  ///
+  /// `success` false: the location is the open catalogue's own imports or
+  /// linked folder (nothing is changed), or the path was not registered.
   func deregisterLocation(request: Vurio_Dedup_DeregisterLocationRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_DeregisterLocationResponse>
 
+  /// Tells the catalogue that a location's folder is now at another path,
+  /// after
+  /// the user moved it or a drive came back under another name. Nothing is
+  /// moved on disk: the stored path of every file of the location is
+  /// rewritten.
+  ///
+  /// Before anything changes the server looks for up to 20 of the location's
+  /// files under `new_path`, by relative path and byte size, and refuses
+  /// unless
+  /// at least 80% are there. `success` false also when a path is empty,
+  /// `old_path` is not a location, `new_path` is not an existing folder, or
+  /// the
+  /// location has no files.
+  ///
+  /// When only some files could be rewritten `success` is false,
+  /// `files_updated` is above 0, and both paths stay registered so the call
+  /// can
+  /// be repeated.
   func changePath(request: Vurio_Dedup_ChangePathRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ChangePathResponse>
 
+  /// The registered locations and the counts behind the status bar: files
+  /// scanned, processed and failed, duplicate finding, face scanning, worker
+  /// threads. Cheap enough to poll; the app asks every 2 seconds. Never
+  /// refuses: a count the server cannot read is 0.
   func getStatus(request: Vurio_Dedup_GetStatusRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_GetStatusResponse>
 
-  /// Relink a disconnected media location: the user points to a file they
-  /// located on disk; the server validates it against stored metadata, derives
-  /// the new root, and remaps the whole location.
+  /// Relinks a disconnected location from one file the user found.
+  /// `located_path` must be the same file as `member_path`: same byte size and
+  /// same path below the location's root. The server takes the new root from
+  /// it
+  /// and then does what ChangePath does, with the same check of a sample of
+  /// files.
+  ///
+  /// `success` is true when at least one file was relinked; `error_message`
+  /// may
+  /// still name files that were not. `success` false: a path is empty,
+  /// `member_path` is not in the catalogue, `located_path` is not a file, the
+  /// size or sub-path differs, or ChangePath refused.
   func locateMissingFile(request: Vurio_Dedup_LocateMissingFileRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_LocateMissingFileResponse>
 }
 
@@ -7612,9 +8119,14 @@ extension Vurio_Dedup_MediaLocationsServiceProvider {
   }
 }
 
-/// ---------------------------------------------------------
-/// Media Locations Service
-/// ---------------------------------------------------------
+/// Media locations: the folders the catalogue scans for photographs and
+/// videos.
+///
+/// A location is named by its path as it was registered. Paths are matched
+/// without regard to case, to "\" against "/" or to a trailing slash. The
+/// calls here answer OK and report a refusal in `success` and
+/// `error_message`; no call moves or deletes a photograph, except that
+/// DeregisterLocation puts ejected files back.
 ///
 /// To implement a server, implement an object which conforms to this protocol.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -7622,29 +8134,79 @@ internal protocol Vurio_Dedup_MediaLocationsServiceAsyncProvider: CallHandlerPro
   static var serviceDescriptor: GRPCServiceDescriptor { get }
   var interceptors: Vurio_Dedup_MediaLocationsServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Registers a folder as a media location and starts scanning it.
+  /// Registering
+  /// a folder that is already registered scans it again. The folder is not
+  /// required to exist: a location on a drive that is not connected can be
+  /// registered.
+  ///
+  /// `success` false: the path is empty, the registration could not be stored,
+  /// or the edits folder is in use by another location (nothing is registered
+  /// then). When the location was registered but its edits folder could not be
+  /// set, `success` is true and `error_message` says why.
   func registerLocation(
     request: Vurio_Dedup_RegisterLocationRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_RegisterLocationResponse
 
+  /// Removes a media location: the catalogue forgets its files, their
+  /// duplicate
+  /// groups, cached images and edits. The photographs stay on disk. Files that
+  /// were ejected from the location are moved back to where they were first.
+  /// Work waiting in the server's queues is dropped and a running scan is
+  /// stopped.
+  ///
+  /// `success` false: the location is the open catalogue's own imports or
+  /// linked folder (nothing is changed), or the path was not registered.
   func deregisterLocation(
     request: Vurio_Dedup_DeregisterLocationRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_DeregisterLocationResponse
 
+  /// Tells the catalogue that a location's folder is now at another path,
+  /// after
+  /// the user moved it or a drive came back under another name. Nothing is
+  /// moved on disk: the stored path of every file of the location is
+  /// rewritten.
+  ///
+  /// Before anything changes the server looks for up to 20 of the location's
+  /// files under `new_path`, by relative path and byte size, and refuses
+  /// unless
+  /// at least 80% are there. `success` false also when a path is empty,
+  /// `old_path` is not a location, `new_path` is not an existing folder, or
+  /// the
+  /// location has no files.
+  ///
+  /// When only some files could be rewritten `success` is false,
+  /// `files_updated` is above 0, and both paths stay registered so the call
+  /// can
+  /// be repeated.
   func changePath(
     request: Vurio_Dedup_ChangePathRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_ChangePathResponse
 
+  /// The registered locations and the counts behind the status bar: files
+  /// scanned, processed and failed, duplicate finding, face scanning, worker
+  /// threads. Cheap enough to poll; the app asks every 2 seconds. Never
+  /// refuses: a count the server cannot read is 0.
   func getStatus(
     request: Vurio_Dedup_GetStatusRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_GetStatusResponse
 
-  /// Relink a disconnected media location: the user points to a file they
-  /// located on disk; the server validates it against stored metadata, derives
-  /// the new root, and remaps the whole location.
+  /// Relinks a disconnected location from one file the user found.
+  /// `located_path` must be the same file as `member_path`: same byte size and
+  /// same path below the location's root. The server takes the new root from
+  /// it
+  /// and then does what ChangePath does, with the same check of a sample of
+  /// files.
+  ///
+  /// `success` is true when at least one file was relinked; `error_message`
+  /// may
+  /// still name files that were not. `success` false: a path is empty,
+  /// `member_path` is not in the catalogue, `located_path` is not a file, the
+  /// size or sub-path differs, or ChangePath refused.
   func locateMissingFile(
     request: Vurio_Dedup_LocateMissingFileRequest,
     context: GRPCAsyncServerCallContext
@@ -7789,71 +8351,172 @@ internal enum Vurio_Dedup_MediaLocationsServiceServerMetadata {
     )
   }
 }
-/// ---------------------------------------------------------
-/// Duplicates Service
-/// ---------------------------------------------------------
+/// The photographs of the open catalogue as the app lists them: by capture
+/// day, with search and the people filter, and by duplicate group. Also
+/// ejecting (moving a file aside into its location's eject folder) and
+/// restoring, folding old ejects into one tile a day, and the people the face
+/// scan has grouped.
+/// A call answers INTERNAL "Database missing" when no catalogue is open.
+/// Calls that move files or change people answer OK and report a refusal in
+/// the reply's success flag and error_message.
 ///
 /// To build a server, implement a class that conforms to this protocol.
 internal protocol Vurio_Dedup_DuplicatesServiceProvider: CallHandlerProvider {
   var interceptors: Vurio_Dedup_DuplicatesServiceServerInterceptorFactoryProtocol? { get }
 
+  /// One page of the duplicate groups, each with all its members. Groups are
+  /// ordered by their representative's date, newest first, then by id, highest
+  /// first. A group with fewer than two members is left out of the reply but
+  /// still counted in the offset and in total_groups, so a page can hold fewer
+  /// groups than `limit`.
   func getDuplicateGroups(request: Vurio_Dedup_GetGroupsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_GetGroupsResponse>
 
-  /// Day-based "ALL" view: every scanned file grouped by capture day
-  /// (EXIF datetime, falling back to file mtime, then scan time),
-  /// paginated over days (newest day first).
+  /// One page of the day view: the photographs grouped by capture day, newest
+  /// day first. Videos, ignored files and files that failed processing are
+  /// left
+  /// out. The capture time is the EXIF date and time, else the file's
+  /// modification time, else the time it was scanned.
+  /// Without a search, a duplicate group is shown whole on its
+  /// representative's
+  /// day: the other members sit beside it whatever their own day. With
+  /// `search_query` or `filter_cluster_id` set, only the matches are listed,
+  /// each on its own day.
+  /// UNIMPLEMENTED: a query was given and text search is not available.
+  /// UNAVAILABLE: the search failed (the message says why), or the catalogue
+  /// was busy; the client keeps what it has and asks again.
   func getDayGroups(request: Vurio_Dedup_GetDayGroupsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_GetDayGroupsResponse>
 
-  /// FACE-3: People tab.
+  /// The face clusters (people) the face scan has made, largest first.
   func listFaceClusters(request: Vurio_Dedup_ListFaceClustersRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ListFaceClustersResponse>
 
+  /// Names a cluster as a person, or clears its name, and replaces that
+  /// person's other names. A name is matched without regard to case. When
+  /// another cluster already carries the name, all clusters of that person are
+  /// merged into the largest one, and faces that fit the merged cluster badly
+  /// are set loose again (purged_faces). A person left with no cluster is
+  /// deleted.
+  /// Refused with success false and "Failed to name cluster".
   func nameFaceCluster(request: Vurio_Dedup_NameFaceClusterRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_FaceClusterActionResponse>
 
+  /// Moves the faces of the source clusters into the target and deletes the
+  /// sources. The target keeps its name, or takes the first named source's
+  /// when
+  /// it has none. A pinned cover is kept; the target's wins when both are
+  /// pinned. Faces that fit the merged cluster badly are set loose again
+  /// (purged_faces).
+  /// Refused with success false and "Failed to merge clusters" when the target
+  /// does not exist or none of the sources does.
   func mergeFaceClusters(request: Vurio_Dedup_MergeFaceClustersRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_FaceClusterActionResponse>
 
+  /// Hides a cluster from the list of people, or shows it again. Its faces and
+  /// name are kept. An id that names no cluster changes nothing and is not
+  /// reported.
   func setFaceClusterHidden(request: Vurio_Dedup_SetFaceClusterHiddenRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_FaceClusterActionResponse>
 
+  /// One page of a cluster's faces, best quality first, each with how well it
+  /// fits the cluster.
   func listClusterFaces(request: Vurio_Dedup_ListClusterFacesRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ListClusterFacesResponse>
 
+  /// Takes one face out of its cluster ("not this person"). The server
+  /// remembers that the face does not belong there, so grouping never puts it
+  /// back, also after a merge. The face scan may place it in another cluster
+  /// later. A cluster left with no face is deleted.
+  /// Refused with success false and "Failed to remove face" when the face does
+  /// not exist or is in no cluster.
   func removeFaceFromCluster(request: Vurio_Dedup_RemoveFaceFromClusterRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_FaceClusterActionResponse>
 
+  /// Pins one face as the cluster's cover. A pinned cover is no longer
+  /// replaced
+  /// by a better face; the pin ends only when that face leaves the cluster.
+  /// Refused with success false and "face is not in this cluster".
   func setFaceClusterCover(request: Vurio_Dedup_SetFaceClusterCoverRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_FaceClusterActionResponse>
 
+  /// Deletes a cluster and sets its faces loose, so the face scan groups them
+  /// again under the current rules. The person and their other names are
+  /// deleted when this was their only cluster. What "not this person" recorded
+  /// against the cluster is forgotten.
+  /// Refused with success false and "Failed to dissolve cluster" when the
+  /// cluster does not exist.
   func dissolveFaceCluster(request: Vurio_Dedup_DissolveFaceClusterRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_FaceClusterActionResponse>
 
-  /// Fetch more files for a single day (horizontal-scroll pagination within a
-  /// day row); offset/limit page over the day's files in taken_time order.
+  /// More photographs of one day of the day view, in the order GetDayGroups
+  /// lists them. Send the same search fields the day list was fetched with. A
+  /// day with no photographs answers an empty list.
+  /// INVALID_ARGUMENT: `day` is empty. UNIMPLEMENTED and UNAVAILABLE: as
+  /// GetDayGroups.
   func getDayFiles(request: Vurio_Dedup_GetDayFilesRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_GetDayFilesResponse>
 
+  /// Ejects files: moves each into the eject folder of its location and points
+  /// the catalogue at the new place. Any file of the catalogue can be ejected,
+  /// not only a duplicate. The eject folder is a folder "ejected_<uuid>" in
+  /// the
+  /// location, made at the location's first eject. A file whose name is taken
+  /// there goes into a sub-folder "<name>_<n>". Each eject is written to the
+  /// audit trail.
+  /// The catalogue is updated once, after all the moves. If that fails every
+  /// move is taken back and every file counts as failed. A file already in an
+  /// eject folder counts as a success. A file on a disconnected volume is
+  /// skipped.
+  /// Always answers OK; the reply carries the counts.
   func ejectDuplicates(request: Vurio_Dedup_EjectDuplicatesRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_EjectDuplicatesResponse>
 
+  /// Restores ejected files: moves each back to the place it was ejected from
+  /// and points the catalogue at it again. Each restore is written to the
+  /// audit
+  /// trail. An eject folder left empty is removed.
+  /// A file is skipped when the volume of its eject folder or of its original
+  /// place is disconnected. An ejected file that is gone from the disk counts
+  /// as failed and its eject record is dropped.
+  /// Always answers OK; the reply carries the counts.
   func undoEjectDuplicates(request: Vurio_Dedup_UndoEjectDuplicatesRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_UndoEjectDuplicatesResponse>
 
-  /// EJECT-FOLD-1: restores every folded ejected photo of one day of the
-  /// day view (DayGroup.folded_ejected of them).
+  /// Restores every folded ejected photograph of one day of the day view, as
+  /// UndoEjectDuplicates does. Ejected photographs of the day that are still
+  /// shown on their own are left alone. A day with nothing folded answers
+  /// success with all counts 0.
+  /// INVALID_ARGUMENT: `day` is empty.
   func restoreDayEjected(request: Vurio_Dedup_RestoreDayEjectedRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_UndoEjectDuplicatesResponse>
 
-  /// EJECT-FOLD-2: folds every ejected photo of one day into the day's
-  /// tile, or unfolds them so each is shown on its own again. Moves no file
-  /// and is not written to the audit trail.
+  /// Folds every ejected photograph of one day into the day's tile, or unfolds
+  /// them so each is shown on its own again. Moves no file and is not written
+  /// to the audit trail.
+  /// INVALID_ARGUMENT: `day` is empty. INTERNAL: the change could not be
+  /// saved.
   func setDayEjectFold(request: Vurio_Dedup_SetDayEjectFoldRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetDayEjectFoldResponse>
 
-  /// EJECT-FOLD-1: when an ejected photo stops being shown on its own.
+  /// When an ejected photograph stops being shown on its own. Until something
+  /// is stored: folding on, after 24 hours.
   func getEjectSettings(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_EjectSettings>
 
+  /// Stores the eject settings in the catalogue and answers what was stored.
+  /// INVALID_ARGUMENT: fold_after_hours is below 0 or above 87600 (ten years).
+  /// INTERNAL: the settings could not be saved.
   func setEjectSettings(request: Vurio_Dedup_EjectSettings, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_EjectSettings>
 
-  /// Paths-only queries for bulk eject/restore: the client keeps its chunked
-  /// operation (per-chunk progress, cancellable between chunks) without first
-  /// downloading every group's full member payload just to build a path list.
+  /// The paths an "eject all duplicates" would take: every member of a group
+  /// of
+  /// two or more that is not the representative, is not ejected yet and is
+  /// within `tightness` of the representative. Only paths are returned, so the
+  /// client can eject them in chunks. A catalogue that cannot be read answers
+  /// an empty list.
   func getEligibleDuplicatePaths(request: Vurio_Dedup_GetEligibleDuplicatePathsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_DuplicatePathsResponse>
 
+  /// The paths a "restore all duplicates" would take: every member of a group
+  /// of two or more, representatives included, that lies in an eject folder.
+  /// Files ejected for another reason (failed or ignored files) are not
+  /// listed.
   func getEjectedDuplicatePaths(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_DuplicatePathsResponse>
 
+  /// A stream that tells the client the duplicate groups changed. Nothing is
+  /// sent when the stream opens. One RELOAD is sent each time the duplicate
+  /// finder has rebuilt the groups; a RELOAD is not queued behind one the
+  /// client has not read yet. The stream stays open until the client cancels
+  /// it.
+  /// The server sends RELOAD only: ADDED, UPDATED and DELETED are never sent.
   func subscribeToDuplicateUpdates(request: Vurio_Dedup_Empty, context: StreamingResponseCallContext<Vurio_Dedup_DuplicateGroupUpdate>) -> EventLoopFuture<GRPCStatus>
 
-  /// Current row index of one group in the BINNED display order. The client
-  /// uses it to re-anchor its scroll position after a re-cluster moves rows.
+  /// The row of one group in the order GetDuplicateGroups lists them, so a
+  /// client can find a group again after a RELOAD moved the rows.
   func getGroupIndex(request: Vurio_Dedup_GetGroupIndexRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_GetGroupIndexResponse>
 }
 
@@ -8064,9 +8727,14 @@ extension Vurio_Dedup_DuplicatesServiceProvider {
   }
 }
 
-/// ---------------------------------------------------------
-/// Duplicates Service
-/// ---------------------------------------------------------
+/// The photographs of the open catalogue as the app lists them: by capture
+/// day, with search and the people filter, and by duplicate group. Also
+/// ejecting (moving a file aside into its location's eject folder) and
+/// restoring, folding old ejects into one tile a day, and the people the face
+/// scan has grouped.
+/// A call answers INTERNAL "Database missing" when no catalogue is open.
+/// Calls that move files or change people answer OK and report a refusal in
+/// the reply's success flag and error_message.
 ///
 /// To implement a server, implement an object which conforms to this protocol.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -8074,124 +8742,220 @@ internal protocol Vurio_Dedup_DuplicatesServiceAsyncProvider: CallHandlerProvide
   static var serviceDescriptor: GRPCServiceDescriptor { get }
   var interceptors: Vurio_Dedup_DuplicatesServiceServerInterceptorFactoryProtocol? { get }
 
+  /// One page of the duplicate groups, each with all its members. Groups are
+  /// ordered by their representative's date, newest first, then by id, highest
+  /// first. A group with fewer than two members is left out of the reply but
+  /// still counted in the offset and in total_groups, so a page can hold fewer
+  /// groups than `limit`.
   func getDuplicateGroups(
     request: Vurio_Dedup_GetGroupsRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_GetGroupsResponse
 
-  /// Day-based "ALL" view: every scanned file grouped by capture day
-  /// (EXIF datetime, falling back to file mtime, then scan time),
-  /// paginated over days (newest day first).
+  /// One page of the day view: the photographs grouped by capture day, newest
+  /// day first. Videos, ignored files and files that failed processing are
+  /// left
+  /// out. The capture time is the EXIF date and time, else the file's
+  /// modification time, else the time it was scanned.
+  /// Without a search, a duplicate group is shown whole on its
+  /// representative's
+  /// day: the other members sit beside it whatever their own day. With
+  /// `search_query` or `filter_cluster_id` set, only the matches are listed,
+  /// each on its own day.
+  /// UNIMPLEMENTED: a query was given and text search is not available.
+  /// UNAVAILABLE: the search failed (the message says why), or the catalogue
+  /// was busy; the client keeps what it has and asks again.
   func getDayGroups(
     request: Vurio_Dedup_GetDayGroupsRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_GetDayGroupsResponse
 
-  /// FACE-3: People tab.
+  /// The face clusters (people) the face scan has made, largest first.
   func listFaceClusters(
     request: Vurio_Dedup_ListFaceClustersRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_ListFaceClustersResponse
 
+  /// Names a cluster as a person, or clears its name, and replaces that
+  /// person's other names. A name is matched without regard to case. When
+  /// another cluster already carries the name, all clusters of that person are
+  /// merged into the largest one, and faces that fit the merged cluster badly
+  /// are set loose again (purged_faces). A person left with no cluster is
+  /// deleted.
+  /// Refused with success false and "Failed to name cluster".
   func nameFaceCluster(
     request: Vurio_Dedup_NameFaceClusterRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_FaceClusterActionResponse
 
+  /// Moves the faces of the source clusters into the target and deletes the
+  /// sources. The target keeps its name, or takes the first named source's
+  /// when
+  /// it has none. A pinned cover is kept; the target's wins when both are
+  /// pinned. Faces that fit the merged cluster badly are set loose again
+  /// (purged_faces).
+  /// Refused with success false and "Failed to merge clusters" when the target
+  /// does not exist or none of the sources does.
   func mergeFaceClusters(
     request: Vurio_Dedup_MergeFaceClustersRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_FaceClusterActionResponse
 
+  /// Hides a cluster from the list of people, or shows it again. Its faces and
+  /// name are kept. An id that names no cluster changes nothing and is not
+  /// reported.
   func setFaceClusterHidden(
     request: Vurio_Dedup_SetFaceClusterHiddenRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_FaceClusterActionResponse
 
+  /// One page of a cluster's faces, best quality first, each with how well it
+  /// fits the cluster.
   func listClusterFaces(
     request: Vurio_Dedup_ListClusterFacesRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_ListClusterFacesResponse
 
+  /// Takes one face out of its cluster ("not this person"). The server
+  /// remembers that the face does not belong there, so grouping never puts it
+  /// back, also after a merge. The face scan may place it in another cluster
+  /// later. A cluster left with no face is deleted.
+  /// Refused with success false and "Failed to remove face" when the face does
+  /// not exist or is in no cluster.
   func removeFaceFromCluster(
     request: Vurio_Dedup_RemoveFaceFromClusterRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_FaceClusterActionResponse
 
+  /// Pins one face as the cluster's cover. A pinned cover is no longer
+  /// replaced
+  /// by a better face; the pin ends only when that face leaves the cluster.
+  /// Refused with success false and "face is not in this cluster".
   func setFaceClusterCover(
     request: Vurio_Dedup_SetFaceClusterCoverRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_FaceClusterActionResponse
 
+  /// Deletes a cluster and sets its faces loose, so the face scan groups them
+  /// again under the current rules. The person and their other names are
+  /// deleted when this was their only cluster. What "not this person" recorded
+  /// against the cluster is forgotten.
+  /// Refused with success false and "Failed to dissolve cluster" when the
+  /// cluster does not exist.
   func dissolveFaceCluster(
     request: Vurio_Dedup_DissolveFaceClusterRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_FaceClusterActionResponse
 
-  /// Fetch more files for a single day (horizontal-scroll pagination within a
-  /// day row); offset/limit page over the day's files in taken_time order.
+  /// More photographs of one day of the day view, in the order GetDayGroups
+  /// lists them. Send the same search fields the day list was fetched with. A
+  /// day with no photographs answers an empty list.
+  /// INVALID_ARGUMENT: `day` is empty. UNIMPLEMENTED and UNAVAILABLE: as
+  /// GetDayGroups.
   func getDayFiles(
     request: Vurio_Dedup_GetDayFilesRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_GetDayFilesResponse
 
+  /// Ejects files: moves each into the eject folder of its location and points
+  /// the catalogue at the new place. Any file of the catalogue can be ejected,
+  /// not only a duplicate. The eject folder is a folder "ejected_<uuid>" in
+  /// the
+  /// location, made at the location's first eject. A file whose name is taken
+  /// there goes into a sub-folder "<name>_<n>". Each eject is written to the
+  /// audit trail.
+  /// The catalogue is updated once, after all the moves. If that fails every
+  /// move is taken back and every file counts as failed. A file already in an
+  /// eject folder counts as a success. A file on a disconnected volume is
+  /// skipped.
+  /// Always answers OK; the reply carries the counts.
   func ejectDuplicates(
     request: Vurio_Dedup_EjectDuplicatesRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_EjectDuplicatesResponse
 
+  /// Restores ejected files: moves each back to the place it was ejected from
+  /// and points the catalogue at it again. Each restore is written to the
+  /// audit
+  /// trail. An eject folder left empty is removed.
+  /// A file is skipped when the volume of its eject folder or of its original
+  /// place is disconnected. An ejected file that is gone from the disk counts
+  /// as failed and its eject record is dropped.
+  /// Always answers OK; the reply carries the counts.
   func undoEjectDuplicates(
     request: Vurio_Dedup_UndoEjectDuplicatesRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_UndoEjectDuplicatesResponse
 
-  /// EJECT-FOLD-1: restores every folded ejected photo of one day of the
-  /// day view (DayGroup.folded_ejected of them).
+  /// Restores every folded ejected photograph of one day of the day view, as
+  /// UndoEjectDuplicates does. Ejected photographs of the day that are still
+  /// shown on their own are left alone. A day with nothing folded answers
+  /// success with all counts 0.
+  /// INVALID_ARGUMENT: `day` is empty.
   func restoreDayEjected(
     request: Vurio_Dedup_RestoreDayEjectedRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_UndoEjectDuplicatesResponse
 
-  /// EJECT-FOLD-2: folds every ejected photo of one day into the day's
-  /// tile, or unfolds them so each is shown on its own again. Moves no file
-  /// and is not written to the audit trail.
+  /// Folds every ejected photograph of one day into the day's tile, or unfolds
+  /// them so each is shown on its own again. Moves no file and is not written
+  /// to the audit trail.
+  /// INVALID_ARGUMENT: `day` is empty. INTERNAL: the change could not be
+  /// saved.
   func setDayEjectFold(
     request: Vurio_Dedup_SetDayEjectFoldRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_SetDayEjectFoldResponse
 
-  /// EJECT-FOLD-1: when an ejected photo stops being shown on its own.
+  /// When an ejected photograph stops being shown on its own. Until something
+  /// is stored: folding on, after 24 hours.
   func getEjectSettings(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_EjectSettings
 
+  /// Stores the eject settings in the catalogue and answers what was stored.
+  /// INVALID_ARGUMENT: fold_after_hours is below 0 or above 87600 (ten years).
+  /// INTERNAL: the settings could not be saved.
   func setEjectSettings(
     request: Vurio_Dedup_EjectSettings,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_EjectSettings
 
-  /// Paths-only queries for bulk eject/restore: the client keeps its chunked
-  /// operation (per-chunk progress, cancellable between chunks) without first
-  /// downloading every group's full member payload just to build a path list.
+  /// The paths an "eject all duplicates" would take: every member of a group
+  /// of
+  /// two or more that is not the representative, is not ejected yet and is
+  /// within `tightness` of the representative. Only paths are returned, so the
+  /// client can eject them in chunks. A catalogue that cannot be read answers
+  /// an empty list.
   func getEligibleDuplicatePaths(
     request: Vurio_Dedup_GetEligibleDuplicatePathsRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_DuplicatePathsResponse
 
+  /// The paths a "restore all duplicates" would take: every member of a group
+  /// of two or more, representatives included, that lies in an eject folder.
+  /// Files ejected for another reason (failed or ignored files) are not
+  /// listed.
   func getEjectedDuplicatePaths(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_DuplicatePathsResponse
 
+  /// A stream that tells the client the duplicate groups changed. Nothing is
+  /// sent when the stream opens. One RELOAD is sent each time the duplicate
+  /// finder has rebuilt the groups; a RELOAD is not queued behind one the
+  /// client has not read yet. The stream stays open until the client cancels
+  /// it.
+  /// The server sends RELOAD only: ADDED, UPDATED and DELETED are never sent.
   func subscribeToDuplicateUpdates(
     request: Vurio_Dedup_Empty,
     responseStream: GRPCAsyncResponseStreamWriter<Vurio_Dedup_DuplicateGroupUpdate>,
     context: GRPCAsyncServerCallContext
   ) async throws
 
-  /// Current row index of one group in the BINNED display order. The client
-  /// uses it to re-anchor its scroll position after a re-cluster moves rows.
+  /// The row of one group in the order GetDuplicateGroups lists them, so a
+  /// client can find a group again after a RELOAD moved the rows.
   func getGroupIndex(
     request: Vurio_Dedup_GetGroupIndexRequest,
     context: GRPCAsyncServerCallContext
@@ -8656,26 +9420,89 @@ internal enum Vurio_Dedup_DuplicatesServiceServerMetadata {
     )
   }
 }
-/// ---------------------------------------------------------
-/// Advanced Settings Service
-/// ---------------------------------------------------------
+/// Maintenance of the open catalogue and a few settings: retrying and
+/// ejecting files that failed or were set aside, forgetting what was ejected,
+/// starting duplicate finding or face grouping over, pausing background work,
+/// the integrity check, clearing caches, and reading the audit trail.
+/// No call here deletes a photograph. An eject moves files into a folder
+/// inside their own location; every other action changes only the catalogue's
+/// records or files the server made itself (thumbnails, previews, renders).
+/// The actions answer OK and report failure in the reply: `success` is false
+/// and `error_message` says why. Only ListAuditEvents refuses with a gRPC
+/// status.
 ///
 /// To build a server, implement a class that conforms to this protocol.
 internal protocol Vurio_Dedup_AdvancedSettingsServiceProvider: CallHandlerProvider {
   var interceptors: Vurio_Dedup_AdvancedSettingsServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Marks every file whose processing failed as not yet processed, so the
+  /// next
+  /// scan tries it again. Files that are only waiting (queued, or held back
+  /// while the server is busy) are left as they are. Nothing is moved or
+  /// deleted.
+  /// `success` is false when the catalogue could not be written. The counts
+  /// are
+  /// not filled.
   func resetErrors(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
+  /// Moves every file whose processing failed out of the library, into a
+  /// folder
+  /// named `errored_<uuid>` at the top of the file's own location. The folder
+  /// is made on first use and reused after that. A file is copied, the copy is
+  /// compared with the original (SHA-1), the catalogue is updated to the new
+  /// path, and only then is the original removed: a file is never lost half
+  /// way. A file of the same name already in the folder is not overwritten;
+  /// the
+  /// new one goes into a subfolder `<name>_1`, `<name>_2`, ...
+  /// Each file moved leaves an `eject` row in the audit trail with `category`
+  /// "errored". UndoEjectErrors puts the files back.
+  /// The files taken are all those with a negative processing state, which
+  /// today includes files that are only queued or held back, not just the ones
+  /// ResetErrors would retry.
+  /// `success_count` and `failure_count` count files. A file fails when its
+  /// location is not registered, the file is not on disk, or the copy did not
+  /// match.
   func ejectErrors(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
+  /// Moves every file that EjectErrors moved back to the path it came from,
+  /// verified the same way, and marks it as not yet processed with its
+  /// recorded
+  /// errors cleared, so it is tried again. A file already at the original path
+  /// is overwritten. The eject folder is removed once it is empty.
+  /// Each file restored leaves a `restore` row in the audit trail. A file no
+  /// longer in the eject folder counts as a failure and its eject record is
+  /// dropped.
   func undoEjectErrors(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
+  /// Moves every file the server set aside as not worth processing (an ignored
+  /// file) out of the library, into a folder named `ignored_<uuid>` at the top
+  /// of the file's own location. Works as EjectErrors does, with `category`
+  /// "ignored" in the audit trail. UndoEjectIgnored puts the files back.
   func ejectIgnored(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
+  /// Moves every file that EjectIgnored moved back to the path it came from
+  /// and
+  /// marks it as not yet processed, so it is looked at again. Works as
+  /// UndoEjectErrors does, but recorded errors are kept.
   func undoEjectIgnored(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
+  /// Forgets every ejected file: those ejected by hand as duplicates and those
+  /// ejected as errored or ignored. Their records leave the catalogue (the
+  /// file's row, its duplicate memberships, errors, thumbnails and the record
+  /// of the eject); a duplicate group that loses its representative gets the
+  /// next best one. The files themselves stay in the eject folders and are not
+  /// deleted.
+  /// Not reversible: a purged file can no longer be restored by an undo call.
+  /// Each file leaves a `purge` row in the audit trail.
+  /// `success_count` and `failure_count` count files.
   func purgeEjectedAndErrored(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
+  /// Starts duplicate finding over: deletes every duplicate group and its
+  /// members and marks every file as not yet compared. The finder builds the
+  /// groups again in the background. No file is touched.
+  /// `success` is false when the catalogue could not be written. The counts
+  /// are
+  /// not filled.
   func resetDuplicates(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
   /// FACE-8b: wipe the people layer — every cluster, person, alias,
@@ -8683,27 +9510,83 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceProvider: CallHandlerProvid
   /// sweep regroups from scratch (fresh unnamed clusters within ticks).
   func clearAllFaceGroups(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
+  /// Pauses background work: scheduled jobs and the worker pool stop taking
+  /// work, and a scan or duplicate search that is running is abandoned. Stays
+  /// paused until ResumeProcessing or a restart of the server. Calling it
+  /// while
+  /// paused changes nothing.
+  /// `success` is false only when the server has no scheduler.
   func pauseProcessing(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
+  /// Lets background work run again after PauseProcessing. Calling it when
+  /// nothing is paused changes nothing. An integrity check pauses and resumes
+  /// on its own; resuming while one runs lets other work write to the
+  /// catalogue
+  /// under it.
+  /// `success` is false only when the server has no scheduler.
   func resumeProcessing(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
+  /// Starts the integrity check in the background and returns at once; follow
+  /// it with GetDatabaseIntegrityCheckStatus. Only one runs at a time: a
+  /// second
+  /// call answers `success` false with a message.
+  /// The check pauses background work, then removes from the catalogue the
+  /// records of every file that is no longer on disk, duplicate groups left
+  /// with one member or none, and thumbnails, analysis results, errors and
+  /// edit
+  /// records that belong to no file. It compacts the database, resumes
+  /// background work, then re-reads the metadata of RAW files and resolves
+  /// place names.
+  /// It never deletes a photograph or an edit's sidecar file; the only files
+  /// it
+  /// deletes are orphaned thumbnails. A file on a drive that is not connected
+  /// is not on disk and its records are removed like any other missing file's.
   func startDatabaseIntegrityCheck(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
+  /// Where the integrity check is and what it has removed so far. After a
+  /// check
+  /// the last one's numbers stay until the next starts. All zero with an empty
+  /// phase when none has run since the server started.
   func getDatabaseIntegrityCheckStatus(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_IntegrityCheckStatusResponse>
 
+  /// Deletes everything the server can make again: every thumbnail and preview
+  /// file with their records, the viewer's full-resolution renders, generated
+  /// masks, and the memory of files whose thumbnail or preview failed to
+  /// generate, so they are tried again. Photographs, edits and the catalogue's
+  /// other records are untouched. Thumbnails and previews are made again when
+  /// next asked for.
   func clearAllCaches(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ClearCachesResponse>
 
+  /// Sets the order of the tests that choose a duplicate group's
+  /// representative
+  /// (the file to keep) and saves it in the configuration. The duplicate
+  /// finder
+  /// then regroups with the new order. The text is not checked here: see
+  /// `purity_order` for how it is read.
+  /// `success` is false only when the server has no configuration.
   func configurePurityOrder(request: Vurio_Dedup_ConfigurePurityOrderRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
+  /// The colour theme stored for the app's windows. "os" (follow the system)
+  /// when none was stored. The theme belongs to the app, not to one catalogue.
   func getUserTheme(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_GetUserThemeResponse>
 
+  /// Stores the colour theme. Any text is taken; the server does not check it.
+  /// `success` is false only when the server has no database to store it in;
+  /// no
+  /// message is given.
   func setUserTheme(request: Vurio_Dedup_SetUserThemeRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
-  /// AUDIT-1: read the audit trail, newest first, a page at a time. There
-  /// are two trails: the open catalogue's own (ejects, restores, purges,
-  /// exports, edits, photographs added, locations, recipes) and the app's
-  /// (what was done to a catalogue as a whole), which outlives a catalogue.
-  /// Rows are only ever added; nothing here changes or removes one.
+  /// AUDIT-1: reads the audit trail, newest first, a page at a time. There are
+  /// two trails: the open catalogue's own (ejects, restores, purges, exports,
+  /// edits, photographs added, locations, recipes) and the app's (what was
+  /// done
+  /// to a catalogue as a whole), which outlives a catalogue. Rows are only
+  /// ever
+  /// added; nothing here changes or removes one.
+  /// INVALID_ARGUMENT: `limit` is negative or above 500, or `before_id` is
+  /// negative. The app's trail on a server that has no app database is an
+  /// empty
+  /// reply, not an error.
   func listAuditEvents(request: Vurio_Dedup_ListAuditEventsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ListAuditEventsResponse>
 }
 
@@ -8878,9 +9761,16 @@ extension Vurio_Dedup_AdvancedSettingsServiceProvider {
   }
 }
 
-/// ---------------------------------------------------------
-/// Advanced Settings Service
-/// ---------------------------------------------------------
+/// Maintenance of the open catalogue and a few settings: retrying and
+/// ejecting files that failed or were set aside, forgetting what was ejected,
+/// starting duplicate finding or face grouping over, pausing background work,
+/// the integrity check, clearing caches, and reading the audit trail.
+/// No call here deletes a photograph. An eject moves files into a folder
+/// inside their own location; every other action changes only the catalogue's
+/// records or files the server made itself (thumbnails, previews, renders).
+/// The actions answer OK and report failure in the reply: `success` is false
+/// and `error_message` says why. Only ListAuditEvents refuses with a gRPC
+/// status.
 ///
 /// To implement a server, implement an object which conforms to this protocol.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -8888,36 +9778,92 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceAsyncProvider: CallHandlerP
   static var serviceDescriptor: GRPCServiceDescriptor { get }
   var interceptors: Vurio_Dedup_AdvancedSettingsServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Marks every file whose processing failed as not yet processed, so the
+  /// next
+  /// scan tries it again. Files that are only waiting (queued, or held back
+  /// while the server is busy) are left as they are. Nothing is moved or
+  /// deleted.
+  /// `success` is false when the catalogue could not be written. The counts
+  /// are
+  /// not filled.
   func resetErrors(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
+  /// Moves every file whose processing failed out of the library, into a
+  /// folder
+  /// named `errored_<uuid>` at the top of the file's own location. The folder
+  /// is made on first use and reused after that. A file is copied, the copy is
+  /// compared with the original (SHA-1), the catalogue is updated to the new
+  /// path, and only then is the original removed: a file is never lost half
+  /// way. A file of the same name already in the folder is not overwritten;
+  /// the
+  /// new one goes into a subfolder `<name>_1`, `<name>_2`, ...
+  /// Each file moved leaves an `eject` row in the audit trail with `category`
+  /// "errored". UndoEjectErrors puts the files back.
+  /// The files taken are all those with a negative processing state, which
+  /// today includes files that are only queued or held back, not just the ones
+  /// ResetErrors would retry.
+  /// `success_count` and `failure_count` count files. A file fails when its
+  /// location is not registered, the file is not on disk, or the copy did not
+  /// match.
   func ejectErrors(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
+  /// Moves every file that EjectErrors moved back to the path it came from,
+  /// verified the same way, and marks it as not yet processed with its
+  /// recorded
+  /// errors cleared, so it is tried again. A file already at the original path
+  /// is overwritten. The eject folder is removed once it is empty.
+  /// Each file restored leaves a `restore` row in the audit trail. A file no
+  /// longer in the eject folder counts as a failure and its eject record is
+  /// dropped.
   func undoEjectErrors(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
+  /// Moves every file the server set aside as not worth processing (an ignored
+  /// file) out of the library, into a folder named `ignored_<uuid>` at the top
+  /// of the file's own location. Works as EjectErrors does, with `category`
+  /// "ignored" in the audit trail. UndoEjectIgnored puts the files back.
   func ejectIgnored(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
+  /// Moves every file that EjectIgnored moved back to the path it came from
+  /// and
+  /// marks it as not yet processed, so it is looked at again. Works as
+  /// UndoEjectErrors does, but recorded errors are kept.
   func undoEjectIgnored(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
+  /// Forgets every ejected file: those ejected by hand as duplicates and those
+  /// ejected as errored or ignored. Their records leave the catalogue (the
+  /// file's row, its duplicate memberships, errors, thumbnails and the record
+  /// of the eject); a duplicate group that loses its representative gets the
+  /// next best one. The files themselves stay in the eject folders and are not
+  /// deleted.
+  /// Not reversible: a purged file can no longer be restored by an undo call.
+  /// Each file leaves a `purge` row in the audit trail.
+  /// `success_count` and `failure_count` count files.
   func purgeEjectedAndErrored(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
+  /// Starts duplicate finding over: deletes every duplicate group and its
+  /// members and marks every file as not yet compared. The finder builds the
+  /// groups again in the background. No file is touched.
+  /// `success` is false when the catalogue could not be written. The counts
+  /// are
+  /// not filled.
   func resetDuplicates(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
@@ -8931,51 +9877,107 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceAsyncProvider: CallHandlerP
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
+  /// Pauses background work: scheduled jobs and the worker pool stop taking
+  /// work, and a scan or duplicate search that is running is abandoned. Stays
+  /// paused until ResumeProcessing or a restart of the server. Calling it
+  /// while
+  /// paused changes nothing.
+  /// `success` is false only when the server has no scheduler.
   func pauseProcessing(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
+  /// Lets background work run again after PauseProcessing. Calling it when
+  /// nothing is paused changes nothing. An integrity check pauses and resumes
+  /// on its own; resuming while one runs lets other work write to the
+  /// catalogue
+  /// under it.
+  /// `success` is false only when the server has no scheduler.
   func resumeProcessing(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
+  /// Starts the integrity check in the background and returns at once; follow
+  /// it with GetDatabaseIntegrityCheckStatus. Only one runs at a time: a
+  /// second
+  /// call answers `success` false with a message.
+  /// The check pauses background work, then removes from the catalogue the
+  /// records of every file that is no longer on disk, duplicate groups left
+  /// with one member or none, and thumbnails, analysis results, errors and
+  /// edit
+  /// records that belong to no file. It compacts the database, resumes
+  /// background work, then re-reads the metadata of RAW files and resolves
+  /// place names.
+  /// It never deletes a photograph or an edit's sidecar file; the only files
+  /// it
+  /// deletes are orphaned thumbnails. A file on a drive that is not connected
+  /// is not on disk and its records are removed like any other missing file's.
   func startDatabaseIntegrityCheck(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
+  /// Where the integrity check is and what it has removed so far. After a
+  /// check
+  /// the last one's numbers stay until the next starts. All zero with an empty
+  /// phase when none has run since the server started.
   func getDatabaseIntegrityCheckStatus(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_IntegrityCheckStatusResponse
 
+  /// Deletes everything the server can make again: every thumbnail and preview
+  /// file with their records, the viewer's full-resolution renders, generated
+  /// masks, and the memory of files whose thumbnail or preview failed to
+  /// generate, so they are tried again. Photographs, edits and the catalogue's
+  /// other records are untouched. Thumbnails and previews are made again when
+  /// next asked for.
   func clearAllCaches(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_ClearCachesResponse
 
+  /// Sets the order of the tests that choose a duplicate group's
+  /// representative
+  /// (the file to keep) and saves it in the configuration. The duplicate
+  /// finder
+  /// then regroups with the new order. The text is not checked here: see
+  /// `purity_order` for how it is read.
+  /// `success` is false only when the server has no configuration.
   func configurePurityOrder(
     request: Vurio_Dedup_ConfigurePurityOrderRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
+  /// The colour theme stored for the app's windows. "os" (follow the system)
+  /// when none was stored. The theme belongs to the app, not to one catalogue.
   func getUserTheme(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_GetUserThemeResponse
 
+  /// Stores the colour theme. Any text is taken; the server does not check it.
+  /// `success` is false only when the server has no database to store it in;
+  /// no
+  /// message is given.
   func setUserTheme(
     request: Vurio_Dedup_SetUserThemeRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
-  /// AUDIT-1: read the audit trail, newest first, a page at a time. There
-  /// are two trails: the open catalogue's own (ejects, restores, purges,
-  /// exports, edits, photographs added, locations, recipes) and the app's
-  /// (what was done to a catalogue as a whole), which outlives a catalogue.
-  /// Rows are only ever added; nothing here changes or removes one.
+  /// AUDIT-1: reads the audit trail, newest first, a page at a time. There are
+  /// two trails: the open catalogue's own (ejects, restores, purges, exports,
+  /// edits, photographs added, locations, recipes) and the app's (what was
+  /// done
+  /// to a catalogue as a whole), which outlives a catalogue. Rows are only
+  /// ever
+  /// added; nothing here changes or removes one.
+  /// INVALID_ARGUMENT: `limit` is negative or above 500, or `before_id` is
+  /// negative. The app's trail on a server that has no app database is an
+  /// empty
+  /// reply, not an error.
   func listAuditEvents(
     request: Vurio_Dedup_ListAuditEventsRequest,
     context: GRPCAsyncServerCallContext
@@ -9360,23 +10362,74 @@ internal enum Vurio_Dedup_AdvancedSettingsServiceServerMetadata {
     )
   }
 }
-/// ---------------------------------------------------------
-/// Media Service
-/// ---------------------------------------------------------
+/// Images of a photograph for display: thumbnails, a screen-sized preview and
+/// the full size.
+///
+/// No call returns pixels. An answer is the path of a JPEG file on the
+/// server's disk, in its cache or the original itself; the client reads the
+/// file, so it must see the same file system as the server.
+///
+/// An image that is not made yet is made in the background. The call answers
+/// UNAVAILABLE at once, and a MediaReadyEvent tells when to ask again. A
+/// photograph is named by `file_path`, its absolute path in the library. An
+/// image already cached is served even while the photograph's drive is
+/// disconnected.
 ///
 /// To build a server, implement a class that conforms to this protocol.
 internal protocol Vurio_Dedup_MediaServiceProvider: CallHandlerProvider {
   var interceptors: Vurio_Dedup_MediaServiceServerInterceptorFactoryProtocol? { get }
 
+  /// A small JPEG of the photograph with its saved edits applied, at the
+  /// photograph's current revision. `size` is rounded to the nearest of 128,
+  /// 256, 512 and 1024 pixels on the longer edge; the smallest cached
+  /// thumbnail
+  /// of at least that size is served, so the file may be larger than asked
+  /// for.
+  ///
+  /// UNAVAILABLE "Thumbnail generating": it is being made; wait for the event
+  /// "thumbnail" of that file and size, then ask again. UNAVAILABLE "Thumbnail
+  /// cache lookup busy": ask again, nothing was started. FAILED_PRECONDITION:
+  /// the file failed three times in a row and is not tried again; the message
+  /// is the reason.
   func getThumbnail(request: Vurio_Dedup_GetMediaRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_MediaPathResponse>
 
+  /// The image the viewer shows.
+  ///
+  /// With `size` "full": a JPEG at the photograph's own resolution, rendered
+  /// at
+  /// the revision asked for in `render_revision` (0: the original without
+  /// edits; a RAW file is developed). ABORTED "Revision superseded": that
+  /// revision is not the photograph's current one and was not asked for
+  /// earlier. UNAVAILABLE "Full resolution generating": wait for the event
+  /// "preview_full".
+  ///
+  /// With any other `size`: the photograph without its edits. A file that is
+  /// not RAW and not above the size limit (5 MB unless configured) is answered
+  /// with its own path. Otherwise a JPEG of at most 2560 pixels on the longer
+  /// edge is served; UNAVAILABLE "Preview generating": wait for the event
+  /// "preview".
+  ///
+  /// FAILED_PRECONDITION: as for GetThumbnail.
   func getPreview(request: Vurio_Dedup_GetMediaRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_MediaPathResponse>
 
+  /// Drops an image that is waiting to be made because nobody needs it any
+  /// more. A preview that is already being made is stopped as well; a
+  /// thumbnail
+  /// or a full size that is being made is finished and cached. Always answers
+  /// OK, also when there was nothing to drop. No event is sent for a dropped
+  /// image.
   func cancelMediaGeneration(request: Vurio_Dedup_CancelMediaRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_Empty>
 
-  /// Pushes an event whenever an async thumbnail/preview generation finishes
-  /// (success or failure), so clients don't have to poll GetThumbnail/GetPreview
-  /// on a guessed schedule after an UNAVAILABLE "generating" answer.
+  /// Events about the photographs, for as long as the client keeps the stream
+  /// open: an image asked for with GetThumbnail or GetPreview was made or
+  /// could
+  /// not be, a photograph's edits changed, a mask or an export finished, a
+  /// volume was connected or removed. `media_type` says which.
+  ///
+  /// Every subscriber gets every event sent after it subscribed; nothing
+  /// earlier is replayed. Thumbnails made by the scan are announced too. A
+  /// subscriber that falls more than 1024 events behind loses the oldest. The
+  /// server never ends the stream itself.
   func subscribeToMediaReady(request: Vurio_Dedup_Empty, context: StreamingResponseCallContext<Vurio_Dedup_MediaReadyEvent>) -> EventLoopFuture<GRPCStatus>
 }
 
@@ -9434,9 +10487,18 @@ extension Vurio_Dedup_MediaServiceProvider {
   }
 }
 
-/// ---------------------------------------------------------
-/// Media Service
-/// ---------------------------------------------------------
+/// Images of a photograph for display: thumbnails, a screen-sized preview and
+/// the full size.
+///
+/// No call returns pixels. An answer is the path of a JPEG file on the
+/// server's disk, in its cache or the original itself; the client reads the
+/// file, so it must see the same file system as the server.
+///
+/// An image that is not made yet is made in the background. The call answers
+/// UNAVAILABLE at once, and a MediaReadyEvent tells when to ask again. A
+/// photograph is named by `file_path`, its absolute path in the library. An
+/// image already cached is served even while the photograph's drive is
+/// disconnected.
 ///
 /// To implement a server, implement an object which conforms to this protocol.
 @available(macOS 10.15, iOS 13, tvOS 13, watchOS 6, *)
@@ -9444,24 +10506,66 @@ internal protocol Vurio_Dedup_MediaServiceAsyncProvider: CallHandlerProvider, Se
   static var serviceDescriptor: GRPCServiceDescriptor { get }
   var interceptors: Vurio_Dedup_MediaServiceServerInterceptorFactoryProtocol? { get }
 
+  /// A small JPEG of the photograph with its saved edits applied, at the
+  /// photograph's current revision. `size` is rounded to the nearest of 128,
+  /// 256, 512 and 1024 pixels on the longer edge; the smallest cached
+  /// thumbnail
+  /// of at least that size is served, so the file may be larger than asked
+  /// for.
+  ///
+  /// UNAVAILABLE "Thumbnail generating": it is being made; wait for the event
+  /// "thumbnail" of that file and size, then ask again. UNAVAILABLE "Thumbnail
+  /// cache lookup busy": ask again, nothing was started. FAILED_PRECONDITION:
+  /// the file failed three times in a row and is not tried again; the message
+  /// is the reason.
   func getThumbnail(
     request: Vurio_Dedup_GetMediaRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_MediaPathResponse
 
+  /// The image the viewer shows.
+  ///
+  /// With `size` "full": a JPEG at the photograph's own resolution, rendered
+  /// at
+  /// the revision asked for in `render_revision` (0: the original without
+  /// edits; a RAW file is developed). ABORTED "Revision superseded": that
+  /// revision is not the photograph's current one and was not asked for
+  /// earlier. UNAVAILABLE "Full resolution generating": wait for the event
+  /// "preview_full".
+  ///
+  /// With any other `size`: the photograph without its edits. A file that is
+  /// not RAW and not above the size limit (5 MB unless configured) is answered
+  /// with its own path. Otherwise a JPEG of at most 2560 pixels on the longer
+  /// edge is served; UNAVAILABLE "Preview generating": wait for the event
+  /// "preview".
+  ///
+  /// FAILED_PRECONDITION: as for GetThumbnail.
   func getPreview(
     request: Vurio_Dedup_GetMediaRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_MediaPathResponse
 
+  /// Drops an image that is waiting to be made because nobody needs it any
+  /// more. A preview that is already being made is stopped as well; a
+  /// thumbnail
+  /// or a full size that is being made is finished and cached. Always answers
+  /// OK, also when there was nothing to drop. No event is sent for a dropped
+  /// image.
   func cancelMediaGeneration(
     request: Vurio_Dedup_CancelMediaRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_Empty
 
-  /// Pushes an event whenever an async thumbnail/preview generation finishes
-  /// (success or failure), so clients don't have to poll GetThumbnail/GetPreview
-  /// on a guessed schedule after an UNAVAILABLE "generating" answer.
+  /// Events about the photographs, for as long as the client keeps the stream
+  /// open: an image asked for with GetThumbnail or GetPreview was made or
+  /// could
+  /// not be, a photograph's edits changed, a mask or an export finished, a
+  /// volume was connected or removed. `media_type` says which.
+  ///
+  /// Every subscriber gets every event sent after it subscribed; nothing
+  /// earlier is replayed. Thumbnails made by the scan are announced too. A
+  /// subscriber that falls more than 1024 events behind loses the oldest. The
+  /// server never ends the stream itself.
   func subscribeToMediaReady(
     request: Vurio_Dedup_Empty,
     responseStream: GRPCAsyncResponseStreamWriter<Vurio_Dedup_MediaReadyEvent>,
@@ -11198,34 +12302,113 @@ internal enum Vurio_Dedup_PreviewServiceServerMetadata {
 internal protocol Vurio_Dedup_CatalogueServiceProvider: CallHandlerProvider {
   var interceptors: Vurio_Dedup_CatalogueServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Every catalogue the app knows, the most recently opened first, and the
+  /// folder a new one goes into by default. Each one's folder is checked as
+  /// the
+  /// list is made (`available`).
   func listCatalogues(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueList>
 
+  /// The catalogue this server runs on, or the one it could not open and why.
+  /// Also carries the notice about an action that failed during the last
+  /// restart; the notice is the same on every call until the server starts
+  /// again.
   func getCurrentCatalogue(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CurrentCatalogue>
 
+  /// Makes a new, empty catalogue at <parent>/<name> and adds it to the list.
+  /// It is not opened: call OpenCatalogue for that, so `restarting` is never
+  /// set here. An existing folder is taken when it is empty or holds only the
+  /// photos a deleted catalogue of that name left behind. A refusal is
+  /// reported
+  /// in the reply (`success` false, `error_message`), not as a status.
+  /// Refused:
+  /// a name that cannot be a folder's name, a name already in the list, a
+  /// folder that is there and not empty, a folder that cannot be made.
   func createCatalogue(request: Vurio_Dedup_CreateCatalogueRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
 
+  /// Switches the server to another catalogue: the reply says `restarting` and
+  /// the server starts again on it. Opening the one already open succeeds and
+  /// restarts nothing. The folder is not checked here: when it turns out
+  /// unusable the restarted server runs on an empty stand-in and
+  /// GetCurrentCatalogue says why. A refusal is reported in the reply
+  /// (`success` false, `error_message`), not as a status. Refused: an id that
+  /// is not in the list.
   func openCatalogue(request: Vurio_Dedup_CatalogueIdRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
 
+  /// Makes a catalogue the one a launch opens. Nothing restarts. A refusal is
+  /// reported in the reply (`success` false, `error_message`), not as a
+  /// status.
+  /// Refused: an id that is not in the list.
   func setDefaultCatalogue(request: Vurio_Dedup_CatalogueIdRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
 
-  /// The name is also the folder's name: the folder is renamed with it.
+  /// Renames a catalogue and its folder, which carry the same name. The
+  /// locations inside the folder follow. A catalogue that is not open is
+  /// renamed before the reply. The open one is checked now, the reply says
+  /// `restarting`, and the rename is done as the server starts again on it; if
+  /// it fails then, CurrentCatalogue.notice says so. The same name succeeds
+  /// and
+  /// changes nothing. A refusal is reported in the reply (`success` false,
+  /// `error_message`), not as a status. Refused: an id that is not in the
+  /// list,
+  /// a name that cannot be a folder's name, a name already in the list, a
+  /// folder of the new name already there, the catalogue's folder not where
+  /// the
+  /// list has it, the catalogue open in another server.
   func renameCatalogue(request: Vurio_Dedup_RenameCatalogueRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
 
-  /// To <parent>/<name>.
+  /// Moves a catalogue's folder to <parent>/<name>; the name stays. Across
+  /// volumes the folder is copied, the copy checked, and the original removed.
+  /// A catalogue that is not open is moved before the reply, however long the
+  /// copy takes. The open one is checked now, the reply says `restarting`, and
+  /// the move is done as the server starts again on it; if it fails then,
+  /// CurrentCatalogue.notice says so. A move to where it already is succeeds
+  /// and changes nothing. A refusal is reported in the reply (`success` false,
+  /// `error_message`), not as a status. Refused: an id that is not in the
+  /// list,
+  /// an empty `parent`, a place inside the catalogue itself, <parent>/<name>
+  /// already there, the catalogue's folder not where the list has it, the
+  /// catalogue open in another server, a copy that failed (nothing is moved
+  /// then).
   func moveCatalogue(request: Vurio_Dedup_MoveCatalogueRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
 
-  /// Database, caches and everything else go; imported photos never do
-  /// (kept_folder says where they are).
+  /// Deletes a catalogue: its database, caches, edits and links go, and it
+  /// leaves the list. Imported photos are never deleted: when there are any,
+  /// their folder is left in place and `kept_folder` and `kept_files` say
+  /// where
+  /// and how many. Linked photos' originals are not touched. A folder that is
+  /// gone, or holds something else now, is left alone and only the list entry
+  /// goes. A catalogue that is not open is deleted before the reply. For the
+  /// open one the reply says `restarting` and what will be kept, and the
+  /// deletion is done as the server starts again on another catalogue. A
+  /// refusal is reported in the reply (`success` false, `error_message`), not
+  /// as a status. Refused: an id that is not in the list, the catalogue open
+  /// in
+  /// another server.
   func deleteCatalogue(request: Vurio_Dedup_CatalogueIdRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
 
-  /// The catalogue's folder is somewhere else now.
+  /// Records that a catalogue's folder is somewhere else now, after it was
+  /// moved or renamed outside the app. The folder must hold that same
+  /// catalogue. When the folder's name differs and no other catalogue has it,
+  /// the catalogue takes the folder's name. When it is the catalogue this
+  /// server failed to open, the reply says `restarting` and the server starts
+  /// again on it. A refusal is reported in the reply (`success` false,
+  /// `error_message`), not as a status. Refused: an id that is not in the
+  /// list,
+  /// the catalogue open in this server, a folder that holds no catalogue, a
+  /// folder that holds another catalogue.
   func locateCatalogue(request: Vurio_Dedup_LocateCatalogueRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_CatalogueActionResponse>
 
-  /// CAT-4: what a drop onto the app does, one choice for the whole drop.
-  /// Import copies the photos into <catalogue>/vurio/<yyyy-mm-dd>/ (the day
-  /// taken, else the day the file was created); the originals stay as they
-  /// are. Link leaves them in place: a file is linked into the catalogue's
-  /// "linked" location, a folder becomes a location of its own.
+  /// Adds files and folders to the open catalogue, one choice for the whole
+  /// list: import or link.
+  /// Import copies every photo, folders searched to any depth and hidden files
+  /// left out, into <catalogue>/vurio/<yyyy-mm-dd>/ (the day taken, else the
+  /// day the file was created). The originals stay as they are. A file with a
+  /// name already taken that day is stored as "name (2).jpg".
+  /// Link leaves everything in place: a file gets a symbolic link in
+  /// <catalogue>/linked/, a folder becomes a location of its own.
+  /// The reply comes when the copies or links are made; the new photos appear
+  /// in the library as the scan that follows finds them. `success` is false
+  /// only when no catalogue is open; what went wrong with single files is in
+  /// `failed`, and the rest are still added.
   func addToCatalogue(request: Vurio_Dedup_AddToCatalogueRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AddToCatalogueResponse>
 }
 
@@ -11352,61 +12535,140 @@ internal protocol Vurio_Dedup_CatalogueServiceAsyncProvider: CallHandlerProvider
   static var serviceDescriptor: GRPCServiceDescriptor { get }
   var interceptors: Vurio_Dedup_CatalogueServiceServerInterceptorFactoryProtocol? { get }
 
+  /// Every catalogue the app knows, the most recently opened first, and the
+  /// folder a new one goes into by default. Each one's folder is checked as
+  /// the
+  /// list is made (`available`).
   func listCatalogues(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_CatalogueList
 
+  /// The catalogue this server runs on, or the one it could not open and why.
+  /// Also carries the notice about an action that failed during the last
+  /// restart; the notice is the same on every call until the server starts
+  /// again.
   func getCurrentCatalogue(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_CurrentCatalogue
 
+  /// Makes a new, empty catalogue at <parent>/<name> and adds it to the list.
+  /// It is not opened: call OpenCatalogue for that, so `restarting` is never
+  /// set here. An existing folder is taken when it is empty or holds only the
+  /// photos a deleted catalogue of that name left behind. A refusal is
+  /// reported
+  /// in the reply (`success` false, `error_message`), not as a status.
+  /// Refused:
+  /// a name that cannot be a folder's name, a name already in the list, a
+  /// folder that is there and not empty, a folder that cannot be made.
   func createCatalogue(
     request: Vurio_Dedup_CreateCatalogueRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_CatalogueActionResponse
 
+  /// Switches the server to another catalogue: the reply says `restarting` and
+  /// the server starts again on it. Opening the one already open succeeds and
+  /// restarts nothing. The folder is not checked here: when it turns out
+  /// unusable the restarted server runs on an empty stand-in and
+  /// GetCurrentCatalogue says why. A refusal is reported in the reply
+  /// (`success` false, `error_message`), not as a status. Refused: an id that
+  /// is not in the list.
   func openCatalogue(
     request: Vurio_Dedup_CatalogueIdRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_CatalogueActionResponse
 
+  /// Makes a catalogue the one a launch opens. Nothing restarts. A refusal is
+  /// reported in the reply (`success` false, `error_message`), not as a
+  /// status.
+  /// Refused: an id that is not in the list.
   func setDefaultCatalogue(
     request: Vurio_Dedup_CatalogueIdRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_CatalogueActionResponse
 
-  /// The name is also the folder's name: the folder is renamed with it.
+  /// Renames a catalogue and its folder, which carry the same name. The
+  /// locations inside the folder follow. A catalogue that is not open is
+  /// renamed before the reply. The open one is checked now, the reply says
+  /// `restarting`, and the rename is done as the server starts again on it; if
+  /// it fails then, CurrentCatalogue.notice says so. The same name succeeds
+  /// and
+  /// changes nothing. A refusal is reported in the reply (`success` false,
+  /// `error_message`), not as a status. Refused: an id that is not in the
+  /// list,
+  /// a name that cannot be a folder's name, a name already in the list, a
+  /// folder of the new name already there, the catalogue's folder not where
+  /// the
+  /// list has it, the catalogue open in another server.
   func renameCatalogue(
     request: Vurio_Dedup_RenameCatalogueRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_CatalogueActionResponse
 
-  /// To <parent>/<name>.
+  /// Moves a catalogue's folder to <parent>/<name>; the name stays. Across
+  /// volumes the folder is copied, the copy checked, and the original removed.
+  /// A catalogue that is not open is moved before the reply, however long the
+  /// copy takes. The open one is checked now, the reply says `restarting`, and
+  /// the move is done as the server starts again on it; if it fails then,
+  /// CurrentCatalogue.notice says so. A move to where it already is succeeds
+  /// and changes nothing. A refusal is reported in the reply (`success` false,
+  /// `error_message`), not as a status. Refused: an id that is not in the
+  /// list,
+  /// an empty `parent`, a place inside the catalogue itself, <parent>/<name>
+  /// already there, the catalogue's folder not where the list has it, the
+  /// catalogue open in another server, a copy that failed (nothing is moved
+  /// then).
   func moveCatalogue(
     request: Vurio_Dedup_MoveCatalogueRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_CatalogueActionResponse
 
-  /// Database, caches and everything else go; imported photos never do
-  /// (kept_folder says where they are).
+  /// Deletes a catalogue: its database, caches, edits and links go, and it
+  /// leaves the list. Imported photos are never deleted: when there are any,
+  /// their folder is left in place and `kept_folder` and `kept_files` say
+  /// where
+  /// and how many. Linked photos' originals are not touched. A folder that is
+  /// gone, or holds something else now, is left alone and only the list entry
+  /// goes. A catalogue that is not open is deleted before the reply. For the
+  /// open one the reply says `restarting` and what will be kept, and the
+  /// deletion is done as the server starts again on another catalogue. A
+  /// refusal is reported in the reply (`success` false, `error_message`), not
+  /// as a status. Refused: an id that is not in the list, the catalogue open
+  /// in
+  /// another server.
   func deleteCatalogue(
     request: Vurio_Dedup_CatalogueIdRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_CatalogueActionResponse
 
-  /// The catalogue's folder is somewhere else now.
+  /// Records that a catalogue's folder is somewhere else now, after it was
+  /// moved or renamed outside the app. The folder must hold that same
+  /// catalogue. When the folder's name differs and no other catalogue has it,
+  /// the catalogue takes the folder's name. When it is the catalogue this
+  /// server failed to open, the reply says `restarting` and the server starts
+  /// again on it. A refusal is reported in the reply (`success` false,
+  /// `error_message`), not as a status. Refused: an id that is not in the
+  /// list,
+  /// the catalogue open in this server, a folder that holds no catalogue, a
+  /// folder that holds another catalogue.
   func locateCatalogue(
     request: Vurio_Dedup_LocateCatalogueRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_CatalogueActionResponse
 
-  /// CAT-4: what a drop onto the app does, one choice for the whole drop.
-  /// Import copies the photos into <catalogue>/vurio/<yyyy-mm-dd>/ (the day
-  /// taken, else the day the file was created); the originals stay as they
-  /// are. Link leaves them in place: a file is linked into the catalogue's
-  /// "linked" location, a folder becomes a location of its own.
+  /// Adds files and folders to the open catalogue, one choice for the whole
+  /// list: import or link.
+  /// Import copies every photo, folders searched to any depth and hidden files
+  /// left out, into <catalogue>/vurio/<yyyy-mm-dd>/ (the day taken, else the
+  /// day the file was created). The originals stay as they are. A file with a
+  /// name already taken that day is stored as "name (2).jpg".
+  /// Link leaves everything in place: a file gets a symbolic link in
+  /// <catalogue>/linked/, a folder becomes a location of its own.
+  /// The reply comes when the copies or links are made; the new photos appear
+  /// in the library as the scan that follows finds them. `success` is false
+  /// only when no catalogue is open; what went wrong with single files is in
+  /// `failed`, and the rest are still added.
   func addToCatalogue(
     request: Vurio_Dedup_AddToCatalogueRequest,
     context: GRPCAsyncServerCallContext
