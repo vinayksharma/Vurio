@@ -1396,7 +1396,17 @@ built. Most important first; 1 to 4 close most of the everyday gap.*
   catalogue read from the file among Lensfun's calibrations (948
   cameras, 1,294 lenses) and returns the settings; when the file names
   no lens (every EOS 20D photograph of the owner's) the lenses that fit
-  the camera at that focal length are offered to choose from.*
+  the camera at that focal length are offered to choose from. A lens
+  calibrated on several sensor sizes gives each correction from the
+  calibration nearest the camera's that has it.*
+  *Run in the trial app the same day on RAW copies: a Sony RX100 VI
+  file at 9 mm (heavy barrel distortion and black corners undeveloped)
+  comes out with straight edges and filled corners, in the viewer and
+  in a full-size export; a Fujifilm X-T4 file is matched by its lens
+  name; an EOS 20D file offers 92 lenses and takes the one chosen; the
+  step survives a restart, and undo and redo take it away and bring it
+  back. Sliders whose step is finer than a hundredth now show the
+  decimals they move in (the colour-fringe values read "+0.00").*
   *Dependency (run rule 5): the Lensfun 0.3.4 database, CC BY-SA 3.0,
   shipped as `assets/lens_profiles/lensfun.json` and embedded in the
   server; the Lensfun library is not used. The licence asks for credit
