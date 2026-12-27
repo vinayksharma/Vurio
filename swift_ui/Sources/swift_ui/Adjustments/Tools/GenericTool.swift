@@ -390,6 +390,14 @@ struct GenericInspector: View {
             .toggleStyle(.switch)
             .controlSize(.mini)
             .disabled(!hasImage)
+        case .text where p.id == "lut":
+            // CATCHUP-7: the step names a table of the library.
+            LutPicker(label: p.label,
+                      selection: Binding(get: { tool.strings[p.id] ?? p.defaultOption },
+                                         set: { tool.strings[p.id] = $0
+                                                model.paramChanged(nodeID: nodeID, label: label(p), interactive: false) }),
+                      onLibraryChange: { model.renderInputsChanged() })
+                .disabled(!hasImage)
         case .text:
             HStack {
                 Text(p.label).font(.system(size: 11)).foregroundColor(Theme.textSecondary)

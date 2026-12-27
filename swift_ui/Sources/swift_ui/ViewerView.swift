@@ -213,6 +213,9 @@ struct ViewerView: View {
             model.applyAdjustments(filePath: filePath, renderRevision: Int32(revision),
                                    displayWidth: Int32(note.userInfo?["displayWidth"] as? Int ?? 0),
                                    displayHeight: Int32(note.userInfo?["displayHeight"] as? Int ?? 0))
+            if note.userInfo?["fromServer"] as? Bool == true {
+                adjustments.serverRevisionChanged(filePath: filePath, revision: revision)
+            }
             // FULLRES-1: nothing loaded is dropped. The edit is saved: if its
             // full size is already here (a mute undone, a drag let go where
             // it started), the live frame after a drag gives way to it now.

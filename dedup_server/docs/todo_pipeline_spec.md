@@ -41,7 +41,7 @@ templates and reuse.
 | `conformance.json` | Cases: a condition, the values it is given, the answer every implementation must give |
 | `pipeline.schema.json` | JSON Schema of a pipeline file, generated from the tool definitions (§5b) |
 | `rendering.md` | What a pipeline does to pixels (PIPE-COMPILE-1 §9): the working space, the transfer functions, the single clip, each colour tool's formula, the blend modes, how a lane is merged, what is resampled and how |
-| `render_conformance.json` | Render vectors: a 16×16 linear picture, a pipeline, the picture it must leave. 77 of them; an engine conforms within 1/1024 of the encoded range. Written and checked by `RenderConformance.*` (`VURIO_UPDATE_SPEC=1` rewrites it) |
+| `render_conformance.json` | Render vectors: a 16×16 linear picture, a pipeline, the picture it must leave. 79 of them; an engine conforms within 1/1024 of the encoded range. Written and checked by `RenderConformance.*` (`VURIO_UPDATE_SPEC=1` rewrites it) |
 | `examples/adaptive_develop.vurio-pipeline.json` | A worked example: 21 nodes, two forks of two branches each, 10 conditions, 10 driven values. `PipelineTest.TheAdaptiveDevelopExampleImportsAndAdaptsToThePhoto` imports it and checks what it decides for a night street, a daylight portrait and a scan |
 
 A version folder is never edited in a way that changes an answer; a change
@@ -598,6 +598,51 @@ Not built: a caller's knob driving a called recipe's parameter; the
 called recipe's knobs staying live on the photograph; a way in the app
 to add a call (it comes from a pipeline file) or to see, in the recipe
 browser, that a recipe runs another.
+
+## 5g. The tables of LUT steps (CATCHUP-7, implemented 2026-12-27)
+
+The `lut` tool reads a 3D colour table from a `.cube` file
+(`rendering.md` §3 has the lookup). A table is large (a 33-point one is about
+36,000 entries), so a step does not hold it: `params.lut` names it, and
+the file carries it once:
+
+```json
+{
+  "format": "vurio-pipeline", "version": 1,
+  "luts": {
+    "warm": {"name": "Warm fade", "cube": "LUT_3D_SIZE 33\n0 0 0\n0.031 0 0\n…"}
+  },
+  "pipelines": [
+    {"name": "Faded",
+     "nodes": [{"id": "look", "tool": "lut", "params": {"version": 1, "lut": "warm"}, "strength": 0.8}],
+     "edges": [{"from": "in", "to": "look"}, {"from": "look", "to": "out"}]}
+  ]
+}
+```
+
+- `luts` is a file key (SPEC-3 rule 1: added, optional). Each entry has
+  `cube`, the text of a 3D `.cube` file, and optionally `name`.
+- The key is whatever the file's steps use. On import the server keeps a
+  table under an id of its own (the SHA-256 of its size, domain and
+  entries as 32-bit floats, 64 hexadecimal characters) and gives the
+  steps that id. Export writes the tables under those ids, with nine
+  significant digits per number, which a 32-bit float survives exactly:
+  a file exported and imported again names the same tables.
+- A recipe is **refused** on import when a step names a table that is
+  neither in the file nor in the library already, or when the table's
+  text cannot be read; the message says which and why ("its LUT 'Warm
+  fade' cannot be read: line 4: an entry is not three numbers").
+- The requirement is `tool.lut@1`, as for any tool: a build from before
+  the tool refuses the recipe.
+- Read from a `.cube` file: `#` comments, `TITLE`, `LUT_3D_SIZE` 2 to
+  65, `DOMAIN_MIN`, `DOMAIN_MAX`, `LUT_3D_INPUT_RANGE`, the entries. Not
+  read: a 1D table, a size above 65.
+- The tables are kept with the recipes (they belong to the app, not to
+  one catalogue): `ListLuts`, `AddLut`, `RemoveLut` (spec/api/v1). A
+  photograph's saved edit names a table by its id too; when the table
+  has been removed, or the photograph is opened where it never was, the
+  step changes nothing and the rest of the edit is as it was.
+- How much of the look shows is the step's `strength`, as for any tool.
 
 ## 6. Parts
 

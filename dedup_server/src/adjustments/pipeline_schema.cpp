@@ -384,6 +384,18 @@ namespace MediaDedup::Adjustments::PipelineSchema
                                                    {"description", "The file was written for specification 1.<minor>. "
                                                                    "Informative: `requires` is what a reader checks."}}},
                                     {"exported_at", json{{"type", "string"}}},
+                                    {"luts",
+                                     json{{"type", "object"},
+                                          {"description",
+                                           "The tables the LUT steps name (`params.lut` of a `lut` node), by the name the "
+                                           "steps use. `cube` is the table as the text of a 3D `.cube` file. A reader keeps a "
+                                           "table under an id of its own and may rename the steps to it."},
+                                          {"additionalProperties",
+                                           json{{"type", "object"},
+                                                {"required", json::array({"cube"})},
+                                                {"properties", json{{"name", json{{"type", "string"}}},
+                                                                    {"cube", json{{"type", "string"}}}}},
+                                                {"additionalProperties", false}}}}},
                                     {"pipelines", json{{"type", "array"}, {"items", refTo("pipeline")}}}};
         schema["$defs"] = defs;
         return schema;

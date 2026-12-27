@@ -4,6 +4,7 @@
 #include "filesmanager/media_availability.hpp"
 #include "core/server_initializer.hpp"
 #include "core/grpc_server/full_res_cache_registry.hpp"
+#include "adjustments/lut3d.hpp"
 #include "adjustments/adjustment_store.hpp"
 #include "adjustments/recipe_store.hpp"
 #include "adjustments/sidecar_store.hpp"
@@ -243,6 +244,14 @@ namespace MediaDedup
             // runs (thumbnail pre-warm, gRPC media, list queries) so every
             // revision lookup sees the full map from the first request.
             {
+                // CATCHUP-7: the tables LUT steps name, kept beside the
+                // recipes. Opened before the adjustment store: a chain's
+                // revision says whether its tables are there, so the
+                // library has to be known when the saved chains are loaded.
+                Adjustments::LutStore::instance().initialize(Catalogue::Manager::instance().appDatabase());
+                Adjustments::LutStore::instance().onChange([](const std::string &id) {
+                    Adjustments::AdjustmentStore::instance().onLutLibraryChanged(id);
+                });
                 Adjustments::AdjustmentStore::instance().initialize(
                     database_manager_, config_manager_,
                     Catalogue::Manager::instance().paths().pendingEdits().string(), thumbnail_disk_cache_);

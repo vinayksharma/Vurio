@@ -48,6 +48,8 @@ namespace MediaDedup::Adjustments
         // CATCHUP-1 (CAP-1d local tone)
         owned_.push_back(std::make_unique<LocalToneTool>());
         owned_.push_back(std::make_unique<TextureTool>());
+        // CATCHUP-7
+        owned_.push_back(std::make_unique<LutTool>());
         for (const auto &t : owned_)
             order_.push_back(t.get());
     }

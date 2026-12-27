@@ -28,6 +28,9 @@
       "CheckCondition": "CheckConditionRequest -> CheckConditionResponse",
       "ExportRecipes": "RecipeIdsRequest -> RecipesFile",
       "ImportRecipes": "ImportRecipesRequest -> ImportRecipesResult",
+      "ListLuts": "Empty -> LutList",
+      "AddLut": "AddLutRequest -> LutResponse",
+      "RemoveLut": "LutIdRequest -> LutResponse",
       "GetSceneSignals": "SceneSignalsRequest -> SceneSignalsResponse",
       "ResolveDrivers": "ResolveDriversRequest -> ResolveDriversResponse",
       "SetChainParameters": "SetChainParametersRequest -> SetChainParametersResponse"
@@ -223,6 +226,27 @@
     },
     "RecipesFile": {
       "1": "json: string"
+    },
+    "LutRecord": {
+      "1": "id: string",
+      "2": "name: string",
+      "3": "size: int32",
+      "4": "created_at: int64"
+    },
+    "LutList": {
+      "1": "luts: list of LutRecord"
+    },
+    "AddLutRequest": {
+      "1": "name: string",
+      "2": "cube_text: string"
+    },
+    "LutIdRequest": {
+      "1": "id: string"
+    },
+    "LutResponse": {
+      "1": "success: bool",
+      "2": "error_message: string",
+      "3": "lut: LutRecord"
     },
     "ImportRecipesRequest": {
       "1": "json: string",

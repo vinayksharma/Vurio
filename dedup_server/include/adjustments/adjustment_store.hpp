@@ -141,6 +141,12 @@ namespace MediaDedup::Adjustments
         int forgetLocation(const std::string &location_path, bool delete_sidecar_files);
         // Location remap (ChangePath / relink): rows follow their files; a
         // default-root sidecar moved with its asset.
+        // CATCHUP-7: a table was added to or removed from the LUT library.
+        // Every saved chain that names it renders differently now: its
+        // revision is worked out again, its stored renders are dropped and
+        // the change is published, as after a commit. Returns how many
+        // files changed revision.
+        int onLutLibraryChanged(const std::string &lut_id);
         void onFilePathChanged(const std::string &old_path, const std::string &new_path,
                                const std::string &new_location_key);
 

@@ -1,4 +1,5 @@
 #include "adjustments/tools/look_tools.hpp"
+#include "adjustments/lut3d.hpp"
 #include "adjustments/blend.hpp"
 #include "adjustments/chain_engine.hpp"
 #include "adjustments/masks.hpp"
@@ -245,6 +246,41 @@ namespace MediaDedup::Adjustments
                 }
             }
         };
+        out.push_back(std::move(op));
+        return true;
+    }
+
+    // ------------------------------------------------------------- 3D LUT
+
+    LutTool::LutTool()
+    {
+        descriptor_.id = kId;
+        descriptor_.pointwise = true;
+        descriptor_.clips_input = true;
+        descriptor_.label = "3D LUT";
+        descriptor_.category = ToolCategory::Layer;
+        descriptor_.icon = "cube";
+        descriptor_.summary = "a look from a .cube file";
+        text("lut", "Table", "");
+    }
+
+    bool LutTool::isIdentity(const ToolState &state) const { return as(state).string("lut").empty(); }
+
+    void LutTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool LutTool::lower(const ToolState &state, std::vector<Op> &out) const
+    {
+        const std::string &id = as(state).string("lut");
+        if (id.empty())
+            return true;
+        const std::shared_ptr<const Lut3D> table = LutLibrary::instance().find(id);
+        if (!table)
+            return true; // not in the library: the step changes nothing
+        Op op;
+        op.kind = Op::Kind::Kernel;
+        op.kernel_domain = Frame::Domain::Encoded;
+        op.kernel_key = "lut:" + id;
+        op.kernel = [table](cv::Mat &px) { table->apply(px); };
         out.push_back(std::move(op));
         return true;
     }

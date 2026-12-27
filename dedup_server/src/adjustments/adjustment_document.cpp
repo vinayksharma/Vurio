@@ -1,6 +1,7 @@
 #include "adjustments/engine_epoch.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/drivers.hpp"
+#include "adjustments/lut3d.hpp"
 #include "adjustments/conditions.hpp"
 #include "adjustments/masks.hpp"
 #include <cstdio>
@@ -472,7 +473,20 @@ namespace MediaDedup::Adjustments
         // PIPE-COMPILE-1 §6: the engine's epoch is part of the revision, so
         // a change of what a chain does to pixels makes every stored
         // render of every saved edit stale.
-        uint32_t h = fnv1a32("epoch" + std::to_string(ChainEngine::kEngineEpoch) + "|" + canonicalChain());
+        const nlohmann::json canonical = canonicalChainArray(chain);
+        std::string text = "epoch" + std::to_string(ChainEngine::kEngineEpoch) + "|" + canonical.dump();
+        // CATCHUP-7: a `lut` step whose table the library does not hold
+        // changes nothing, so the same chain renders differently with and
+        // without the table. The revision says which, or a render stored
+        // while the table was there would be shown after it is removed
+        // (and the other way round). A chain whose tables are all there
+        // keeps the revision it always had.
+        std::set<std::string> tables;
+        LutRefs::collect(canonical, tables);
+        for (const std::string &id : tables)
+            if (!LutLibrary::instance().find(id))
+                text += "|nolut:" + id;
+        uint32_t h = fnv1a32(text);
         int rev = static_cast<int>(h & 0x7fffffffu);
         return rev == 0 ? 1 : rev;
     }

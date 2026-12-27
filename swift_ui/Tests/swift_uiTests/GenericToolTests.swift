@@ -222,3 +222,18 @@ private func monoDescriptor() -> ToolDescriptor {
     #expect(ServerImageLoader.isRaw("/photos/a.dng"))
     #expect(!ServerImageLoader.isRaw("/photos/a.jpg"))
 }
+
+/// CATCHUP-7: the table menu of a `lut` step says which table the step
+/// names, and says so when the library does not have it.
+@Test func theLutMenuNamesTheTableOrSaysItIsMissing() {
+    let names = ["abc": "Warm film"]
+    #expect(LutChoice.title(id: "", names: names, loaded: true) == "None")
+    #expect(LutChoice.title(id: "abc", names: names, loaded: true) == "Warm film")
+    #expect(LutChoice.title(id: "gone", names: names, loaded: true) == "Missing table")
+    #expect(LutChoice.title(id: "gone", names: [:], loaded: false) == "…", "not missing before the list has come")
+    #expect(LutChoice.isMissing(id: "gone", names: names, loaded: true))
+    #expect(!LutChoice.isMissing(id: "gone", names: names, loaded: false))
+    #expect(!LutChoice.isMissing(id: "", names: names, loaded: true))
+    #expect(!LutChoice.isMissing(id: "abc", names: names, loaded: true))
+    #expect(LutChoice.name(forFile: URL(fileURLWithPath: "/tmp/Warm film.v2.cube")) == "Warm film.v2")
+}

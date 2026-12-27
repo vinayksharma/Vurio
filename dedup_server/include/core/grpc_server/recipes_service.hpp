@@ -8,6 +8,7 @@
 // recipe or photo.
 
 #include "core/grpc_server/grpc_service_common.hpp"
+#include "adjustments/lut3d.hpp"
 #include "adjustments/drivers.hpp"
 #include "adjustments/auto_enhance.hpp"
 #include "adjustments/condition.hpp"
@@ -303,6 +304,45 @@ public:
                                vurio::dedup::RecipesFile* reply) override {
         std::vector<std::string> ids(request->ids().begin(), request->ids().end());
         reply->set_json(MediaDedup::Adjustments::RecipeStore::instance().exportJson(ids));
+        return grpc::Status::OK;
+    }
+
+    // CATCHUP-7: the LUT library.
+    static void fill(vurio::dedup::LutRecord* out, const MediaDedup::Adjustments::LutInfo& info) {
+        out->set_id(info.id);
+        out->set_name(info.name);
+        out->set_size(info.size);
+        out->set_created_at(info.created_at);
+    }
+
+    grpc::Status ListLuts(grpc::ServerContext*, const vurio::dedup::Empty*, vurio::dedup::LutList* reply) override {
+        for (const auto& info : MediaDedup::Adjustments::LutStore::instance().list()) fill(reply->add_luts(), info);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status AddLut(grpc::ServerContext*, const vurio::dedup::AddLutRequest* request,
+                        vurio::dedup::LutResponse* reply) override {
+        using MediaDedup::Adjustments::LutStore;
+        MediaDedup::Adjustments::LutInfo info;
+        std::string error;
+        const LutStore::Outcome outcome = LutStore::instance().addCube(request->cube_text(), request->name(), info, error);
+        if (outcome == LutStore::Outcome::Internal) return grpc::Status(grpc::StatusCode::INTERNAL, error);
+        reply->set_success(outcome == LutStore::Outcome::Ok);
+        reply->set_error_message(outcome == LutStore::Outcome::Ok ? "" : error);
+        if (outcome == LutStore::Outcome::Ok) fill(reply->mutable_lut(), info);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status RemoveLut(grpc::ServerContext*, const vurio::dedup::LutIdRequest* request,
+                           vurio::dedup::LutResponse* reply) override {
+        using MediaDedup::Adjustments::LutStore;
+        MediaDedup::Adjustments::LutInfo info;
+        const bool known = LutStore::instance().info(request->id(), info);
+        const LutStore::Outcome outcome = LutStore::instance().remove(request->id());
+        if (outcome == LutStore::Outcome::Internal) return grpc::Status(grpc::StatusCode::INTERNAL, "the table could not be removed");
+        reply->set_success(outcome == LutStore::Outcome::Ok);
+        if (outcome == LutStore::Outcome::NotFound) reply->set_error_message("there is no such table");
+        if (known && outcome == LutStore::Outcome::Ok) fill(reply->mutable_lut(), info);
         return grpc::Status::OK;
     }
 

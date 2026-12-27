@@ -128,6 +128,35 @@ namespace MediaDedup::Adjustments
         bool hasOrientation(const std::vector<uint8_t> &exif);
     }
 
+    // CATCHUP-6: the colour profile an export carries. The engine's
+    // output is encoded sRGB (spec/pipeline/v1/rendering.md), so every
+    // export says so with an embedded ICC profile; a file without one is
+    // shown as sRGB by most software and as the screen's own space by
+    // some, which is what the profile settles.
+    namespace ColourProfile
+    {
+        // The name the profile gives itself.
+        constexpr const char *kSrgbName = "sRGB IEC61966-2.1";
+
+        // An ICC version 2.1 display profile for sRGB, built here (no
+        // file is shipped): the Rec. 709 primaries and D65 white adapted
+        // to the D50 connection space (Bradford, with the `chad` tag),
+        // and the sRGB transfer function as a 1024-point curve shared by
+        // the three channels. About 2.6 KB. The same bytes every time.
+        const std::vector<uint8_t> &srgb();
+
+        // The profile as an APP2 "ICC_PROFILE" segment after the leading
+        // APP0 and APP1 segments. Input that is not a JPEG, or a profile
+        // too large for one segment, comes back unchanged.
+        std::vector<uint8_t> intoJpeg(std::vector<uint8_t> jpeg, const std::vector<uint8_t> &profile);
+        // The profile as an iCCP chunk after IHDR.
+        std::vector<uint8_t> intoPng(std::vector<uint8_t> png, const std::vector<uint8_t> &profile,
+                                     const std::string &name = kSrgbName);
+        // The profile a JPEG or PNG carries; empty when it has none.
+        std::vector<uint8_t> fromJpeg(const std::vector<uint8_t> &jpeg);
+        std::vector<uint8_t> fromPng(const std::vector<uint8_t> &png);
+    }
+
     class Exporter
     {
     public:

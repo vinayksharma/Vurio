@@ -194,6 +194,12 @@ final class PreviewRenderer: ObservableObject {
         send(next)
     }
 
+    /// The next request is sent even when it equals the last one: what
+    /// the document renders to changed without the document changing.
+    func forgetLastRequest() {
+        lastDocumentJSON = nil
+    }
+
     /// The file changed: drop the frame and anything queued for the old one.
     func clear() {
         task?.cancel()

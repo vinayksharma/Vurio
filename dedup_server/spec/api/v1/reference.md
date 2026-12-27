@@ -66,6 +66,9 @@ out of the user's folders.
 | `CheckCondition` | [CheckConditionRequest](#checkconditionrequest) | [CheckConditionResponse](#checkconditionresponse) | Checks a condition and, when a file is given, answers it for that photograph. Also lists what a condition can read, with the photograph's values. An empty expression is not checked: the reply carries the list alone. |
 | `ExportRecipes` | [RecipeIdsRequest](#recipeidsrequest) | [RecipesFile](#recipesfile) | The text of a pipeline file holding the named recipes. |
 | `ImportRecipes` | [ImportRecipesRequest](#importrecipesrequest) | [ImportRecipesResult](#importrecipesresult) | Stores the recipes in a pipeline file's text and reports what became of each. |
+| `ListLuts` | [Empty](#empty) | [LutList](#lutlist) | The 3D colour tables a LUT step can name (`params.lut` of the `lut` tool), by name. They are kept with the recipes and belong to the app, not to one catalogue. |
+| `AddLut` | [AddLutRequest](#addlutrequest) | [LutResponse](#lutresponse) | Reads the text of a 3D `.cube` file and keeps the table. A table with the same numbers as one already kept is not stored twice: the reply is the one that is there, under the name it has. |
+| `RemoveLut` | [LutIdRequest](#lutidrequest) | [LutResponse](#lutresponse) | Forgets a table. A step that names it then changes nothing. |
 | `GetSceneSignals` | [SceneSignalsRequest](#scenesignalsrequest) | [SceneSignalsResponse](#scenesignalsresponse) | The scene signals a value may follow, with the photograph's readings. An empty `file_path` returns the list without readings. |
 | `ResolveDrivers` | [ResolveDriversRequest](#resolvedriversrequest) | [ResolveDriversResponse](#resolvedriversresponse) | Makes a chain that comes from another photograph this photograph's: every value that follows a signal is written for it, and every step and branch with a condition is switched on or off by the condition's answer. Nothing is saved. |
 | `SetChainParameters` | [SetChainParametersRequest](#setchainparametersrequest) | [SetChainParametersResponse](#setchainparametersresponse) | CAP-1b: moves the knobs of one applied recipe. The values are written into the drivers that follow those parameters and the values the drivers give are written into their steps; a step or branch of that recipe whose condition reads a parameter is switched on or off by the condition's new answer; nothing else in the chain changes and nothing is saved. The answer also lists the recipe's parameters as they now stand; with no `values` it only lists them. |
@@ -421,6 +424,52 @@ The text of a pipeline file.
 | # | Field | Type | Meaning |
 |---|---|---|---|
 | 1 | `json` | `string` | The file's text. JSON: [pipeline file](../../pipeline/v1/pipeline.schema.json). |
+
+### LutRecord
+
+One 3D colour table of the LUT library.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `id` | `string` | What a LUT step calls it by: 64 hexadecimal characters, the SHA-256 of the table's size, domain and entries. |
+| 2 | `name` | `string` | Its name: the one given when it was added, else the file's TITLE. |
+| 3 | `size` | `int32` | N: the table has N × N × N entries. |
+| 4 | `created_at` | `int64` | When it was added, in seconds since 1970 (UTC). |
+
+### LutList
+
+The LUT library.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `luts` | list of [LutRecord](#lutrecord) | The tables, by name. |
+
+### AddLutRequest
+
+A table to add.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `name` | `string` | What to call it; "" = the file's TITLE, or "LUT" and the start of its id when the file has none. |
+| 2 | `cube_text` | `string` | The text of a 3D `.cube` file (LUT_3D_SIZE 2 to 65). |
+
+### LutIdRequest
+
+One table, by identifier.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `id` | `string` | The table. |
+
+### LutResponse
+
+What became of a table.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `success` | `bool` | False: nothing was done; `error_message` says why. |
+| 2 | `error_message` | `string` | Why not ("line 12: an entry is not three numbers"); "" otherwise. |
+| 3 | `lut` | [LutRecord](#lutrecord) | The table as it is kept. Unset when `success` is false. |
 
 ### ImportRecipesRequest
 

@@ -4960,6 +4960,21 @@ internal protocol Vurio_Dedup_RecipesServiceClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> UnaryCall<Vurio_Dedup_ImportRecipesRequest, Vurio_Dedup_ImportRecipesResult>
 
+  func listLuts(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_LutList>
+
+  func addLut(
+    _ request: Vurio_Dedup_AddLutRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_AddLutRequest, Vurio_Dedup_LutResponse>
+
+  func removeLut(
+    _ request: Vurio_Dedup_LutIdRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_LutIdRequest, Vurio_Dedup_LutResponse>
+
   func getSceneSignals(
     _ request: Vurio_Dedup_SceneSignalsRequest,
     callOptions: CallOptions?
@@ -5200,6 +5215,64 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
+  /// The 3D colour tables a LUT step can name (`params.lut` of the `lut`
+  /// tool), by name. They are kept with the recipes and belong to the app,
+  /// not to one catalogue.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to ListLuts.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func listLuts(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_LutList> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.listLuts.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListLutsInterceptors() ?? []
+    )
+  }
+
+  /// Reads the text of a 3D `.cube` file and keeps the table. A table
+  /// with the same numbers as one already kept is not stored twice: the
+  /// reply is the one that is there, under the name it has.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to AddLut.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func addLut(
+    _ request: Vurio_Dedup_AddLutRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_AddLutRequest, Vurio_Dedup_LutResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.addLut.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeAddLutInterceptors() ?? []
+    )
+  }
+
+  /// Forgets a table. A step that names it then changes nothing.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to RemoveLut.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func removeLut(
+    _ request: Vurio_Dedup_LutIdRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_LutIdRequest, Vurio_Dedup_LutResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.removeLut.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRemoveLutInterceptors() ?? []
+    )
+  }
+
   /// The scene signals a value may follow, with the photograph's readings.
   /// An empty `file_path` returns the list without readings.
   ///
@@ -5388,6 +5461,21 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> GRPCAsyncUnaryCall<Vurio_Dedup_ImportRecipesRequest, Vurio_Dedup_ImportRecipesResult>
 
+  func makeListLutsCall(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_LutList>
+
+  func makeAddLutCall(
+    _ request: Vurio_Dedup_AddLutRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_AddLutRequest, Vurio_Dedup_LutResponse>
+
+  func makeRemoveLutCall(
+    _ request: Vurio_Dedup_LutIdRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_LutIdRequest, Vurio_Dedup_LutResponse>
+
   func makeGetSceneSignalsCall(
     _ request: Vurio_Dedup_SceneSignalsRequest,
     callOptions: CallOptions?
@@ -5543,6 +5631,42 @@ extension Vurio_Dedup_RecipesServiceAsyncClientProtocol {
       request: request,
       callOptions: callOptions ?? self.defaultCallOptions,
       interceptors: self.interceptors?.makeImportRecipesInterceptors() ?? []
+    )
+  }
+
+  internal func makeListLutsCall(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_LutList> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.listLuts.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListLutsInterceptors() ?? []
+    )
+  }
+
+  internal func makeAddLutCall(
+    _ request: Vurio_Dedup_AddLutRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_AddLutRequest, Vurio_Dedup_LutResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.addLut.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeAddLutInterceptors() ?? []
+    )
+  }
+
+  internal func makeRemoveLutCall(
+    _ request: Vurio_Dedup_LutIdRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_LutIdRequest, Vurio_Dedup_LutResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.removeLut.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRemoveLutInterceptors() ?? []
     )
   }
 
@@ -5717,6 +5841,42 @@ extension Vurio_Dedup_RecipesServiceAsyncClientProtocol {
     )
   }
 
+  internal func listLuts(
+    _ request: Vurio_Dedup_Empty,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_LutList {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.listLuts.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeListLutsInterceptors() ?? []
+    )
+  }
+
+  internal func addLut(
+    _ request: Vurio_Dedup_AddLutRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_LutResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.addLut.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeAddLutInterceptors() ?? []
+    )
+  }
+
+  internal func removeLut(
+    _ request: Vurio_Dedup_LutIdRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_LutResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_RecipesServiceClientMetadata.Methods.removeLut.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeRemoveLutInterceptors() ?? []
+    )
+  }
+
   internal func getSceneSignals(
     _ request: Vurio_Dedup_SceneSignalsRequest,
     callOptions: CallOptions? = nil
@@ -5806,6 +5966,15 @@ internal protocol Vurio_Dedup_RecipesServiceClientInterceptorFactoryProtocol: Se
   /// - Returns: Interceptors to use when invoking 'importRecipes'.
   func makeImportRecipesInterceptors() -> [ClientInterceptor<Vurio_Dedup_ImportRecipesRequest, Vurio_Dedup_ImportRecipesResult>]
 
+  /// - Returns: Interceptors to use when invoking 'listLuts'.
+  func makeListLutsInterceptors() -> [ClientInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_LutList>]
+
+  /// - Returns: Interceptors to use when invoking 'addLut'.
+  func makeAddLutInterceptors() -> [ClientInterceptor<Vurio_Dedup_AddLutRequest, Vurio_Dedup_LutResponse>]
+
+  /// - Returns: Interceptors to use when invoking 'removeLut'.
+  func makeRemoveLutInterceptors() -> [ClientInterceptor<Vurio_Dedup_LutIdRequest, Vurio_Dedup_LutResponse>]
+
   /// - Returns: Interceptors to use when invoking 'getSceneSignals'.
   func makeGetSceneSignalsInterceptors() -> [ClientInterceptor<Vurio_Dedup_SceneSignalsRequest, Vurio_Dedup_SceneSignalsResponse>]
 
@@ -5832,6 +6001,9 @@ internal enum Vurio_Dedup_RecipesServiceClientMetadata {
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.checkCondition,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.exportRecipes,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.importRecipes,
+      Vurio_Dedup_RecipesServiceClientMetadata.Methods.listLuts,
+      Vurio_Dedup_RecipesServiceClientMetadata.Methods.addLut,
+      Vurio_Dedup_RecipesServiceClientMetadata.Methods.removeLut,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.getSceneSignals,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.resolveDrivers,
       Vurio_Dedup_RecipesServiceClientMetadata.Methods.setChainParameters,
@@ -5902,6 +6074,24 @@ internal enum Vurio_Dedup_RecipesServiceClientMetadata {
     internal static let importRecipes = GRPCMethodDescriptor(
       name: "ImportRecipes",
       path: "/vurio.dedup.RecipesService/ImportRecipes",
+      type: GRPCCallType.unary
+    )
+
+    internal static let listLuts = GRPCMethodDescriptor(
+      name: "ListLuts",
+      path: "/vurio.dedup.RecipesService/ListLuts",
+      type: GRPCCallType.unary
+    )
+
+    internal static let addLut = GRPCMethodDescriptor(
+      name: "AddLut",
+      path: "/vurio.dedup.RecipesService/AddLut",
+      type: GRPCCallType.unary
+    )
+
+    internal static let removeLut = GRPCMethodDescriptor(
+      name: "RemoveLut",
+      path: "/vurio.dedup.RecipesService/RemoveLut",
       type: GRPCCallType.unary
     )
 
@@ -10050,6 +10240,19 @@ internal protocol Vurio_Dedup_RecipesServiceProvider: CallHandlerProvider {
   /// of each.
   func importRecipes(request: Vurio_Dedup_ImportRecipesRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_ImportRecipesResult>
 
+  /// The 3D colour tables a LUT step can name (`params.lut` of the `lut`
+  /// tool), by name. They are kept with the recipes and belong to the app,
+  /// not to one catalogue.
+  func listLuts(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_LutList>
+
+  /// Reads the text of a 3D `.cube` file and keeps the table. A table
+  /// with the same numbers as one already kept is not stored twice: the
+  /// reply is the one that is there, under the name it has.
+  func addLut(request: Vurio_Dedup_AddLutRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_LutResponse>
+
+  /// Forgets a table. A step that names it then changes nothing.
+  func removeLut(request: Vurio_Dedup_LutIdRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_LutResponse>
+
   /// The scene signals a value may follow, with the photograph's readings.
   /// An empty `file_path` returns the list without readings.
   func getSceneSignals(request: Vurio_Dedup_SceneSignalsRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SceneSignalsResponse>
@@ -10179,6 +10382,33 @@ extension Vurio_Dedup_RecipesServiceProvider {
         responseSerializer: ProtobufSerializer<Vurio_Dedup_ImportRecipesResult>(),
         interceptors: self.interceptors?.makeImportRecipesInterceptors() ?? [],
         userFunction: self.importRecipes(request:context:)
+      )
+
+    case "ListLuts":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_Empty>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_LutList>(),
+        interceptors: self.interceptors?.makeListLutsInterceptors() ?? [],
+        userFunction: self.listLuts(request:context:)
+      )
+
+    case "AddLut":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_AddLutRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_LutResponse>(),
+        interceptors: self.interceptors?.makeAddLutInterceptors() ?? [],
+        userFunction: self.addLut(request:context:)
+      )
+
+    case "RemoveLut":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_LutIdRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_LutResponse>(),
+        interceptors: self.interceptors?.makeRemoveLutInterceptors() ?? [],
+        userFunction: self.removeLut(request:context:)
       )
 
     case "GetSceneSignals":
@@ -10313,6 +10543,28 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncProvider: CallHandlerProvider, 
     request: Vurio_Dedup_ImportRecipesRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_ImportRecipesResult
+
+  /// The 3D colour tables a LUT step can name (`params.lut` of the `lut`
+  /// tool), by name. They are kept with the recipes and belong to the app,
+  /// not to one catalogue.
+  func listLuts(
+    request: Vurio_Dedup_Empty,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_LutList
+
+  /// Reads the text of a 3D `.cube` file and keeps the table. A table
+  /// with the same numbers as one already kept is not stored twice: the
+  /// reply is the one that is there, under the name it has.
+  func addLut(
+    request: Vurio_Dedup_AddLutRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_LutResponse
+
+  /// Forgets a table. A step that names it then changes nothing.
+  func removeLut(
+    request: Vurio_Dedup_LutIdRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_LutResponse
 
   /// The scene signals a value may follow, with the photograph's readings.
   /// An empty `file_path` returns the list without readings.
@@ -10461,6 +10713,33 @@ extension Vurio_Dedup_RecipesServiceAsyncProvider {
         wrapping: { try await self.importRecipes(request: $0, context: $1) }
       )
 
+    case "ListLuts":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_Empty>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_LutList>(),
+        interceptors: self.interceptors?.makeListLutsInterceptors() ?? [],
+        wrapping: { try await self.listLuts(request: $0, context: $1) }
+      )
+
+    case "AddLut":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_AddLutRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_LutResponse>(),
+        interceptors: self.interceptors?.makeAddLutInterceptors() ?? [],
+        wrapping: { try await self.addLut(request: $0, context: $1) }
+      )
+
+    case "RemoveLut":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_LutIdRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_LutResponse>(),
+        interceptors: self.interceptors?.makeRemoveLutInterceptors() ?? [],
+        wrapping: { try await self.removeLut(request: $0, context: $1) }
+      )
+
     case "GetSceneSignals":
       return GRPCAsyncServerHandler(
         context: context,
@@ -10540,6 +10819,18 @@ internal protocol Vurio_Dedup_RecipesServiceServerInterceptorFactoryProtocol: Se
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeImportRecipesInterceptors() -> [ServerInterceptor<Vurio_Dedup_ImportRecipesRequest, Vurio_Dedup_ImportRecipesResult>]
 
+  /// - Returns: Interceptors to use when handling 'listLuts'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeListLutsInterceptors() -> [ServerInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_LutList>]
+
+  /// - Returns: Interceptors to use when handling 'addLut'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeAddLutInterceptors() -> [ServerInterceptor<Vurio_Dedup_AddLutRequest, Vurio_Dedup_LutResponse>]
+
+  /// - Returns: Interceptors to use when handling 'removeLut'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeRemoveLutInterceptors() -> [ServerInterceptor<Vurio_Dedup_LutIdRequest, Vurio_Dedup_LutResponse>]
+
   /// - Returns: Interceptors to use when handling 'getSceneSignals'.
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeGetSceneSignalsInterceptors() -> [ServerInterceptor<Vurio_Dedup_SceneSignalsRequest, Vurio_Dedup_SceneSignalsResponse>]
@@ -10569,6 +10860,9 @@ internal enum Vurio_Dedup_RecipesServiceServerMetadata {
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.checkCondition,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.exportRecipes,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.importRecipes,
+      Vurio_Dedup_RecipesServiceServerMetadata.Methods.listLuts,
+      Vurio_Dedup_RecipesServiceServerMetadata.Methods.addLut,
+      Vurio_Dedup_RecipesServiceServerMetadata.Methods.removeLut,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.getSceneSignals,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.resolveDrivers,
       Vurio_Dedup_RecipesServiceServerMetadata.Methods.setChainParameters,
@@ -10639,6 +10933,24 @@ internal enum Vurio_Dedup_RecipesServiceServerMetadata {
     internal static let importRecipes = GRPCMethodDescriptor(
       name: "ImportRecipes",
       path: "/vurio.dedup.RecipesService/ImportRecipes",
+      type: GRPCCallType.unary
+    )
+
+    internal static let listLuts = GRPCMethodDescriptor(
+      name: "ListLuts",
+      path: "/vurio.dedup.RecipesService/ListLuts",
+      type: GRPCCallType.unary
+    )
+
+    internal static let addLut = GRPCMethodDescriptor(
+      name: "AddLut",
+      path: "/vurio.dedup.RecipesService/AddLut",
+      type: GRPCCallType.unary
+    )
+
+    internal static let removeLut = GRPCMethodDescriptor(
+      name: "RemoveLut",
+      path: "/vurio.dedup.RecipesService/RemoveLut",
       type: GRPCCallType.unary
     )
 

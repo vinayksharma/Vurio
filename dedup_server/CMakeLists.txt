@@ -389,6 +389,7 @@ add_executable(media_dedup_server
     src/adjustments/blend.cpp
     src/adjustments/drivers.cpp
     src/adjustments/scene_signals.cpp
+    src/adjustments/lut3d.cpp
     src/adjustments/picture_facts.cpp
     src/adjustments/auto_enhance.cpp
     src/adjustments/conditions.cpp

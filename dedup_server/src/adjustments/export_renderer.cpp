@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <unistd.h>
 
@@ -459,6 +460,9 @@ namespace MediaDedup::Adjustments
                 }
                 if (exif.size() > 6)
                     image.exifProfile(Magick::Blob(exif.data(), exif.size()));
+                // CATCHUP-6: the picture is sRGB and says so.
+                const std::vector<uint8_t> &icc = ColourProfile::srgb();
+                image.iccColorProfile(Magick::Blob(icc.data(), icc.size()));
                 Magick::Blob blob;
                 image.write(&blob);
                 const auto *data = static_cast<const uint8_t *>(blob.data());
@@ -487,6 +491,295 @@ namespace MediaDedup::Adjustments
             else
                 exif_set_rational(e->data, order, ExifRational{static_cast<ExifLong>(dpi), 1});
             exif_entry_unref(e);
+        }
+    }
+
+    // ---- ColourProfile --------------------------------------------------
+
+    namespace ColourProfile
+    {
+        namespace
+        {
+            void putBe16(std::vector<uint8_t> &out, uint16_t v)
+            {
+                out.push_back(uint8_t(v >> 8));
+                out.push_back(uint8_t(v));
+            }
+            void putTag(std::vector<uint8_t> &out, const char *four) { out.insert(out.end(), four, four + 4); }
+            // ICC s15Fixed16Number.
+            void putFixed(std::vector<uint8_t> &out, double v)
+            {
+                putBe32(out, static_cast<uint32_t>(static_cast<int32_t>(std::lround(v * 65536.0))));
+            }
+            void pad4(std::vector<uint8_t> &out)
+            {
+                while (out.size() % 4)
+                    out.push_back(0);
+            }
+            std::vector<uint8_t> xyz(double x, double y, double z)
+            {
+                std::vector<uint8_t> t;
+                putTag(t, "XYZ ");
+                putBe32(t, 0);
+                putFixed(t, x);
+                putFixed(t, y);
+                putFixed(t, z);
+                return t;
+            }
+
+            std::vector<uint8_t> buildSrgb()
+            {
+                // Tag data, each element 4-byte aligned.
+                std::vector<std::pair<std::string, std::vector<uint8_t>>> data;
+                {
+                    // textDescriptionType: ASCII, then empty Unicode and
+                    // script-code parts.
+                    std::vector<uint8_t> t;
+                    const std::string name = kSrgbName;
+                    putTag(t, "desc");
+                    putBe32(t, 0);
+                    putBe32(t, static_cast<uint32_t>(name.size() + 1));
+                    t.insert(t.end(), name.begin(), name.end());
+                    t.push_back(0);
+                    putBe32(t, 0); // Unicode language code
+                    putBe32(t, 0); // Unicode count
+                    putBe16(t, 0); // script code
+                    t.push_back(0); // script count
+                    t.insert(t.end(), 67, 0);
+                    data.emplace_back("desc", std::move(t));
+                }
+                {
+                    std::vector<uint8_t> t;
+                    const std::string text = "No copyright, use freely";
+                    putTag(t, "text");
+                    putBe32(t, 0);
+                    t.insert(t.end(), text.begin(), text.end());
+                    t.push_back(0);
+                    data.emplace_back("cprt", std::move(t));
+                }
+                // The connection space's white (D50), and the primaries
+                // adapted to it: the columns of the linear-sRGB → XYZ(D50)
+                // matrix.
+                data.emplace_back("wtpt", xyz(0.9642, 1.0, 0.8249));
+                data.emplace_back("rXYZ", xyz(0.4360413, 0.2224845, 0.0139202));
+                data.emplace_back("gXYZ", xyz(0.3851129, 0.7169051, 0.0970672));
+                data.emplace_back("bXYZ", xyz(0.1430458, 0.0606104, 0.7139126));
+                {
+                    // Encoded value → linear light, 1024 points.
+                    std::vector<uint8_t> t;
+                    constexpr int kPoints = 1024;
+                    putTag(t, "curv");
+                    putBe32(t, 0);
+                    putBe32(t, kPoints);
+                    for (int i = 0; i < kPoints; ++i)
+                    {
+                        const double v = static_cast<double>(i) / (kPoints - 1);
+                        const double linear = v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+                        putBe16(t, static_cast<uint16_t>(std::lround(linear * 65535.0)));
+                    }
+                    data.emplace_back("TRC ", std::move(t));
+                }
+                {
+                    // Bradford, D65 → D50.
+                    std::vector<uint8_t> t;
+                    putTag(t, "sf32");
+                    putBe32(t, 0);
+                    // Rows of the matrix; from the Bradford cone responses and the
+                    // whites x 0.3127 y 0.3290 (D65) and XYZ 0.9642 1 0.8249 (D50).
+                    for (double v : {1.0478860, 0.0229188, -0.0502161, 0.0295818, 0.9904835, -0.0170787, -0.0092519, 0.0150726, 0.7516781})
+                        putFixed(t, v);
+                    data.emplace_back("chad", std::move(t));
+                }
+
+                // The tag table: the three curve tags share one element.
+                const std::vector<std::pair<std::string, std::string>> tags = {
+                    {"desc", "desc"}, {"cprt", "cprt"}, {"wtpt", "wtpt"}, {"rXYZ", "rXYZ"}, {"gXYZ", "gXYZ"},
+                    {"bXYZ", "bXYZ"}, {"rTRC", "TRC "}, {"gTRC", "TRC "}, {"bTRC", "TRC "}, {"chad", "chad"}};
+                const size_t table = 128 + 4 + 12 * tags.size();
+                std::vector<uint8_t> body;
+                std::map<std::string, std::pair<uint32_t, uint32_t>> where; // element → offset, size
+                for (const auto &[key, bytes] : data)
+                {
+                    where[key] = {static_cast<uint32_t>(table + body.size()), static_cast<uint32_t>(bytes.size())};
+                    body.insert(body.end(), bytes.begin(), bytes.end());
+                    pad4(body);
+                }
+
+                std::vector<uint8_t> p;
+                putBe32(p, static_cast<uint32_t>(table + body.size())); // profile size
+                putBe32(p, 0);                                          // preferred CMM: none
+                putBe32(p, 0x02100000);                                 // version 2.1
+                putTag(p, "mntr");
+                putTag(p, "RGB ");
+                putTag(p, "XYZ ");
+                for (uint16_t v : {2026, 1, 1, 0, 0, 0}) // a fixed date: the bytes never change
+                    putBe16(p, v);
+                putTag(p, "acsp");
+                putBe32(p, 0);  // platform
+                putBe32(p, 0);  // flags
+                putBe32(p, 0);  // device manufacturer
+                putBe32(p, 0);  // device model
+                putBe32(p, 0);  // attributes
+                putBe32(p, 0);
+                putBe32(p, 0);  // rendering intent: perceptual
+                putFixed(p, 0.9642); // the connection space's illuminant, D50
+                putFixed(p, 1.0);
+                putFixed(p, 0.8249);
+                putBe32(p, 0);  // creator
+                p.resize(128, 0);
+                putBe32(p, static_cast<uint32_t>(tags.size()));
+                for (const auto &[signature, element] : tags)
+                {
+                    putTag(p, signature.c_str());
+                    putBe32(p, where[element].first);
+                    putBe32(p, where[element].second);
+                }
+                p.insert(p.end(), body.begin(), body.end());
+                return p;
+            }
+
+            uint32_t adler32(const std::vector<uint8_t> &d)
+            {
+                uint32_t a = 1, b = 0;
+                for (uint8_t v : d)
+                {
+                    a = (a + v) % 65521;
+                    b = (b + a) % 65521;
+                }
+                return (b << 16) | a;
+            }
+
+            // A zlib stream of stored (uncompressed) blocks: valid for any
+            // inflater, and a profile is too small for deflating to matter.
+            std::vector<uint8_t> zlibStored(const std::vector<uint8_t> &d)
+            {
+                std::vector<uint8_t> z = {0x78, 0x01};
+                size_t at = 0;
+                do
+                {
+                    const size_t n = std::min<size_t>(65535, d.size() - at);
+                    z.push_back(at + n >= d.size() ? 1 : 0); // last block or not; stored
+                    z.push_back(uint8_t(n & 0xFF));
+                    z.push_back(uint8_t(n >> 8));
+                    z.push_back(uint8_t(~n & 0xFF));
+                    z.push_back(uint8_t((~n >> 8) & 0xFF));
+                    z.insert(z.end(), d.begin() + static_cast<std::ptrdiff_t>(at), d.begin() + static_cast<std::ptrdiff_t>(at + n));
+                    at += n;
+                } while (at < d.size());
+                putBe32(z, adler32(d));
+                return z;
+            }
+
+            constexpr char kIccMarker[] = "ICC_PROFILE"; // 12 bytes with its NUL
+        }
+
+        const std::vector<uint8_t> &srgb()
+        {
+            static const std::vector<uint8_t> profile = buildSrgb();
+            return profile;
+        }
+
+        std::vector<uint8_t> intoJpeg(std::vector<uint8_t> jpeg, const std::vector<uint8_t> &profile)
+        {
+            // One segment holds 65533 bytes less the 14 of the marker.
+            if (profile.empty() || !isJpeg(jpeg) || profile.size() > 65533 - 14)
+                return jpeg;
+            // Past SOI and the APP0 (JFIF) and APP1 (EXIF) segments.
+            size_t at = 2;
+            while (at + 4 <= jpeg.size() && jpeg[at] == 0xFF && (jpeg[at + 1] == 0xE0 || jpeg[at + 1] == 0xE1))
+                at += 2 + ((size_t(jpeg[at + 2]) << 8) | jpeg[at + 3]);
+            if (at > jpeg.size())
+                return jpeg;
+            std::vector<uint8_t> segment = {0xFF, 0xE2};
+            putBe16(segment, static_cast<uint16_t>(2 + 14 + profile.size()));
+            segment.insert(segment.end(), kIccMarker, kIccMarker + 12);
+            segment.push_back(1); // chunk 1
+            segment.push_back(1); // of 1
+            segment.insert(segment.end(), profile.begin(), profile.end());
+            jpeg.insert(jpeg.begin() + static_cast<std::ptrdiff_t>(at), segment.begin(), segment.end());
+            return jpeg;
+        }
+
+        std::vector<uint8_t> intoPng(std::vector<uint8_t> png, const std::vector<uint8_t> &profile, const std::string &name)
+        {
+            if (profile.empty() || !isPng(png) || name.empty() || name.size() > 79)
+                return png;
+            const uint32_t ihdr_len = be32(&png[8]);
+            const size_t insert_at = 8 + 12 + ihdr_len;
+            if (insert_at > png.size())
+                return png;
+            std::vector<uint8_t> payload(name.begin(), name.end());
+            payload.push_back(0); // the name's end
+            payload.push_back(0); // compression method: deflate
+            const std::vector<uint8_t> packed = zlibStored(profile);
+            payload.insert(payload.end(), packed.begin(), packed.end());
+            std::vector<uint8_t> chunk;
+            putBe32(chunk, static_cast<uint32_t>(payload.size()));
+            const size_t type_at = chunk.size();
+            chunk.insert(chunk.end(), {'i', 'C', 'C', 'P'});
+            chunk.insert(chunk.end(), payload.begin(), payload.end());
+            putBe32(chunk, crc32(chunk.data() + type_at, 4 + payload.size()));
+            png.insert(png.begin() + static_cast<std::ptrdiff_t>(insert_at), chunk.begin(), chunk.end());
+            return png;
+        }
+
+        std::vector<uint8_t> fromJpeg(const std::vector<uint8_t> &jpeg)
+        {
+            if (!isJpeg(jpeg))
+                return {};
+            size_t at = 2;
+            while (at + 4 <= jpeg.size() && jpeg[at] == 0xFF && jpeg[at + 1] != 0xDA)
+            {
+                const size_t len = (size_t(jpeg[at + 2]) << 8) | jpeg[at + 3];
+                if (len < 2 || at + 2 + len > jpeg.size())
+                    break;
+                if (jpeg[at + 1] == 0xE2 && len >= 16 && std::memcmp(&jpeg[at + 4], kIccMarker, 12) == 0)
+                    return std::vector<uint8_t>(jpeg.begin() + static_cast<std::ptrdiff_t>(at + 18),
+                                                jpeg.begin() + static_cast<std::ptrdiff_t>(at + 2 + len));
+                at += 2 + len;
+            }
+            return {};
+        }
+
+        std::vector<uint8_t> fromPng(const std::vector<uint8_t> &png)
+        {
+            if (!isPng(png))
+                return {};
+            size_t at = 8;
+            while (at + 12 <= png.size())
+            {
+                const size_t len = be32(&png[at]);
+                if (at + 12 + len > png.size())
+                    break;
+                if (std::memcmp(&png[at + 4], "iCCP", 4) == 0)
+                {
+                    const uint8_t *d = &png[at + 8];
+                    size_t name_end = 0;
+                    while (name_end < len && d[name_end] != 0)
+                        ++name_end;
+                    // name, NUL, method, zlib header (2), then stored blocks.
+                    size_t p = name_end + 2 + 2;
+                    std::vector<uint8_t> out;
+                    while (p + 5 <= len)
+                    {
+                        const bool last = d[p] & 1;
+                        if ((d[p] >> 1) & 3)
+                            return {}; // deflated: not written here, not read here
+                        const size_t n = d[p + 1] | (size_t(d[p + 2]) << 8);
+                        if (p + 5 + n > len)
+                            return {};
+                        out.insert(out.end(), d + p + 5, d + p + 5 + n);
+                        p += 5 + n;
+                        if (last)
+                            break;
+                    }
+                    return out;
+                }
+                if (std::memcmp(&png[at + 4], "IDAT", 4) == 0)
+                    break;
+                at += 12 + len;
+            }
+            return {};
         }
     }
 
@@ -712,6 +1005,11 @@ namespace MediaDedup::Adjustments
             TIFFSetField(tif, TIFFTAG_PREDICTOR, static_cast<uint16_t>(PREDICTOR_HORIZONTAL));
             TIFFSetField(tif, TIFFTAG_ROWSPERSTRIP, TIFFDefaultStripSize(tif, 0));
             TIFFSetField(tif, TIFFTAG_SOFTWARE, "Vurio");
+            {
+                // CATCHUP-6: the picture is sRGB and says so.
+                const std::vector<uint8_t> &icc = ColourProfile::srgb();
+                TIFFSetField(tif, TIFFTAG_ICCPROFILE, static_cast<uint32_t>(icc.size()), icc.data());
+            }
             if (dpi > 0)
             {
                 TIFFSetField(tif, TIFFTAG_RESOLUTIONUNIT, static_cast<uint16_t>(RESUNIT_INCH));
@@ -1167,7 +1465,9 @@ namespace MediaDedup::Adjustments
                 {
                     ok = cv::imencode(".jpg", bgr8, bytes, {cv::IMWRITE_JPEG_QUALITY, quality});
                     if (ok)
-                        bytes = ExifTransplant::intoJpeg(ExifTransplant::jpegDensity(std::move(bytes), request.dpi), exif);
+                        bytes = ColourProfile::intoJpeg(
+                            ExifTransplant::intoJpeg(ExifTransplant::jpegDensity(std::move(bytes), request.dpi), exif),
+                            ColourProfile::srgb());
                 }
                 else if (magickName(format))
                 {
@@ -1177,7 +1477,12 @@ namespace MediaDedup::Adjustments
                 {
                     ok = cv::imencode(".png", bgr8, bytes, {cv::IMWRITE_PNG_COMPRESSION, 6});
                     if (ok)
-                        bytes = ExifTransplant::intoPng(ExifTransplant::pngDensity(std::move(bytes), request.dpi), exif);
+                        // The profile first, so that it lands after the
+                        // two chunks put in front of it (all follow IHDR).
+                        bytes = ExifTransplant::intoPng(
+                            ExifTransplant::pngDensity(ColourProfile::intoPng(std::move(bytes), ColourProfile::srgb()),
+                                                       request.dpi),
+                            exif);
                 }
                 timings->add("encode", since(encode_from));
                 if (ok)

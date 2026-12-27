@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 
+#include "adjustments/lut3d.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/chain_engine.hpp"
 #include "adjustments/preview_session.hpp"
@@ -714,6 +715,20 @@ TEST(RenderPlanFuse, EveryToolMarkedPointwiseGivesAPixelTheSameAnswerAnywhere)
                 params[p.id] = p.def + (p.max - p.def) * 0.4;
             else if (p.kind == ParamSpec::Kind::Curve)
                 params[p.id] = json::array({json::array({0.0, 0.05}), json::array({0.4, 0.3}), json::array({1.0, 0.95})});
+            else if (p.kind == ParamSpec::Kind::Text && p.id == "lut")
+            {
+                // CATCHUP-7: a table that changes every colour (a negative
+                // with the channels turned round).
+                auto table = std::make_shared<Lut3D>(Lut3D::identity(5));
+                for (size_t i = 0; i + 2 < table->table.size(); i += 3)
+                {
+                    const float r = table->table[i], g = table->table[i + 1], b = table->table[i + 2];
+                    table->table[i] = 1.0f - g;
+                    table->table[i + 1] = 1.0f - b * b;
+                    table->table[i + 2] = 0.2f + 0.6f * r;
+                }
+                params[p.id] = LutLibrary::instance().put(table);
+            }
         }
         json node = {{"id", "p1"}, {"tool", d.id}, {"params", params}};
         node["params"]["version"] = d.version;
@@ -747,7 +762,7 @@ TEST(RenderPlanFuse, EveryToolMarkedPointwiseGivesAPixelTheSameAnswerAnywhere)
         }
         EXPECT_LE(worst, 1e-5) << d.id << " is marked point-wise but a pixel's result depends on where it is";
     }
-    EXPECT_EQ(checked, 12) << "a tool was marked or unmarked point-wise: check it and update this count";
+    EXPECT_EQ(checked, 13) << "a tool was marked or unmarked point-wise: check it and update this count";
 }
 
 // A fused run stops in front of the node being changed, so the ticks that
@@ -1430,7 +1445,7 @@ TEST(SingleClip, TheToolsThatReadZeroToOneSaySo)
     for (const AdjustmentTool *t : ToolRegistry::instance().tools())
         if (t->descriptor().clips_input)
             clipping.insert(t->descriptor().id);
-    EXPECT_EQ(clipping, (std::set<std::string>{"gamma", "levels", "curves", "hsl"}));
+    EXPECT_EQ(clipping, (std::set<std::string>{"gamma", "levels", "curves", "hsl", "lut"}));
     // A crop only takes a view; whatever resamples does it on light, and
     // light is what a blur spreads and a vignette takes away (§4).
     EXPECT_EQ(ToolRegistry::instance().find("crop")->descriptor().domain, ToolDomain::Either);
