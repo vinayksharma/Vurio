@@ -187,6 +187,33 @@ struct RecipesSection: View {
         Task { _ = await recipes.rename(recipe, to: name) }
     }
 
+    /// One recipe of an imported file. A refused one shows its reason in
+    /// full under its name, never cut to one line.
+    @ViewBuilder
+    private func importOutcomeRow(_ outcome: RecipeImportOutcome) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(outcome.needsNewer ? "newer" : outcome.outcome)
+                .font(.custom("Menlo", size: 9))
+                .foregroundColor(outcome.refused ? Theme.warning : Theme.textSecondary)
+                .frame(width: 60, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(outcome.name).font(.caption).foregroundColor(Theme.textPrimary)
+                if !outcome.message.isEmpty {
+                    Text(outcome.message)
+                        .font(.caption)
+                        .foregroundColor(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                } else if outcome.needsNewer {
+                    Text("Needs " + outcome.lacking.map(RecipeRequirements.phrase).joined(separator: ", ") + ".")
+                        .font(.caption)
+                        .foregroundColor(Theme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
     private var importResultSheet: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Import result")
@@ -194,23 +221,31 @@ struct RecipesSection: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(importSummaries.enumerated()), id: \.offset) { index, summary in
+                        let file = summary.fileName.isEmpty ? "File \(index + 1)" : summary.fileName
                         if let error = summary.error {
-                            Text("File \(index + 1): \(error)").font(.caption).foregroundColor(Theme.warning)
+                            Text("\(file): \(error)").font(.caption).foregroundColor(Theme.warning)
+                                .fixedSize(horizontal: false, vertical: true)
                         } else {
-                            Text("File \(index + 1): \(summary.imported) imported, \(summary.replaced) replaced, \(summary.skipped) skipped")
+                            Text("\(file): \(summary.imported) imported, \(summary.replaced) replaced, \(summary.skipped) skipped"
+                                 + (summary.refused > 0 ? ", \(summary.refused) not imported" : ""))
                                 .font(.caption)
                                 .foregroundColor(Theme.textPrimary)
+                            // SPEC-3: refused because this Vurio is older than the recipe.
+                            if summary.needingNewer > 0 {
+                                Text(summary.needingNewer == 1
+                                     ? "One recipe needs a newer version of Vurio."
+                                     : "\(summary.needingNewer) recipes need a newer version of Vurio.")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundColor(Theme.warning)
+                            }
+                            if let spec = summary.newerSpecification {
+                                Text("The file was written for pipeline specification 1.\(spec.file); this Vurio reads 1.\(spec.server).")
+                                    .font(.caption)
+                                    .foregroundColor(Theme.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                             ForEach(summary.outcomes) { outcome in
-                                HStack(spacing: 6) {
-                                    Text(outcome.outcome)
-                                        .font(.custom("Menlo", size: 9))
-                                        .foregroundColor(outcome.outcome == "error" ? Theme.warning : Theme.textSecondary)
-                                        .frame(width: 60, alignment: .leading)
-                                    Text(outcome.name).font(.caption).foregroundColor(Theme.textPrimary)
-                                    if !outcome.message.isEmpty {
-                                        Text(outcome.message).font(.caption).foregroundColor(Theme.textSecondary)
-                                    }
-                                }
+                                importOutcomeRow(outcome)
                             }
                         }
                     }

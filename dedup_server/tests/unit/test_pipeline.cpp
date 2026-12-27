@@ -227,6 +227,182 @@ TEST(PipelineTest, ConditionsOnAChainAreCheckedAndAnswered)
     EXPECT_FALSE(Conditions::validate(chain, error));
 }
 
+// CAP-1b: a condition reads a knob of its own recipe, `params.<id>`.
+TEST(PipelineTest, AConditionReadsAKnobOfItsOwnRecipe)
+{
+    const auto knob = [](const char *id, double value) {
+        return json{{"param", id}, {"points", json::array({json::array({0, 0}), json::array({1, 0.6})})},
+                    {"value", value}, {"declaration", {{"min", 0}, {"max", 1}, {"default", 0.5}}}};
+    };
+    // A recipe: grain follows `strength`, and a denoise step acts only when the knob is high.
+    json recipe = json::array({
+        {{"id", "a"}, {"tool", "grain"}, {"params", {{"version", 1}, {"amount", 0.3}}},
+         {"drivers", {{"amount", knob("strength", 0.5)}}}},
+        {{"id", "b"}, {"tool", "denoise"}, {"params", {{"version", 1}, {"luminance", 0.2}}},
+         {"when", "params.strength > 0.7"}},
+    });
+    std::string error;
+    ASSERT_TRUE(Conditions::validate(recipe, error)) << error;
+    EXPECT_TRUE(Conditions::validateParameters(recipe, error)) << error;
+    const auto needs = PipelineRequirements::of(recipe);
+    EXPECT_NE(std::find(needs.begin(), needs.end(), "spec.parameters.conditions"), needs.end());
+    EXPECT_NE(std::find(needs.begin(), needs.end(), "spec.parameters"), needs.end());
+    EXPECT_TRUE(PipelineRequirements::missing(needs).empty());
+    EXPECT_EQ(PipelineRequirements::parametersRead("params.strength > 0.7 && source.iso > params.floor || params.strength < 0.1"),
+              (std::vector<std::string>{"strength", "floor"}));
+    EXPECT_TRUE(PipelineRequirements::parametersRead("source.camera_model == 'params.x'").empty());
+    EXPECT_TRUE(PipelineRequirements::usesParameters("'strength' in params"));
+    EXPECT_FALSE(PipelineRequirements::usesParameters("source.iso > 100"));
+
+    // The knob at 0.5: the step is switched off; nothing else is needed to answer.
+    json low = recipe;
+    EXPECT_EQ(Conditions::resolve(low, json::object()), 1);
+    EXPECT_FALSE(low[1].value("enabled", true));
+
+    // A parameter the recipe does not have is refused, naming the step and the parameter.
+    json typo = recipe;
+    typo[1]["when"] = "params.strenght > 0.7";
+    EXPECT_TRUE(Conditions::validate(typo, error)) << "the text checks: any name may be a parameter";
+    EXPECT_FALSE(Conditions::validateParameters(typo, error));
+    EXPECT_NE(error.find("strenght"), std::string::npos) << error;
+    EXPECT_NE(error.find("denoise"), std::string::npos) << error;
+
+    // On a photograph two recipes stand side by side, each with its own `strength`.
+    json chain = json::array();
+    for (const auto &[group, value] : std::vector<std::pair<std::string, double>>{{"g1", 0.9}, {"g2", 0.2}})
+        for (json node : recipe)
+        {
+            node["id"] = group + node["id"].get<std::string>();
+            node["group"] = {{"id", group}, {"name", group}};
+            if (node.contains("drivers"))
+                node["drivers"]["amount"]["value"] = value;
+            chain.push_back(node);
+        }
+    json applied = chain;
+    EXPECT_EQ(Conditions::resolve(applied, json::object()), 1);
+    EXPECT_TRUE(applied[1].value("enabled", true)) << "g1 stands at 0.9";
+    EXPECT_FALSE(applied[3].value("enabled", true)) << "g2 stands at 0.2";
+
+    // A knob moved: only that recipe's conditions on parameters are answered again.
+    applied[2]["drivers"]["amount"]["value"] = 0.8;
+    applied[0]["drivers"]["amount"]["value"] = 0.1; // not asked about
+    const std::string g2 = "g2";
+    EXPECT_EQ(Conditions::answerParameters(applied, nullptr, &g2), 1);
+    EXPECT_TRUE(applied[3].value("enabled", true)) << "back on";
+    EXPECT_TRUE(applied[1].value("enabled", true)) << "g1 was not asked";
+    EXPECT_EQ(Conditions::answerParameters(applied, nullptr, nullptr), 1);
+    EXPECT_FALSE(applied[1].value("enabled", true));
+
+    // A condition that reads no parameter is left as it stands (it may have been switched by hand),
+    // and one that also reads the photograph waits for a photograph.
+    json mixed = chain;
+    mixed[1]["when"] = "source.iso >= 1600";
+    mixed[1]["enabled"] = false;
+    mixed[3]["when"] = "params.strength > 0.1 && source.iso >= 1600";
+    mixed[3]["enabled"] = false;
+    EXPECT_EQ(Conditions::answerParameters(mixed, nullptr, nullptr), 0);
+    const json photo = {{"source", {{"iso", 3200}}}};
+    EXPECT_EQ(Conditions::answerParameters(mixed, &photo, nullptr), 1);
+    EXPECT_FALSE(mixed[1].value("enabled", true));
+    EXPECT_TRUE(mixed[3].value("enabled", true));
+}
+
+// CAP-1b: of the branches of a fork that say "choose": "first", only the
+// first whose condition holds is on.
+TEST(PipelineTest, AForkChoosesTheFirstBranchThatHolds)
+{
+    const auto lane = [](const char *id, const char *when, bool choose) {
+        json l = {{"id", id}, {"name", id}, {"merge", {{"blend", "normal"}, {"strength", 1.0}}},
+                  {"steps", json::array({{{"id", std::string(id) + "s"}, {"tool", "exposure"},
+                                          {"params", {{"version", 1}, {"ev", 0.3}}}}})}};
+        if (when)
+            l["when"] = when;
+        if (choose)
+            l["choose"] = "first";
+        return l;
+    };
+    // Dark, else noisy, else the rest; beside them a branch that does not choose.
+    const json chain = json::array({{{"id", "s"}, {"tool", "split"},
+        {"lanes", json::array({lane("dark", "scene.brightness < 0.3", true), lane("noisy", "scene.noise > 0.5", true),
+                               lane("always", "scene.noise > 0.5", false), lane("rest", nullptr, true)})}}});
+    std::string error;
+    ASSERT_TRUE(Conditions::validate(chain, error)) << error;
+    EXPECT_TRUE(Conditions::hasAny(json::array({{{"id", "s"}, {"tool", "split"}, {"lanes", json::array({lane("rest", nullptr, true)})}}})));
+    const auto needs = PipelineRequirements::of(chain);
+    EXPECT_NE(std::find(needs.begin(), needs.end(), "spec.choose"), needs.end());
+    EXPECT_TRUE(PipelineRequirements::missing(needs).empty());
+
+    const auto on = [](const json &c) {
+        std::string out;
+        for (const auto &l : c[0]["lanes"])
+            if (l.value("enabled", true))
+                out += l["id"].get<std::string>() + " ";
+        return out;
+    };
+    const auto resolved = [&](double brightness, double noise) {
+        json c = chain;
+        Conditions::resolve(c, json{{"scene", {{"brightness", brightness}, {"noise", noise}}}});
+        return on(c);
+    };
+    EXPECT_EQ(resolved(0.1, 0.9), "dark always ") << "both hold: the first is chosen; the branch that does not choose is its own";
+    EXPECT_EQ(resolved(0.6, 0.9), "noisy always ");
+    EXPECT_EQ(resolved(0.6, 0.1), "rest ") << "none holds: the one with no condition";
+    EXPECT_EQ(resolved(0.1, 0.1), "dark ");
+
+    // Carried to another photograph: switched on as well as off.
+    json carried = chain;
+    Conditions::resolve(carried, json{{"scene", {{"brightness", 0.1}, {"noise", 0.9}}}});
+    EXPECT_EQ(Conditions::answer(carried, json{{"scene", {{"brightness", 0.6}, {"noise", 0.1}}}}), 3);
+    EXPECT_EQ(on(carried), "rest ");
+
+    // Part of what the recipe is; a chain without the key hashes as before.
+    json plain = chain;
+    for (auto &l : plain[0]["lanes"])
+        l.erase("choose");
+    EXPECT_NE(Conditions::canonical(chain), Conditions::canonical(plain));
+    EXPECT_EQ(Conditions::canonical(plain), "1:scene.brightness < 0.3\n3:scene.noise > 0.5\n5:scene.noise > 0.5\n");
+
+    // A file keeps it: the key is on each merge of the fork, and comes back on each branch.
+    const json graph = PipelineGraph::fromChain(chain);
+    int marked = 0;
+    for (const auto &node : graph["nodes"])
+        marked += node.contains("merge") && node.value("choose", std::string()) == "first";
+    EXPECT_EQ(marked, 3);
+    json back;
+    ASSERT_TRUE(PipelineGraph::toChain(graph, back, error)) << error;
+    EXPECT_EQ(Conditions::canonical(back), Conditions::canonical(chain));
+    EXPECT_EQ(resolved(0.6, 0.9), [&] {
+        Conditions::resolve(back, json{{"scene", {{"brightness", 0.6}, {"noise", 0.9}}}});
+        return on(back);
+    }());
+
+    // Refused: on a step, and a value other than "first".
+    json wrong = chain;
+    wrong[0]["lanes"][0]["steps"][0]["choose"] = "first";
+    EXPECT_FALSE(Conditions::validate(wrong, error));
+    EXPECT_NE(error.find("branch"), std::string::npos) << error;
+    wrong = chain;
+    wrong[0]["lanes"][0]["choose"] = "last";
+    EXPECT_FALSE(Conditions::validate(wrong, error));
+    wrong[0]["lanes"][0]["choose"] = true;
+    EXPECT_FALSE(Conditions::validate(wrong, error));
+
+    // A knob in one condition: moving it answers the whole set again.
+    json knobbed = json::array({
+        {{"id", "g"}, {"tool", "grain"}, {"params", {{"version", 1}, {"amount", 0.3}}},
+         {"drivers", {{"amount", {{"param", "mode"}, {"points", json::array({json::array({0, 0}), json::array({1, 0.6})})},
+                                  {"value", 0.9}, {"declaration", {{"min", 0}, {"max", 1}, {"default", 0.5}}}}}}}},
+        {{"id", "s"}, {"tool", "split"},
+         {"lanes", json::array({lane("high", "params.mode > 0.5", true), lane("low", nullptr, true)})}}});
+    Conditions::resolve(knobbed, json::object());
+    EXPECT_TRUE(knobbed[1]["lanes"][0].value("enabled", true));
+    EXPECT_FALSE(knobbed[1]["lanes"][1].value("enabled", true));
+    knobbed[0]["drivers"]["amount"]["value"] = 0.2;
+    EXPECT_EQ(Conditions::answerParameters(knobbed, nullptr, nullptr), 2);
+    EXPECT_FALSE(knobbed[1]["lanes"][0].value("enabled", true));
+    EXPECT_TRUE(knobbed[1]["lanes"][1].value("enabled", true));
+}
+
 // CAP-1a: the file's facts and the face count, from what the library holds.
 TEST(PipelineTest, TheLibrarysColumnsBecomeConditionValues)
 {

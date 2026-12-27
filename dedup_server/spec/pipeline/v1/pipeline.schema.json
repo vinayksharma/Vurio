@@ -867,6 +867,12 @@
         }
       }
     },
+    "choose": {
+      "enum": [
+        "first"
+      ],
+      "description": "Among the branches of one fork that carry this, only the first whose condition holds is applied; one with no condition always holds."
+    },
     "merge_node": {
       "title": "Merge",
       "description": "Blends a branch (the \"layer\" input) onto the picture (the default input), through the mask.",
@@ -888,6 +894,9 @@
         },
         "when": {
           "$ref": "#/$defs/condition"
+        },
+        "choose": {
+          "$ref": "#/$defs/choose"
         },
         "mask": {
           "$ref": "#/$defs/mask"
@@ -3241,6 +3250,54 @@
         }
       }
     },
+    "tool_recipe": {
+      "title": "Run a recipe",
+      "description": "Runs the recipe of that name from the reader's library at this point, with its parameters at the given values (the rest at their defaults). Its geometry is left out.",
+      "type": "object",
+      "required": [
+        "tool",
+        "params"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "tool": {
+          "const": "recipe"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "params": {
+          "type": "object",
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "values": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "number"
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
     "lane": {
       "title": "Branch",
       "description": "One branch of a split: its steps run on the picture entering the split and are blended back through the mask. The same as a merge node and its branch in a pipeline file.",
@@ -3261,6 +3318,9 @@
         },
         "when": {
           "$ref": "#/$defs/condition"
+        },
+        "choose": {
+          "$ref": "#/$defs/choose"
         },
         "mask": {
           "$ref": "#/$defs/mask"
@@ -3404,6 +3464,9 @@
           },
           {
             "$ref": "#/$defs/tool_texture"
+          },
+          {
+            "$ref": "#/$defs/tool_recipe"
           },
           {
             "$ref": "#/$defs/split_node"
@@ -3653,6 +3716,9 @@
                   },
                   {
                     "$ref": "#/$defs/tool_texture"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_recipe"
                   },
                   {
                     "$ref": "#/$defs/merge_node"

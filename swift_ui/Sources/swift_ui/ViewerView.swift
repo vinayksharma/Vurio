@@ -64,6 +64,8 @@ struct ViewerView: View {
     /// BINNED card disks it is modelled on).
     @State private var isEjectHovered = false
     @State private var isRestoreFoldedHovered = false
+    @State private var isFoldHovered = false
+    @State private var isUnfoldHovered = false
     /// Drives the strip skeleton's breathing while the first day fetch is in
     /// flight. One flag for the whole row; each tile offsets its own phase.
     @State private var skeletonPulse = false
@@ -196,6 +198,7 @@ struct ViewerView: View {
             exportNow()
         }
         .task(id: request?.id) {
+            model.observeFoldChanges()
             if let request {
                 await model.load(request)
             }
@@ -740,6 +743,17 @@ struct ViewerView: View {
             if let folded = model.foldedOfSelectedDay {
                 restoreFoldedButton(day: folded.day, count: folded.count)
                     .padding(.trailing, 4)
+                // EJECT-FOLD-2: put them back in the strip instead.
+                if model.canUnfoldSelectedDay {
+                    unfoldButton(day: folded.day, count: folded.count)
+                        .padding(.trailing, 4)
+                }
+            }
+
+            // EJECT-FOLD-2: the day's ejected photos still in the strip.
+            if let unfolded = model.unfoldedOfSelectedDay {
+                foldButton(day: unfolded.day, count: unfolded.count)
+                    .padding(.trailing, 4)
             }
         }
         .padding(.horizontal, 6)
@@ -844,6 +858,69 @@ struct ViewerView: View {
             withAnimation(.easeInOut(duration: 0.1)) { isRestoreFoldedHovered = hovering }
         }
         .help(count == 1 ? "Restore the 1 ejected photo of \(day)" : "Restore all \(count) ejected photos of \(day)")
+    }
+
+    /// EJECT-FOLD-2: folds the ejected photos of the day in view that are
+    /// still in the strip into the day's tile. The count is how many leave.
+    private func foldButton(day: String, count: Int) -> some View {
+        let busy = model.isFolding
+        return Button(action: { model.setFoldOfSelectedDay(true) }) {
+            HStack(spacing: 5) {
+                if busy {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                Text("\(count)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            }
+            .foregroundColor(Theme.textPrimary)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(
+                Capsule()
+                    .fill(isFoldHovered && !busy ? Theme.error : Theme.error.opacity(0.8))
+                    .shadow(color: .black.opacity(0.6), radius: 4, x: 0, y: 3)
+            )
+            .overlay(Capsule().stroke(Color.black.opacity(0.6), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy || model.isRestoringFolded)
+        .opacity(busy ? 0.5 : 1.0)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.1)) { isFoldHovered = hovering }
+        }
+        .help(count == 1 ? "Fold the 1 ejected photo of \(day) out of the strip" : "Fold the \(count) ejected photos of \(day) out of the strip")
+        .accessibilityLabel("Fold ejected photos")
+    }
+
+    /// EJECT-FOLD-2: puts the folded ejected photos of the day in view back
+    /// in the strip, each with its own restore.
+    private func unfoldButton(day: String, count: Int) -> some View {
+        let busy = model.isFolding
+        return Button(action: { model.setFoldOfSelectedDay(false) }) {
+            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(Theme.textPrimary)
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle()
+                        .fill(isUnfoldHovered && !busy ? Theme.error : Theme.error.opacity(0.8))
+                        .shadow(color: .black.opacity(0.6), radius: 4, x: 0, y: 3)
+                )
+                .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 0.5))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy || model.isRestoringFolded)
+        .opacity(busy ? 0.5 : 1.0)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.1)) { isUnfoldHovered = hovering }
+        }
+        .help(count == 1 ? "Show the ejected photo of \(day) in the strip again" : "Show the \(count) ejected photos of \(day) in the strip again")
+        .accessibilityLabel("Unfold ejected photos")
     }
 
     /// Eject (red) / restore (green) disk: the BINNED card's member-tile

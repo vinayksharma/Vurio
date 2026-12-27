@@ -6,6 +6,8 @@ import SwiftUI
 /// What a slider needs to offer "follow a signal".
 struct SliderLink {
     let driver: Driver?
+    /// CAP-1b: the recipe knob the number follows instead of a signal.
+    var knob: RecipeKnob? = nil
     let signals: [SceneSignal]
     let onLink: (String) -> Void
     let onUnlink: () -> Void
@@ -18,10 +20,12 @@ extension AdjustmentsViewModel {
     /// "strength"); nil when there is nothing to offer yet. `value` reads
     /// the slider when the link is made: it becomes the first example.
     func sliderLink(nodeID: String, target: String, label: String, value: @escaping () -> Double) -> SliderLink? {
-        let driver = document.node(nodeID)?.driver(for: target)
+        let node = document.node(nodeID)
+        let driver = node?.driver(for: target)
+        let knob = node.flatMap { ChainDrivers.knob(in: $0.extras, target: target) }
         let signals = sceneSignals ?? []
-        guard driver != nil || !signals.isEmpty else { return nil }
-        return SliderLink(driver: driver, signals: signals,
+        guard driver != nil || knob != nil || !signals.isEmpty else { return nil }
+        return SliderLink(driver: driver, knob: knob, signals: signals,
                           onLink: { [weak self] id in
                               self?.link(nodeID: nodeID, target: target, signalID: id, value: value(), label: label)
                           },
@@ -42,21 +46,22 @@ struct LinkMenu: View {
             if !camera.isEmpty {
                 Section("Camera") { ForEach(camera) { item($0) } }
             }
-            if link.driver != nil {
+            if link.driver != nil || link.knob != nil {
                 Divider()
                 Button("Stop following", action: link.onUnlink)
             }
         } label: {
-            Image(systemName: link.driver == nil ? "link" : "link.circle.fill")
+            Image(systemName: link.knob != nil ? "dial.medium.fill" : link.driver == nil ? "link" : "link.circle.fill")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(link.driver == nil ? Theme.textSecondary : Theme.textAccent)
+                .foregroundStyle(link.driver == nil && link.knob == nil ? Theme.textSecondary : Theme.textAccent)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help(link.driver == nil
-              ? "Follow the scene: pick what this follows, then set it on a few photos"
-              : "Follows \(link.signal?.label ?? link.driver?.signal ?? ""). Setting it on another photo adds an example.")
+        .help(link.knob.map { "Follows the recipe's \($0.label) knob. Set here by hand, it stops following." }
+              ?? (link.driver == nil
+                  ? "Follow the scene: pick what this follows, then set it on a few photos"
+                  : "Follows \(link.signal?.label ?? link.driver?.signal ?? ""). Setting it on another photo adds an example."))
     }
 
     @ViewBuilder

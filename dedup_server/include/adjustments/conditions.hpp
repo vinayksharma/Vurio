@@ -17,11 +17,28 @@ namespace MediaDedup::Adjustments::Conditions
 {
     constexpr const char *kKey = "when";
 
+    // CAP-1b: choose-one branches. A lane may carry "choose": "first".
+    // Among the lanes of one split that carry it, only the first whose
+    // condition holds is on; one with no condition always holds, so placed
+    // last it is the "otherwise". Lanes without the key are as before:
+    // every one that holds. Answered where `when` is, by the functions
+    // below; the engine never reads it.
+    constexpr const char *kChoose = "choose";
+    constexpr const char *kChooseFirst = "first";
+
     // Every `when` in the chain (nodes, lanes, lane steps, nested) is text
-    // that checks against the pipeline environment. `error` names the node.
+    // that checks against the pipeline environment, and every `choose` is
+    // "first" on a lane. `error` names the node.
     bool validate(const nlohmann::json &chain, std::string &error);
 
+    // A `when` or a `choose` anywhere.
     bool hasAny(const nlohmann::json &chain);
+
+    // CAP-1b: a condition may read a recipe parameter, `params.<id>`. As a
+    // recipe (the whole chain one scope) every id read must be a parameter
+    // the recipe has, that is, one some value of it follows. `error` names
+    // the step and the parameter.
+    bool validateParameters(const nlohmann::json &chain, std::string &error);
 
     // The values a condition reads for one photograph: {"source", "scene",
     // "content"}. `source` comes from the lookup the server configures (the
@@ -39,6 +56,12 @@ namespace MediaDedup::Adjustments::Conditions
     nlohmann::json bindings(const SceneSignals &signals, const nlohmann::json &source_facts = nlohmann::json::object());
     nlohmann::json bindingsFor(const std::string &file_path);
 
+    // In `resolve`, `answer` and `answerParameters` a condition's `params`
+    // are the knobs of the applied recipe its step belongs to (the
+    // top-level steps that share a `group` id; the steps in none are one
+    // scope), each at the value it stands at. `bindings` need not carry
+    // them.
+
     // Switch off every node and lane whose condition answers no. A
     // condition that fails while running counts as no and is reported in
     // `errors`. Returns how many were switched off.
@@ -51,6 +74,24 @@ namespace MediaDedup::Adjustments::Conditions
     // condition fails while running is left as it is and reported. Returns
     // how many changed.
     int answer(nlohmann::json &chain, const nlohmann::json &bindings, std::vector<std::string> *errors = nullptr);
+
+    // CAP-1b: a knob was moved. The conditions that read a parameter are
+    // answered again, on as well as off, in the steps of `group` (null =
+    // the whole chain); the others are left as they are, since the knob
+    // cannot have changed their answer and their step may have been
+    // switched by hand. `bindings` null: there is no photograph, and a
+    // condition that also reads the photograph is left alone. Returns how
+    // many changed.
+    int answerParameters(nlohmann::json &chain, const nlohmann::json *bindings, const std::string *group,
+                         std::vector<std::string> *errors = nullptr);
+
+    // CAP-1b, a called recipe (recipe_calls.hpp): its knobs end where it
+    // is called, so every condition that reads a parameter, and every fork
+    // that chooses by one, is answered here once and for all: a no
+    // switches off, and the `when` and `choose` are removed. Conditions
+    // that read only the photograph are left to `resolve`. Returns how
+    // many were settled.
+    int settleParameters(nlohmann::json &chain, const nlohmann::json &bindings, std::vector<std::string> *errors = nullptr);
 
     // The conditions alone, in chain order: "" when there are none. Part of
     // a recipe's identity, so two recipes that differ only in when they act

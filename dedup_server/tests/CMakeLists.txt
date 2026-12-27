@@ -156,6 +156,7 @@ set(ADJUSTMENTS_SOURCES
     ${CMAKE_SOURCE_DIR}/src/database/adjustments_ops.cpp
     ${CMAKE_SOURCE_DIR}/src/database/recipes_ops.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/recipe_store.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/recipe_calls.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/export_renderer.cpp
     ${CMAKE_SOURCE_DIR}/src/filesmanager/media_availability.cpp
     ${CMAKE_SOURCE_DIR}/src/filesmanager/file_scanner.cpp
@@ -1001,6 +1002,7 @@ target_sources(all_unit_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src/database/adjustments_ops.cpp
     ${CMAKE_SOURCE_DIR}/src/database/recipes_ops.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/recipe_store.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/recipe_calls.cpp
     ${CMAKE_SOURCE_DIR}/src/catalogue/catalogue.cpp
     ${CMAKE_SOURCE_DIR}/src/catalogue/catalogue_manager.cpp
     ${CMAKE_SOURCE_DIR}/src/catalogue/importer.cpp

@@ -149,17 +149,16 @@ void GrpcServerCore::start(const std::string& instance_dir,
         // it developed before any tool can be used, so normally it is in the
         // store; if it was evicted since, it is developed again here rather
         // than let the live frames run on the camera's embedded JPEG.
-        {
-            auto prepare_cfg = cfg;
-            MediaDedup::Adjustments::PreviewSessionManager::instance().setSessionPrepare([prepare_cfg](const std::string& file_path) {
-                if (!MediaDedup::RawFileDetector::IsRawFile(file_path)) return;
-                int timeout_ms = prepare_cfg
-                    ? prepare_cfg->getPropertyValue<int>("media.image.transcoding.timeoutMs", ThumbnailGenerator::DEFAULT_TIMEOUT_MS)
-                    : ThumbnailGenerator::DEFAULT_TIMEOUT_MS;
-                ThumbnailGenerator::FullSizeRender developed;
-                ThumbnailGenerator::renderFullSize(file_path, MediaDedup::Adjustments::RenderPlan::identity(), timeout_ms, developed);
-            });
-        }
+        auto prepare_cfg = cfg;
+        const std::function<void(const std::string&)> develop_raw = [prepare_cfg](const std::string& file_path) {
+            if (!MediaDedup::RawFileDetector::IsRawFile(file_path)) return;
+            int timeout_ms = prepare_cfg
+                ? prepare_cfg->getPropertyValue<int>("media.image.transcoding.timeoutMs", ThumbnailGenerator::DEFAULT_TIMEOUT_MS)
+                : ThumbnailGenerator::DEFAULT_TIMEOUT_MS;
+            ThumbnailGenerator::FullSizeRender developed;
+            ThumbnailGenerator::renderFullSize(file_path, MediaDedup::Adjustments::RenderPlan::identity(), timeout_ms, developed);
+        };
+        MediaDedup::Adjustments::PreviewSessionManager::instance().setSessionPrepare(develop_raw);
         MediaDedup::Adjustments::PreviewSessionManager::instance().configure(
             cfg ? cfg->getPropertyValue<int>("media.adjustments.preview.sessions", 3) : 3,
             static_cast<size_t>(cfg ? cfg->getPropertyValue<int>("media.adjustments.preview.cacheBytes", 402653184) : 402653184),
@@ -259,11 +258,15 @@ void GrpcServerCore::start(const std::string& instance_dir,
                 });
         }
 
-        // AUTO-1: Auto measures the same base decode.
+        // AUTO-1: Auto measures the same base decode. A RAW is developed
+        // first: Auto on a photograph that is not open in the viewer (a
+        // strip selection) would otherwise measure the camera's embedded
+        // JPEG and correct the developed picture by it.
         MediaDedup::Adjustments::AutoEnhance::configure(
             [](const std::string& file_path, int max_side, MediaDedup::Adjustments::Size& base_full) {
                 return MediaDedup::Adjustments::PreviewSessionManager::instance().loadBase(file_path, max_side, base_full);
-            });
+            },
+            develop_raw);
 
         // SPEC-1 (docs/todo_pipeline_spec.md): what a pipeline condition
         // reads as `source`, beyond the exposure the signals already carry.

@@ -62,13 +62,13 @@ out of the user's folders.
 | `SetRecipeArchived` | [SetRecipeArchivedRequest](#setrecipearchivedrequest) | [RecipeResponse](#reciperesponse) | Archives or restores a recipe. An archived recipe stays stored and keeps its name, but clients leave it out of the list they offer. |
 | `ValidateChain` | [ValidateChainRequest](#validatechainrequest) | [ValidateChainResponse](#validatechainresponse) | Checks a chain without saving anything; against a photograph when `file_path` is set. |
 | `ApplyRecipe` | [ApplyRecipeRequest](#applyreciperequest) | [SetAdjustmentsResponse](#setadjustmentsresponse) | Applies a recipe to a photograph and saves the result as one history step. Conditions are answered and driven values written for that photograph first. |
-| `AutoEnhance` | [AdjustmentsFileRequest](#adjustmentsfilerequest) | [SetAdjustmentsResponse](#setadjustmentsresponse) | Measures the photograph as it looks now and saves the tools that correct it, as one group named "Auto" that replaces the previous one. |
+| `AutoEnhance` | [AdjustmentsFileRequest](#adjustmentsfilerequest) | [SetAdjustmentsResponse](#setadjustmentsresponse) | Measures the photograph and saves the tools that correct it, as one group named "Auto". A new group goes at the end of the chain and corrects the photograph as it looks now. One that is already there is replaced in place and corrects the photograph as it reaches that place; steps after it are kept. A tool is left out when the photograph does not need it, and when a step before the group already sets what it would correct (colour, tone, saturation, noise or sharpness). A RAW file is developed first. INVALID_ARGUMENT: nothing to add; the message says whether the photograph needs nothing or the chain already sets it all. NOT_FOUND: the photograph could not be read. |
 | `CheckCondition` | [CheckConditionRequest](#checkconditionrequest) | [CheckConditionResponse](#checkconditionresponse) | Checks a condition and, when a file is given, answers it for that photograph. Also lists what a condition can read, with the photograph's values. An empty expression is not checked: the reply carries the list alone. |
 | `ExportRecipes` | [RecipeIdsRequest](#recipeidsrequest) | [RecipesFile](#recipesfile) | The text of a pipeline file holding the named recipes. |
 | `ImportRecipes` | [ImportRecipesRequest](#importrecipesrequest) | [ImportRecipesResult](#importrecipesresult) | Stores the recipes in a pipeline file's text and reports what became of each. |
 | `GetSceneSignals` | [SceneSignalsRequest](#scenesignalsrequest) | [SceneSignalsResponse](#scenesignalsresponse) | The scene signals a value may follow, with the photograph's readings. An empty `file_path` returns the list without readings. |
 | `ResolveDrivers` | [ResolveDriversRequest](#resolvedriversrequest) | [ResolveDriversResponse](#resolvedriversresponse) | Makes a chain that comes from another photograph this photograph's: every value that follows a signal is written for it, and every step and branch with a condition is switched on or off by the condition's answer. Nothing is saved. |
-| `SetChainParameters` | [SetChainParametersRequest](#setchainparametersrequest) | [SetChainParametersResponse](#setchainparametersresponse) | CAP-1b: moves the knobs of one applied recipe. The values are written into the drivers that follow those parameters and the values the drivers give are written into their steps; nothing else in the chain changes and nothing is saved. The answer also lists the recipe's parameters as they now stand; with no `values` it only lists them. |
+| `SetChainParameters` | [SetChainParametersRequest](#setchainparametersrequest) | [SetChainParametersResponse](#setchainparametersresponse) | CAP-1b: moves the knobs of one applied recipe. The values are written into the drivers that follow those parameters and the values the drivers give are written into their steps; a step or branch of that recipe whose condition reads a parameter is switched on or off by the condition's new answer; nothing else in the chain changes and nothing is saved. The answer also lists the recipe's parameters as they now stand; with no `values` it only lists them. |
 
 ### PreviewService
 
@@ -195,6 +195,7 @@ The knobs to move on a chain.
 | 2 | `group_id` | `string` | Which applied recipe: the `group.id` its top-level steps share. Empty: the steps that belong to no applied recipe. |
 | 3 | `values` | `map<string, double>` | The new values by parameter id, each held within its limits. A name that is not a parameter of that recipe refuses the request. |
 | 4 | `whole_chain` | `bool` | True: `group_id` is ignored and the whole chain is one recipe (a recipe's own chain, before it is applied). |
+| 5 | `file_path` | `string` | The photograph the chain is on. A condition of that recipe that reads a parameter (`params.<id>`) is answered again and its step switched on or off; with "" only the conditions that read nothing of the photograph are. |
 
 ### SetChainParametersResponse
 
@@ -207,6 +208,8 @@ The chain with the knobs moved.
 | 3 | `chain_json` | `string` | The chain, as a node array. JSON: [chain](../../pipeline/v1/pipeline.schema.json) (`$defs/chain`). |
 | 4 | `resolved` | `int32` | How many values were written from the parameters. |
 | 5 | `parameters` | list of [RecipeParameter](#recipeparameter) | The recipe's parameters as they now stand. |
+| 6 | `conditions_changed` | `int32` | How many steps and branches a condition switched on or off. |
+| 7 | `condition_errors` | list of `string` | Conditions that had no answer; their steps are as they were. |
 
 ### SceneSignal
 
@@ -365,6 +368,7 @@ A condition to check.
 |---|---|---|---|
 | 1 | `expression` | `string` | The condition; "" = only list what a condition can read. CEL: [vurio.pipeline.v1](../../pipeline/v1/environment.yaml). |
 | 2 | `file_path` | `string` | Answer it for this photograph; "" = check it without answering. |
+| 3 | `parameters` | `map<string, double>` | The parameters of the recipe the condition belongs to, by id, each at the value its knob stands at: what `params.<id>` reads. A condition that reads one not listed here is refused. |
 
 ### ConditionField
 

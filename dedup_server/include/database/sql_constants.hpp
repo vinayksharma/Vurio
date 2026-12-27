@@ -206,8 +206,18 @@ namespace MediaDedup
             "    original_relative_path TEXT NOT NULL,\n"
             "    original_location_key TEXT NOT NULL,\n"
             "    ejected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,\n"
+            "    manual_fold INTEGER NOT NULL DEFAULT 0,\n"
+            "    unfolded_at TIMESTAMP,\n"
             "    FOREIGN KEY (file_id) REFERENCES scanned_files(id) ON DELETE CASCADE\n"
             ");";
+        // EJECT-FOLD-2: catalogues from before a day's ejects could be folded
+        // and unfolded by hand. manual_fold: folded by hand, whatever the
+        // delay says. unfolded_at: when the photo was last unfolded by hand
+        // (NULL: never); the delay then counts from here, not from the eject.
+        inline constexpr std::string_view kAddEjectedManualFoldColumn =
+            "ALTER TABLE ejected_files_history ADD COLUMN manual_fold INTEGER NOT NULL DEFAULT 0";
+        inline constexpr std::string_view kAddEjectedUnfoldedAtColumn =
+            "ALTER TABLE ejected_files_history ADD COLUMN unfolded_at TIMESTAMP";
 
         inline constexpr std::string_view kCreateProcessingErrorsIndexFilePath =
             "CREATE INDEX IF NOT EXISTS idx_processing_errors_file_path ON processing_errors(file_path);";
@@ -1255,7 +1265,8 @@ namespace MediaDedup
             "VALUES(?, ?, ?, ?, ?) "
             "ON CONFLICT(file_id) DO UPDATE SET "
             "ejected_path=excluded.ejected_path, original_file_path=excluded.original_file_path, "
-            "original_relative_path=excluded.original_relative_path, original_location_key=excluded.original_location_key";
+            "original_relative_path=excluded.original_relative_path, original_location_key=excluded.original_location_key, "
+            "manual_fold=0, unfolded_at=NULL";
 
         inline constexpr std::string_view kSelectEjectedFileHistoryByPath =
             "SELECT file_id, ejected_path, original_file_path, original_relative_path, original_location_key, ejected_at "
@@ -1279,19 +1290,26 @@ namespace MediaDedup
         inline constexpr std::string_view kDeleteEjectedFileHistoryAll =
             "DELETE FROM ejected_files_history";
 
-        // EJECT-FOLD-1: the ejected photos old enough to be folded, each with
-        // the day the day view shows it on: its group's representative's day
-        // when it is a suppressed member (see VURIO_SUPPRESSED_MEMBER_IDS),
-        // its own otherwise. Bind: a datetime modifier such as "-24 hours".
-        inline constexpr std::string_view kSelectFoldedEjected =
+        // EJECT-FOLD-1/2: every ejected photo of the day view, with the day
+        // the day view shows it on (its group's representative's day when it
+        // is a suppressed member, see VURIO_SUPPRESSED_MEMBER_IDS; its own
+        // otherwise) and whether it is folded: by hand, or because automatic
+        // folding is on and the delay has passed since it was last unfolded
+        // (since the eject when never unfolded).
+        // Bind: 1 when automatic folding is on, else 0; then a datetime
+        // modifier such as "-24 hours".
+        inline constexpr std::string_view kSelectEjectedFoldStates =
             "SELECT e.file_id, e.ejected_path, COALESCE("
             "(SELECT sfx.taken_day FROM duplicate_members dmx "
             "JOIN duplicate_groups gx ON gx.id = dmx.group_id "
             "JOIN scanned_files sfx ON sfx.id = gx.representative_file_id "
             "WHERE dmx.file_id = sf.id AND dmx.is_representative = 0 "
-            "AND " VURIO_DAY_VIEW_FILTER_P("sfx.") " LIMIT 1), sf.taken_day) AS day "
+            "AND " VURIO_DAY_VIEW_FILTER_P("sfx.") " LIMIT 1), sf.taken_day) AS day, "
+            "CASE WHEN e.manual_fold = 1 THEN 1 "
+            "WHEN ? = 1 AND COALESCE(e.unfolded_at, e.ejected_at) <= datetime('now', ?) THEN 1 "
+            "ELSE 0 END AS folded "
             "FROM ejected_files_history e JOIN scanned_files sf ON sf.id = e.file_id "
-            "WHERE " VURIO_DAY_VIEW_FILTER " AND e.ejected_at <= datetime('now', ?)";
+            "WHERE " VURIO_DAY_VIEW_FILTER;
 
         // AUDIT-1: a lasting record of what was done to the library. Rows are
         // only ever added. file_id is not a foreign key, so a row outlives

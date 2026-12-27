@@ -319,6 +319,10 @@ service DuplicatesService {
   // EJECT-FOLD-1: restores every folded ejected photo of one day of the
   // day view (DayGroup.folded_ejected of them).
   rpc RestoreDayEjected(RestoreDayEjectedRequest) returns (UndoEjectDuplicatesResponse);
+  // EJECT-FOLD-2: folds every ejected photo of one day into the day's
+  // tile, or unfolds them so each is shown on its own again. Moves no file
+  // and is not written to the audit trail.
+  rpc SetDayEjectFold(SetDayEjectFoldRequest) returns (SetDayEjectFoldResponse);
   // EJECT-FOLD-1: when an ejected photo stops being shown on its own.
   rpc GetEjectSettings(Empty) returns (EjectSettings);
   rpc SetEjectSettings(EjectSettings) returns (EjectSettings);
@@ -471,6 +475,10 @@ message DayGroup {
   // the whole day and not only the files returned. 0 while a search is
   // active.
   int32 folded_ejected = 4;
+  // EJECT-FOLD-2: how many of total_files are ejected photos still shown
+  // on their own (the ones SetDayEjectFold would fold), over the whole day.
+  // 0 while a search is active.
+  int32 unfolded_ejected = 5;
 }
 
 // EJECT-FOLD-1: when an ejected photo is folded into its day's single
@@ -484,6 +492,28 @@ message EjectSettings {
 
 message RestoreDayEjectedRequest {
   string day = 1; // "YYYY-MM-DD", a DayGroup.day
+}
+
+// EJECT-FOLD-2: fold or unfold the ejected photos of one day by hand.
+message SetDayEjectFoldRequest {
+  string day = 1; // "YYYY-MM-DD", a DayGroup.day
+  // True: every ejected photo of the day still shown on its own is folded
+  // into the day's tile and stays there until unfolded or restored.
+  // False: every folded one is shown on its own again; with automatic
+  // folding on (EjectSettings.fold) it folds again once
+  // EjectSettings.fold_after_hours have passed since this call, with it
+  // off it stays shown.
+  bool folded = 2;
+}
+
+message SetDayEjectFoldResponse {
+  // How many photos changed state. 0 is not an error: nothing was left to
+  // fold or unfold.
+  int32 changed = 1;
+  // The day's counts after the change, as DayGroup carries them outside a
+  // search.
+  int32 folded_ejected = 2;
+  int32 unfolded_ejected = 3;
 }
 
 message GetDayGroupsResponse {
@@ -534,6 +564,7 @@ message GetDayFilesResponse {
   bool search_parse_degraded = 5;
   bool search_used_face = 6;
   int32 folded_ejected = 7;  // see DayGroup
+  int32 unfolded_ejected = 8; // see DayGroup
 }
 
 message EjectDuplicatesRequest {
@@ -957,8 +988,17 @@ service RecipesService {
   // step. Conditions are answered and driven values written for that
   // photograph first.
   rpc ApplyRecipe(ApplyRecipeRequest) returns (SetAdjustmentsResponse);
-  // Measures the photograph as it looks now and saves the tools that
-  // correct it, as one group named "Auto" that replaces the previous one.
+  // Measures the photograph and saves the tools that correct it, as one
+  // group named "Auto". A new group goes at the end of the chain and
+  // corrects the photograph as it looks now. One that is already there is
+  // replaced in place and corrects the photograph as it reaches that
+  // place; steps after it are kept. A tool is left out when the photograph
+  // does not need it, and when a step before the group already sets what
+  // it would correct (colour, tone, saturation, noise or sharpness). A RAW
+  // file is developed first.
+  // INVALID_ARGUMENT: nothing to add; the message says whether the
+  // photograph needs nothing or the chain already sets it all.
+  // NOT_FOUND: the photograph could not be read.
   rpc AutoEnhance(AdjustmentsFileRequest) returns (SetAdjustmentsResponse);
   // Checks a condition and, when a file is given, answers it for that
   // photograph. Also lists what a condition can read, with the
@@ -980,8 +1020,10 @@ service RecipesService {
   rpc ResolveDrivers(ResolveDriversRequest) returns (ResolveDriversResponse);
   // CAP-1b: moves the knobs of one applied recipe. The values are written
   // into the drivers that follow those parameters and the values the
-  // drivers give are written into their steps; nothing else in the chain
-  // changes and nothing is saved. The answer also lists the recipe's
+  // drivers give are written into their steps; a step or branch of that
+  // recipe whose condition reads a parameter is switched on or off by the
+  // condition's new answer; nothing else in the chain changes and nothing
+  // is saved. The answer also lists the recipe's
   // parameters as they now stand; with no `values` it only lists them.
   rpc SetChainParameters(SetChainParametersRequest) returns (SetChainParametersResponse);
 }
@@ -1019,6 +1061,11 @@ message SetChainParametersRequest {
   // True: `group_id` is ignored and the whole chain is one recipe (a
   // recipe's own chain, before it is applied).
   bool whole_chain = 4;
+  // The photograph the chain is on. A condition of that recipe that
+  // reads a parameter (`params.<id>`) is answered again and its step
+  // switched on or off; with "" only the conditions that read nothing of
+  // the photograph are.
+  string file_path = 5;
 }
 
 // The chain with the knobs moved.
@@ -1034,6 +1081,10 @@ message SetChainParametersResponse {
   int32 resolved = 4;
   // The recipe's parameters as they now stand.
   repeated RecipeParameter parameters = 5;
+  // How many steps and branches a condition switched on or off.
+  int32 conditions_changed = 6;
+  // Conditions that had no answer; their steps are as they were.
+  repeated string condition_errors = 7;
 }
 
 // A measure of the scene or a camera value that a tool's value can follow.
@@ -1217,6 +1268,10 @@ message CheckConditionRequest {
   string expression = 1;
   // Answer it for this photograph; "" = check it without answering.
   string file_path = 2;
+  // The parameters of the recipe the condition belongs to, by id, each at
+  // the value its knob stands at: what `params.<id>` reads. A condition
+  // that reads one not listed here is refused.
+  map<string, double> parameters = 3;
 }
 
 // One value a condition can read.
