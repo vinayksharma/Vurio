@@ -59,6 +59,11 @@ final class DuplicatesCoordinator: ObservableObject {
         subscribe(NotificationCenter.default, .mediaLocationDeregistered) { [weak self] _ in
             await self?.mediaLocationDeregistered()
         }
+        // CAT-5: a drop added photos (imported or linked). VU lists its days
+        // again, so they show without a trip to another tab.
+        subscribe(NotificationCenter.default, .catalogueContentsChanged) { [weak self] _ in
+            await self?.catalogueContentsChanged()
+        }
         // Volume events: re-fetch loaded pages so files flip between connected
         // and disconnected (Locate mask) without waiting for a scroll, and
         // rescan the ejected bins (bins can live on the affected volume).
@@ -284,6 +289,17 @@ final class DuplicatesCoordinator: ObservableObject {
     /// re-fetch loaded rows so server-computed fields update in place.
     private func reloadLoadedPages() async {
         await binned.reloadLoadedPages()
+        await days.reloadLoadedPages()
+    }
+
+    /// CAT-5: photos were added to the open catalogue by a drop. The day
+    /// list is fetched again (a new day is a new row, which re-fetching the
+    /// loaded pages would not add), now and once more shortly after, when
+    /// the server has read the new files' dates and made their thumbnails.
+    private func catalogueContentsChanged() async {
+        await days.refresh()
+        await binned.reloadLoadedPages()
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
         await days.reloadLoadedPages()
     }
 
