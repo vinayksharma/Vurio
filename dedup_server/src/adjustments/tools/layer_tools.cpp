@@ -51,7 +51,10 @@ namespace MediaDedup::Adjustments
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "sun.max";
         descriptor_.summary = "{ev:+.2f} EV";
-        number("ev", "Exposure (EV)", -3, 3, 0, 0.05);
+        // True stops of light (PIPE-COMPILE-1 §8): five either way, as a
+        // camera's own compensation and more (three before, on encoded
+        // values, where a stop did about what 2.2 do now).
+        number("ev", "Exposure (EV)", -5, 5, 0, 0.05);
     }
 
     void ExposureTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }

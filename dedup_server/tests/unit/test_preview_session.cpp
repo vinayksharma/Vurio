@@ -1610,3 +1610,69 @@ TEST(CompiledOps, ARunCutAnywhereIsTheSamePicture)
     ChainEngine::ensure(f, Frame::Domain::Encoded);
     EXPECT_LE(cv::norm(f.pixels, whole, cv::NORM_INF), 1e-4);
 }
+
+// ---- PIPE-COMPILE-1 §8: the tool that refits a recipe after the maths changed
+//
+// Not a test. Renders a chain on a set of photographs and writes the
+// pictures, or compares them with pictures written before (by this build or
+// by the build before a change). Photographs are only read.
+//   VURIO_REFIT_MODE     chain | dump | diff
+//   VURIO_REFIT_PIPELINE a vurio-pipeline file            (chain)
+//   VURIO_REFIT_CHAIN    the chain as JSON, read or written
+//   VURIO_REFIT_PHOTOS   a folder of JPEGs                (dump, diff)
+//   VURIO_REFIT_DIR      where the pictures are written or read
+//   VURIO_REFIT_COUNT    how many photographs (default 24), spread over the folder
+#include "adjustments/pipeline_graph.hpp"
+#include <opencv2/imgcodecs.hpp>
+#include <fstream>
+
+TEST(RecipeRefit, DISABLED_Run)
+{
+    auto env = [](const char *name) { const char *v = std::getenv(name); return std::string(v ? v : ""); };
+    const std::string mode = env("VURIO_REFIT_MODE");
+    ASSERT_FALSE(mode.empty()) << "see the comment above this test";
+    auto readJson = [](const std::string &path) { std::ifstream in(path); return json::parse(in); };
+    if (mode == "chain")
+    {
+        json file = readJson(env("VURIO_REFIT_PIPELINE")), chain;
+        std::string error;
+        ASSERT_TRUE(PipelineGraph::toChain(file["pipelines"][0], chain, error)) << error;
+        std::ofstream(env("VURIO_REFIT_CHAIN")) << chain.dump(1);
+        return;
+    }
+    RenderPlan plan = compile(readJson(env("VURIO_REFIT_CHAIN")));
+    std::vector<std::string> photos;
+    for (const auto &entry : std::filesystem::directory_iterator(env("VURIO_REFIT_PHOTOS")))
+        if (entry.path().extension() == ".jpg")
+            photos.push_back(entry.path().string());
+    std::sort(photos.begin(), photos.end());
+    const size_t count = std::min(photos.size(), static_cast<size_t>(env("VURIO_REFIT_COUNT").empty() ? 24 : std::stoi(env("VURIO_REFIT_COUNT"))));
+    ASSERT_GT(count, 0u);
+    double sum = 0, worst = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const std::string &photo = photos[i * photos.size() / count];
+        cv::Mat source = cv::imread(photo, cv::IMREAD_COLOR);
+        ASSERT_FALSE(source.empty()) << photo;
+        Frame f = ChainEngine::fromBgr8(source);
+        f.resetAffine();
+        ChainEngine::fitFrame(f, 640);
+        plan.render(f);
+        cv::Mat out = ChainEngine::toBgr8(f);
+        const std::string picture = env("VURIO_REFIT_DIR") + "/" + std::to_string(i) + ".png";
+        if (mode == "dump")
+        {
+            ASSERT_TRUE(cv::imwrite(picture, out));
+            continue;
+        }
+        cv::Mat reference = cv::imread(picture, cv::IMREAD_COLOR), diff;
+        ASSERT_EQ(reference.size(), out.size()) << picture;
+        cv::absdiff(out, reference, diff);
+        const cv::Scalar m = cv::mean(diff);
+        const double mean = (m[0] + m[1] + m[2]) / 3.0;
+        sum += mean;
+        worst = std::max(worst, mean);
+    }
+    if (mode == "diff")
+        std::printf("REFIT mean %.4f worst %.4f over %zu\n", sum / count, worst, count);
+}
