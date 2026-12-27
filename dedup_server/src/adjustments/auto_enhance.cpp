@@ -17,6 +17,7 @@ namespace MediaDedup::Adjustments
     {
         std::mutex g_mutex;
         AutoEnhance::BaseLoader g_loader;
+        AutoEnhance::Prepare g_prepare;
 
         // The thresholds, tuned on the owner's exported photographs and
         // RAW files (docs: TODO.md, AUTO-1). Saturation here is
@@ -31,7 +32,7 @@ namespace MediaDedup::Adjustments
         constexpr double kBlackShare = 0.85;     // of the way to the darkest part
         constexpr double kBlackMost = 0.12;
         constexpr double kDarkMedian = 0.38;     // a median under this is lifted
-        constexpr double kBrightMedian = 0.62;   // one over this is eased
+        constexpr double kBrightMedian = 0.75;   // one over this is eased
         constexpr double kFlatSpread = 0.15;     // luma deviation under this is flat
         constexpr double kOrdinarySpread = 0.18;
         constexpr double kWeakColour = 0.11;     // mean saturation under this is pale
@@ -255,8 +256,9 @@ namespace MediaDedup::Adjustments
         // plainly bright (on the owner's photographs the first version,
         // which pulled every median towards mid-grey, darkened skies and
         // every airy picture): a dark one is lifted six tenths of the way
-        // to the lower edge of ordinary, a bright one eased four tenths of
-        // the way to the upper edge.
+        // to the lower edge of ordinary; only a very bright one is eased, and
+        // by less (a portrait against a white wall is bright because the
+        // wall is).
         // Returns how much the step stretches the tones (1 = not at all):
         // noise is stretched with them.
         double levels(nlohmann::json &chain, Frame &frame)
@@ -282,7 +284,7 @@ namespace MediaDedup::Adjustments
             if (target < kDarkMedian)
                 target += 0.6 * (kDarkMedian - target);
             else if (target > kBrightMedian)
-                target -= 0.4 * (target - kBrightMedian);
+                target -= 0.3 * (target - kBrightMedian);
             // Levels: out = in^(1/gamma).
             double gamma = std::clamp(std::log(median) / std::log(target), 0.85, 1.5);
             if (std::abs(gamma - 1.0) < 0.03)
@@ -334,7 +336,7 @@ namespace MediaDedup::Adjustments
             else if (s > kHeavyColour)
                 amount = -std::clamp((s - kHeavyColour) * 0.5, 0.0, 0.15);
             amount = round2(amount);
-            if (std::abs(amount) >= 0.03)
+            if (std::abs(amount) >= 0.05)
                 take(chain, frame, "saturation", {{"amount", amount}});
         }
     }
@@ -378,9 +380,13 @@ namespace MediaDedup::Adjustments
         const bool noisy = seen >= 0.45;
         if (noisy)
         {
-            const double luminance = std::round(std::clamp((seen - 0.35) * 0.6, 0.05, 0.4) * 20.0) / 20.0;
+            // Seen at full size on the owner's RAW files: 0.3 at ISO 6400
+            // left skin like wax. Luminance stays light (some grain is
+            // better than none of the texture); colour noise, which costs
+            // little detail to remove, gets more.
+            const double luminance = round2(std::clamp((seen - 0.3) * 0.4, 0.05, 0.22));
             nlohmann::json front = nlohmann::json::array();
-            take(front, frame, "denoise", {{"luminance", luminance}, {"color", std::min(0.5, luminance + 0.1)}}, false);
+            take(front, frame, "denoise", {{"luminance", luminance}, {"color", round2(std::min(0.5, luminance * 1.5 + 0.1))}}, false);
             for (const auto &n : chain)
                 front.push_back(n);
             chain = std::move(front);
@@ -397,10 +403,11 @@ namespace MediaDedup::Adjustments
         return chain;
     }
 
-    void AutoEnhance::configure(BaseLoader loader)
+    void AutoEnhance::configure(BaseLoader loader, Prepare prepare)
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         g_loader = std::move(loader);
+        g_prepare = std::move(prepare);
     }
 
     bool AutoEnhance::isAutoNode(const nlohmann::json &node)
@@ -415,10 +422,14 @@ namespace MediaDedup::Adjustments
     {
         AdjustmentStore::CommitResult result;
         BaseLoader loader;
+        Prepare prepare;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             loader = g_loader;
+            prepare = g_prepare;
         }
+        if (prepare)
+            prepare(file_path);
         Size base_full{0, 0};
         cv::Mat base = loader ? loader(file_path, kMeasureSide, base_full) : cv::Mat();
         if (base.empty())

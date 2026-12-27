@@ -37,7 +37,11 @@ namespace MediaDedup::Adjustments
 
         // Decoded base of a file no larger than `max_side`.
         using BaseLoader = std::function<cv::Mat(const std::string &file_path, int max_side, Size &base_full)>;
-        static void configure(BaseLoader loader);
+        // Called with the file before its base is loaded: makes the base
+        // the loader returns the picture the chain will be applied to (a
+        // RAW developed from its sensor data, not its stand-in preview).
+        using Prepare = std::function<void(const std::string &file_path)>;
+        static void configure(BaseLoader loader, Prepare prepare = nullptr);
 
         // Plan for the file and commit: the Auto group replaces the one
         // already in the chain (same position), or goes at the end.
