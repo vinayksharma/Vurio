@@ -225,6 +225,7 @@ the same part of the picture when a step above it turns or crops.
 | `denoise` | encoded, input clipped to 0..1 | |
 | `crop` | either | a cut: no value changes |
 | `rotate`, `perspective`, the fit to a size | linear | resampled on linear values |
+| `lens` | linear | given below; measured on the picture before any crop or turn |
 
 A radius or size given as a fraction is a fraction of the shorter side of
 the picture the step receives.
@@ -272,6 +273,40 @@ shorter side in pixels)`:
 than a weave. `m` is how much of the band there is around the pixel:
 beside a hard edge it is large for a few radii, and the second division
 takes away what would be the halo of an unsharp mask there.
+
+**`lens`** (distortion, colour fringes and vignetting of the lens the
+picture was taken with). The numbers are the step's own; a lens profile
+is only a way of filling them in, so a file renders the same wherever
+it is read. Everything is measured on the base, the picture before any
+crop or turn, wherever the step stands: with `n` a point of the base in
+0..1 and `W`:`H` the base's shape,
+
+    u = (2·hx·(nx − ½), 2·hy·(ny − ½)),  hx = W/min(W, H),  hy = H/min(W, H)
+
+so `|u|` is 1 at the middle of the long edge and `R = √(hx² + hy²)` at
+the corner. On linear values, in this order:
+
+    1. every pixel, at its own u, is multiplied by
+         1 / max(0.1, 1 − v1·ρ² − v2·ρ⁴ − v3·ρ⁶),   ρ = |u|/R
+    2. the result at u is read from
+         x  = k·u,  r = |x|
+         x' = x·(1 + c·r + b·r² + a·r³)                 green
+         x'·(1 + ca_red  + ca_red_edge·|x'|²)           red
+         x'·(1 + ca_blue + ca_blue_edge·|x'|²)          blue
+
+`v1`, `v2`, `v3` are `vignetting`, `vignetting_r4`, `vignetting_r6`
+(positive brightens the corners); `b`, `a`, `c` are `distortion`,
+`distortion_r3`, `distortion_r1` (negative `b` straightens barrel
+distortion). `k` is 1 with `fill` off. With it on, `k` is the value in
+[0.5, 2] up to which `x'` of every point on the base's border is inside
+the base and `1 + 2c·r + 3b·r² + 4a·r³ > 0` at `r = k·R`: found by
+trying `k` upward from 0.5 in steps of 1/64, then bisecting the step
+where it first fails, with 33 evenly spaced points on each side of the
+border; 1 when `a`, `b` and `c` are 0. Reading is Lanczos with four
+lobes, each channel at its own place, the edge of the picture the step
+received repeated for the filter's reach; a place more than half a pixel
+outside that picture is black. The canvas keeps its size. `profile` is a label and
+changes nothing. A mask placed on the base is not moved by this step.
 
 **Resampling.** Area averaging when a picture is shrunk by more than 2,
 otherwise Lanczos with four lobes; always on linear values. Geometry

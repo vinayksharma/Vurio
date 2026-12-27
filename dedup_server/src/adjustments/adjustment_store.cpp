@@ -309,6 +309,37 @@ namespace MediaDedup::Adjustments
         return displayDimensionsFromExifResolution(*row->exif_resolution);
     }
 
+    bool AdjustmentStore::lensQueryFor(const std::string &file_path, LensQuery &out) const
+    {
+        std::shared_ptr<DatabaseManager> db;
+        {
+            std::shared_lock<std::shared_mutex> lock(mutex_);
+            db = db_;
+        }
+        if (!db)
+            return false;
+        auto row = ScannedFilesOps::getByPath(*db, file_path);
+        if (!row)
+            return false;
+        out = LensQuery();
+        out.make = row->exif_make.value_or("");
+        out.model = row->exif_model.value_or("");
+        out.lens = row->exif_lens_model.value_or("");
+        out.focal = row->exif_focal_length.value_or(0.0f);
+        out.aperture = row->exif_f_number.value_or(0.0f);
+        out.distance = row->exif_focus_distance.value_or(0.0f);
+        if (row->exif_resolution)
+        {
+            const DisplayDims dims = displayDimensionsFromExifResolution(*row->exif_resolution);
+            if (dims.width > 0 && dims.height > 0)
+            {
+                out.width = dims.width;
+                out.height = dims.height;
+            }
+        }
+        return true;
+    }
+
     // -------------------------------------------------------- locations
 
     std::string AdjustmentStore::editsRootSettingKey(const std::string &location_key)

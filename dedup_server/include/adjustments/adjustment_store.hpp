@@ -13,6 +13,7 @@
 // delivered later (§5.6a).
 
 #include "adjustments/adjustment_document.hpp"
+#include "adjustments/lens_profiles.hpp"
 #include "adjustments/render_plan.hpp"
 #include "adjustments/sidecar_layout.hpp"
 #include "database/adjustments_ops.hpp"
@@ -56,6 +57,9 @@ namespace MediaDedup::Adjustments
         RenderPlan planFor(const std::string &file_path) const;
         int revisionFor(const std::string &file_path) const;
         DisplayDims displayDimsFor(const std::string &file_path, int base_width, int base_height) const;
+        // CATCHUP-3: what the catalogue knows of the camera and lens a
+        // photograph was taken with. False: the file is not in the library.
+        bool lensQueryFor(const std::string &file_path, LensQuery &out) const;
         // The document JSON, or nullopt when the file has no edits.
         std::optional<ImageAdjustmentRow> rowFor(const std::string &file_path) const;
 

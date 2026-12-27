@@ -198,6 +198,9 @@ namespace
             {"luma_key", {{{"threshold", 0.5}}, {{"keep", "shadows"}, {"key", "luminance"}, {"threshold", 0.4}, {"softness", 0.2}}}},
             {"crop", {{{"left", 0.25}, {"top", 0.25}, {"width", 0.5}, {"height", 0.5}}, {{"left", 0.0}, {"top", 0.5}, {"width", 1.0}, {"height", 0.5}}}},
             {"perspective", {{{"vertical", 0.4}}, {{"horizontal", -0.3}, {"auto_fill", false}}}},
+            {"lens",
+             {{{"distortion", -0.1}, {"vignetting", 0.6}, {"vignetting_r4", -0.2}},
+              {{"distortion", 0.08}, {"distortion_r3", 0.02}, {"fill", false}, {"ca_red", 0.02}, {"ca_blue_edge", -0.02}}}},
         };
         for (const auto &[tool, settings] : tools)
             for (size_t i = 0; i < settings.size(); ++i)

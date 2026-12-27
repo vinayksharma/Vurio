@@ -195,6 +195,11 @@ Free to start: 6 (API specs) and 14 (lens corrections), the last two
 rows. Each still ends at an app check, which a session started by the
 hourly job cannot do (see "Needs the owner"), so it will park there.
 
+**2026-12-27, later: rows 6 and 14 are merged** (#117, #118). Every
+row of the run is merged; a session started by the hourly job reads
+this and ends. What the run left open is in each entry's "Open" lines
+and under API-FIX-1.
+
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
 | 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
@@ -212,7 +217,7 @@ hourly job cannot do (see "Needs the owner"), so it will park there.
 | 11 | `cap-conditions` | merged | #115 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 985 unit tests pass, the app builds. App check in the trial app: the condition editor lists `scene.sharpness`, `content.sky`, `content.people` and `content.subject` with numbers (zebras under an open sky: 1, 0.31, 0, 0.08; an indoor RAW with two people and a mural of a sky: 0.82, 0, 0.10, 0.06); a step with `content.sky > 0.02` reads "True for this photo" on the first and, applied from a saved recipe to the second, is switched off with "False for this photo, so the step is off" while the recipe's other step is on. Seen and left: a recipe whose only step is switched off leaves no row in the chain, so applying it looks as if nothing happened. Not built, as the row says: daylight or night, indoor or outdoor (owner). |
 | 12 | `local-tone` | merged | #113 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in (the generated schema regenerated to settle a conflict with row 10): 977 unit tests pass, the app builds. App check in the trial app on copies of real photographs: both tools are in the catalogue, their sliders work and the picture follows a drag. One fault found and fixed before the merge: Texture at +0.8 left a pale halo around dark hair against a sky; what it adds is now also divided by how much of the band there is around the pixel, the formula in `rendering.md`, the two Texture vectors and the unit test follow, and the halo was seen gone in the app. Row 13 is free to start. |
 | 13 | `lut-and-icc` | merged | #116 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in (three conflicts with #114 and #115 in the build lists and the recipes service, both sides kept): 995 unit tests pass, the app builds. App check in the trial app: a "3D LUT" step added, a 17-point `.cube` file added from its menu, the picture takes the look, half strength halves it, an export carries the look and the profile "sRGB IEC61966-2.1", the table removed shows "Missing table" with its line of explanation. A fault found and fixed before the merge: after a removal the viewer, the tiles and the stored full-size renders kept the look (a chain's revision came from its settings alone). Now a missing table is part of the revision, the library reports an add or a remove, the saved chains naming the table are re-keyed and published, and the viewer follows; seen in the app both ways, removal and adding back, within three seconds, on VU as well. Not checked: the profile in Preview's inspector (read with `sips` and ImageMagick instead), HEIC, WebP and AVIF exports from the app (unit tests and the trial server cover them). |
-| 14 | `lens-corrections` | in progress | | Started 2026-12-27 by the owner's interactive session. |
+| 14 | `lens-corrections` | merged | #118 | Merged 2026-12-27 by the owner's interactive session. A geometry tool `lens` (distortion, colour fringes, vignetting, from ten numbers; rendering.md §6, vectors `lens/a`, `lens/b`), the call `AdjustmentsService.LensProfile`, and a Profile row with Find and a lens chooser in the app. Dependency under rule 5: the Lensfun 0.3.4 database, CC BY-SA 3.0, embedded as `assets/lens_profiles/lensfun.json` with its credit in the README beside it; the Lensfun library is not used. 1,002 unit tests pass. App check on RAW copies: a Sony RX100 VI file is straightened and its corners filled, in the viewer and a full-size export; a Fujifilm file is matched by lens name; an EOS 20D file, which names no lens, offers 92 and takes the one chosen; restart, undo and redo. Fixed on the way: fine sliders read "+0.00"; a lens in the data for two sensor sizes gave distortion only. Open: defringe, a credit page in the app, camera-corrected JPEGs, masks under the step. |
 
 ---
 
@@ -1385,6 +1390,43 @@ built. Most important first; 1 to 4 close most of the everyday gap.*
 - **CATCHUP-3 — lens corrections.** Distortion, chromatic aberration,
   lens vignetting and defringe from lens profiles. *Same item as CAP-1d
   "lens"; the Lensfun database could supply the profiles.*
+  *Built 2026-12-27 (container 14): a geometry tool `lens` ("Lens") that
+  corrects distortion, lateral colour fringes and lens vignetting from
+  ten numbers, measured on the picture before any crop or turn; formula
+  in `spec/pipeline/v1/rendering.md` §6, vectors `lens/a`, `lens/b`. A
+  chain holds the numbers, never a lens name, so it renders the same on
+  a server without profiles. The numbers are set by hand (sliders in
+  three groups) or by "Find" on the step's Profile row: the call
+  `AdjustmentsService.LensProfile` finds the camera and lens the
+  catalogue read from the file among Lensfun's calibrations (948
+  cameras, 1,294 lenses) and returns the settings; when the file names
+  no lens (every EOS 20D photograph of the owner's) the lenses that fit
+  the camera at that focal length are offered to choose from. A lens
+  calibrated on several sensor sizes gives each correction from the
+  calibration nearest the camera's that has it.*
+  *Run in the trial app the same day on RAW copies: a Sony RX100 VI
+  file at 9 mm (heavy barrel distortion and black corners undeveloped)
+  comes out with straight edges and filled corners, in the viewer and
+  in a full-size export; a Fujifilm X-T4 file is matched by its lens
+  name; an EOS 20D file offers 92 lenses and takes the one chosen; the
+  step survives a restart, and undo and redo take it away and bring it
+  back. Sliders whose step is finer than a hundredth now show the
+  decimals they move in (the colour-fringe values read "+0.00").*
+  *Dependency (run rule 5): the Lensfun 0.3.4 database, CC BY-SA 3.0,
+  shipped as `assets/lens_profiles/lensfun.json` and embedded in the
+  server; the Lensfun library is not used. The licence asks for credit
+  and that the adapted data stays under it: the README beside the file
+  carries both. The app has no acknowledgements page to show the credit
+  on; that is open.*
+  *Open: defringe (purple fringes that are not lateral colour) is not
+  built. A JPEG a camera already corrected (Fujifilm, Sony compacts) is
+  corrected twice if the profile is applied to it: the app cannot tell
+  and applies nothing by itself. A mask placed on the base is not moved
+  by the step. Fisheye lenses get their profile's numbers but are not
+  turned into a rectilinear picture. Between calibrated focal lengths
+  the numbers are interpolated linearly (Lensfun uses a spline). Not in
+  the data: 5 `poly5` distortion entries and the `c` terms of 208
+  colour entries. Profiles cannot be added by the user.*
 - **CATCHUP-4 — retouching.** Spot healing and clone, generative
   remove, red-eye. *HEAL-1 is the generative part.*
 - **CATCHUP-5 — raw development controls.** Camera colour profiles

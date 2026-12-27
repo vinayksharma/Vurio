@@ -1678,6 +1678,12 @@ service AdjustmentsService {
   rpc MaskStatus(Empty) returns (MaskStatusResponse);
   // Deletes the cached detected masks and returns the state afterwards.
   rpc ClearMaskCache(Empty) returns (MaskStatusResponse);
+  // Looks up the lens profile for a photograph and returns the settings
+  // of the `lens` tool that correct it. Nothing is saved: the client puts
+  // the settings on a `lens` step. The camera, lens, focal length and
+  // aperture are the ones the catalogue read from the file.
+  // NOT_FOUND: the file is not in the library.
+  rpc LensProfile(LensProfileRequest) returns (LensProfileResponse);
   // Renders the saved chain at full resolution and writes a NEW file into
   // `folder`. The source is never touched and an existing name is never
   // reused (" (2)", " (3)" are appended). The new file gets no sidecar and
@@ -2640,6 +2646,50 @@ message ToolDescriptors {
 message AdjustmentsFileRequest {
   // The photograph.
   string file_path = 1;
+}
+
+// Which photograph to find a lens profile for.
+message LensProfileRequest {
+  // The photograph.
+  string file_path = 1;
+  // A lens by the name the profiles know it by, taken from an earlier
+  // reply's `candidates`: use that lens. Empty: find the lens from what
+  // the file says.
+  string lens = 2;
+}
+
+// The lens profile found for a photograph.
+message LensProfileResponse {
+  // True: `params_json` holds settings. False: `message` says why not.
+  bool found = 1;
+  // Why nothing was found, or which of the three corrections the profile
+  // lacks. Empty when all three were found.
+  string message = 2;
+  // The camera, by the profiles' name. Empty when the camera is unknown.
+  string camera = 3;
+  // The lens, by the profiles' name. Empty when none was matched.
+  string lens = 4;
+  // The `lens` tool's params: the numbers of the corrections found and
+  // `profile`, a line naming the lens, focal length and aperture. Values
+  // are held inside the tool's limits. Empty when nothing was found.
+  // @json none
+  string params_json = 5;
+  // When the camera is known and the lens is not: the lenses that fit the
+  // camera's mount and are calibrated at this focal length, by name, to
+  // choose from. Send one back in `LensProfileRequest.lens`.
+  repeated string candidates = 6;
+  // The focal length the file records, in millimetres. 0: not recorded.
+  double focal_length = 7;
+  // The f-number the file records. 0: not recorded; vignetting cannot be
+  // found without it.
+  double aperture = 8;
+  // The profile had a distortion calibration.
+  bool distortion = 9;
+  // The profile had a lateral colour (fringes) calibration.
+  bool colour_fringes = 10;
+  // The profile had a vignetting calibration near this focal length and
+  // aperture.
+  bool vignetting = 11;
 }
 
 // A photograph's saved edit.

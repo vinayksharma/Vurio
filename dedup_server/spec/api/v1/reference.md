@@ -182,6 +182,7 @@ A photograph is named by `file_path`, its absolute path in the library.
 | `SnapshotHistory` | [SnapshotRequest](#snapshotrequest) | [AdjustmentDocumentResponse](#adjustmentdocumentresponse) | Saves, restores, renames or deletes a named snapshot of the chain, kept beside the undo history. |
 | `MaskStatus` | [Empty](#empty) | [MaskStatusResponse](#maskstatusresponse) | The state of the detected-mask sources: backends, models and cache. |
 | `ClearMaskCache` | [Empty](#empty) | [MaskStatusResponse](#maskstatusresponse) | Deletes the cached detected masks and returns the state afterwards. |
+| `LensProfile` | [LensProfileRequest](#lensprofilerequest) | [LensProfileResponse](#lensprofileresponse) | Looks up the lens profile for a photograph and returns the settings of the `lens` tool that correct it. Nothing is saved: the client puts the settings on a `lens` step. The camera, lens, focal length and aperture are the ones the catalogue read from the file. NOT_FOUND: the file is not in the library. |
 | `ExportRendered` | [ExportRequest](#exportrequest) | [ExportResponse](#exportresponse) | Renders the saved chain at full resolution and writes a NEW file into `folder`. The source is never touched and an existing name is never reused (" (2)", " (3)" are appended). The new file gets no sidecar and is not added to the library by this call. INVALID_ARGUMENT: format, quality or folder; NOT_FOUND: the file is not in the library or is missing; PERMISSION_DENIED: the folder is not writable; INTERNAL: decoding or encoding failed. A MediaReadyEvent "export" follows every attempt. |
 | `GetExportSettings` | [ExportSettingsRequest](#exportsettingsrequest) | [ExportSettingsResponse](#exportsettingsresponse) | EXPORT-1: what an export does, as the user last set it. Kept in the catalogue's database, so it belongs to the catalogue and not to the computer's app preferences. `stored` is false until the first SetExportSettings; the settings are then the defaults. |
 | `SetExportSettings` | [SetExportSettingsRequest](#setexportsettingsrequest) | [ExportSettingsResponse](#exportsettingsresponse) | Replaces the stored settings with these. INVALID_ARGUMENT: quality outside 0..100, a negative size or resolution, or denoise outside [0, 1]. |
@@ -1646,6 +1647,33 @@ One photograph, by path.
 | # | Field | Type | Meaning |
 |---|---|---|---|
 | 1 | `file_path` | `string` | The photograph. |
+
+### LensProfileRequest
+
+Which photograph to find a lens profile for.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `file_path` | `string` | The photograph. |
+| 2 | `lens` | `string` | A lens by the name the profiles know it by, taken from an earlier reply's `candidates`: use that lens. Empty: find the lens from what the file says. |
+
+### LensProfileResponse
+
+The lens profile found for a photograph.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `found` | `bool` | True: `params_json` holds settings. False: `message` says why not. |
+| 2 | `message` | `string` | Why nothing was found, or which of the three corrections the profile lacks. Empty when all three were found. |
+| 3 | `camera` | `string` | The camera, by the profiles' name. Empty when the camera is unknown. |
+| 4 | `lens` | `string` | The lens, by the profiles' name. Empty when none was matched. |
+| 5 | `params_json` | `string` | The `lens` tool's params: the numbers of the corrections found and `profile`, a line naming the lens, focal length and aperture. Values are held inside the tool's limits. Empty when nothing was found. |
+| 6 | `candidates` | list of `string` | When the camera is known and the lens is not: the lenses that fit the camera's mount and are calibrated at this focal length, by name, to choose from. Send one back in `LensProfileRequest.lens`. |
+| 7 | `focal_length` | `double` | The focal length the file records, in millimetres. 0: not recorded. |
+| 8 | `aperture` | `double` | The f-number the file records. 0: not recorded; vignetting cannot be found without it. |
+| 9 | `distortion` | `bool` | The profile had a distortion calibration. |
+| 10 | `colour_fringes` | `bool` | The profile had a lateral colour (fringes) calibration. |
+| 11 | `vignetting` | `bool` | The profile had a vignetting calibration near this focal length and aperture. |
 
 ### AdjustmentDocumentResponse
 

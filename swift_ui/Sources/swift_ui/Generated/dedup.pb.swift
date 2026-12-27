@@ -3593,6 +3593,77 @@ struct Vurio_Dedup_AdjustmentsFileRequest: Sendable {
   init() {}
 }
 
+/// Which photograph to find a lens profile for.
+struct Vurio_Dedup_LensProfileRequest: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// The photograph.
+  var filePath: String = String()
+
+  /// A lens by the name the profiles know it by, taken from an earlier
+  /// reply's `candidates`: use that lens. Empty: find the lens from what
+  /// the file says.
+  var lens: String = String()
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
+/// The lens profile found for a photograph.
+struct Vurio_Dedup_LensProfileResponse: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// True: `params_json` holds settings. False: `message` says why not.
+  var found: Bool = false
+
+  /// Why nothing was found, or which of the three corrections the profile
+  /// lacks. Empty when all three were found.
+  var message: String = String()
+
+  /// The camera, by the profiles' name. Empty when the camera is unknown.
+  var camera: String = String()
+
+  /// The lens, by the profiles' name. Empty when none was matched.
+  var lens: String = String()
+
+  /// The `lens` tool's params: the numbers of the corrections found and
+  /// `profile`, a line naming the lens, focal length and aperture. Values
+  /// are held inside the tool's limits. Empty when nothing was found.
+  /// @json none
+  var paramsJson: String = String()
+
+  /// When the camera is known and the lens is not: the lenses that fit the
+  /// camera's mount and are calibrated at this focal length, by name, to
+  /// choose from. Send one back in `LensProfileRequest.lens`.
+  var candidates: [String] = []
+
+  /// The focal length the file records, in millimetres. 0: not recorded.
+  var focalLength: Double = 0
+
+  /// The f-number the file records. 0: not recorded; vignetting cannot be
+  /// found without it.
+  var aperture: Double = 0
+
+  /// The profile had a distortion calibration.
+  var distortion: Bool = false
+
+  /// The profile had a lateral colour (fringes) calibration.
+  var colourFringes: Bool = false
+
+  /// The profile had a vignetting calibration near this focal length and
+  /// aperture.
+  var vignetting: Bool = false
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
+}
+
 /// A photograph's saved edit.
 struct Vurio_Dedup_AdjustmentDocumentResponse: Sendable {
   // SwiftProtobuf.Message conformance is added in an extension below. See the
@@ -9916,6 +9987,121 @@ extension Vurio_Dedup_AdjustmentsFileRequest: SwiftProtobuf.Message, SwiftProtob
 
   static func ==(lhs: Vurio_Dedup_AdjustmentsFileRequest, rhs: Vurio_Dedup_AdjustmentsFileRequest) -> Bool {
     if lhs.filePath != rhs.filePath {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_LensProfileRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".LensProfileRequest"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{1}lens\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.filePath) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.lens) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.filePath.isEmpty {
+      try visitor.visitSingularStringField(value: self.filePath, fieldNumber: 1)
+    }
+    if !self.lens.isEmpty {
+      try visitor.visitSingularStringField(value: self.lens, fieldNumber: 2)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_LensProfileRequest, rhs: Vurio_Dedup_LensProfileRequest) -> Bool {
+    if lhs.filePath != rhs.filePath {return false}
+    if lhs.lens != rhs.lens {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_LensProfileResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".LensProfileResponse"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}found\0\u{1}message\0\u{1}camera\0\u{1}lens\0\u{3}params_json\0\u{1}candidates\0\u{3}focal_length\0\u{1}aperture\0\u{1}distortion\0\u{3}colour_fringes\0\u{1}vignetting\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularBoolField(value: &self.found) }()
+      case 2: try { try decoder.decodeSingularStringField(value: &self.message) }()
+      case 3: try { try decoder.decodeSingularStringField(value: &self.camera) }()
+      case 4: try { try decoder.decodeSingularStringField(value: &self.lens) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.paramsJson) }()
+      case 6: try { try decoder.decodeRepeatedStringField(value: &self.candidates) }()
+      case 7: try { try decoder.decodeSingularDoubleField(value: &self.focalLength) }()
+      case 8: try { try decoder.decodeSingularDoubleField(value: &self.aperture) }()
+      case 9: try { try decoder.decodeSingularBoolField(value: &self.distortion) }()
+      case 10: try { try decoder.decodeSingularBoolField(value: &self.colourFringes) }()
+      case 11: try { try decoder.decodeSingularBoolField(value: &self.vignetting) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if self.found != false {
+      try visitor.visitSingularBoolField(value: self.found, fieldNumber: 1)
+    }
+    if !self.message.isEmpty {
+      try visitor.visitSingularStringField(value: self.message, fieldNumber: 2)
+    }
+    if !self.camera.isEmpty {
+      try visitor.visitSingularStringField(value: self.camera, fieldNumber: 3)
+    }
+    if !self.lens.isEmpty {
+      try visitor.visitSingularStringField(value: self.lens, fieldNumber: 4)
+    }
+    if !self.paramsJson.isEmpty {
+      try visitor.visitSingularStringField(value: self.paramsJson, fieldNumber: 5)
+    }
+    if !self.candidates.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.candidates, fieldNumber: 6)
+    }
+    if self.focalLength.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.focalLength, fieldNumber: 7)
+    }
+    if self.aperture.bitPattern != 0 {
+      try visitor.visitSingularDoubleField(value: self.aperture, fieldNumber: 8)
+    }
+    if self.distortion != false {
+      try visitor.visitSingularBoolField(value: self.distortion, fieldNumber: 9)
+    }
+    if self.colourFringes != false {
+      try visitor.visitSingularBoolField(value: self.colourFringes, fieldNumber: 10)
+    }
+    if self.vignetting != false {
+      try visitor.visitSingularBoolField(value: self.vignetting, fieldNumber: 11)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_LensProfileResponse, rhs: Vurio_Dedup_LensProfileResponse) -> Bool {
+    if lhs.found != rhs.found {return false}
+    if lhs.message != rhs.message {return false}
+    if lhs.camera != rhs.camera {return false}
+    if lhs.lens != rhs.lens {return false}
+    if lhs.paramsJson != rhs.paramsJson {return false}
+    if lhs.candidates != rhs.candidates {return false}
+    if lhs.focalLength != rhs.focalLength {return false}
+    if lhs.aperture != rhs.aperture {return false}
+    if lhs.distortion != rhs.distortion {return false}
+    if lhs.colourFringes != rhs.colourFringes {return false}
+    if lhs.vignetting != rhs.vignetting {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
