@@ -586,6 +586,7 @@ namespace MediaDedup::Adjustments
         {
             const Lane *lane;
             std::vector<Op> ops;
+            std::shared_ptr<const Compiled::Program> program;
             cv::Mat coverage;
             cv::Rect box;
         };
@@ -637,6 +638,7 @@ namespace MediaDedup::Adjustments
                 for (const Node &n : lane.steps->nodes())
                     Compiled::lowerNode(*n.tool, *n.state, n.blend, n.strength, pass.ops);
             Compiled::optimise(pass.ops);
+            pass.program = Compiled::program(pass.ops, Frame::Domain::Linear, Frame::Domain::Linear);
             noted += runToken(pass.ops);
             passes.push_back(std::move(pass));
         }
@@ -673,7 +675,8 @@ namespace MediaDedup::Adjustments
                     Frame lane;
                     lane.pixels = input(in_strip).clone();
                     lane.domain = Frame::Domain::Linear;
-                    Compiled::execute(pass.ops, lane.pixels, lane.domain);
+                    Compiled::execute(*pass.program, lane.pixels);
+                    lane.domain = Compiled::leaving(*pass.program);
                     ChainEngine::ensure(lane, Frame::Domain::Linear);
                     ChainEngine::guard(lane); // §2: at the end of a lane's steps
                     cv::Mat into = trunk(in_strip);

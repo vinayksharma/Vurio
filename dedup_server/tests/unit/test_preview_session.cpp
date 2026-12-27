@@ -1523,13 +1523,207 @@ TEST(CompiledOps, EachPassLeavesThePictureAsItWas)
     {
         Compiled::passesForTests() = Compiled::Passes();
         const cv::Mat all_on = encodedRender(chain);
-        for (int pass = 0; pass < 3; ++pass)
+        for (int pass = 0; pass < 4; ++pass)
         {
             Compiled::Passes p;
-            (pass == 0 ? p.identity : pass == 1 ? p.merge : p.group) = false;
+            (pass == 0 ? p.identity : pass == 1 ? p.merge : pass == 2 ? p.group : p.fuse) = false;
             Compiled::passesForTests() = p;
             EXPECT_LE(cv::norm(encodedRender(chain), all_on, cv::NORM_INF), 1e-4)
-                << name << ", without " << (pass == 0 ? "identity removal" : pass == 1 ? "merging" : "domain grouping");
+                << name << ", without "
+                << (pass == 0 ? "identity removal" : pass == 1 ? "merging" : pass == 2 ? "domain grouping" : "the per-channel tables");
+        }
+    }
+}
+
+TEST(CompiledOps, AProgramFoldsConversionsIntoOneTableAChannel)
+{
+    // "To encoded, contrast, back to linear" between two matrices is one
+    // function of one channel's value. The program reads it from one
+    // table; the result is what the three passes give, on values inside
+    // the tables, outside them (above 4, below 0) and on what is not a
+    // number.
+    PassesGuard guard;
+    std::vector<Op> ops = opsOf(compile(json::array({
+        tool("f1", "white_balance", {{"temperature", 0.3}, {"tint", -0.2}}), // a gain a channel: its own table each
+        tool("f2", "bright_contrast", {{"contrast", 0.3}, {"brightness", 0.05}}),
+        tool("f3", "saturation", {{"amount", 0.4}}),
+        tool("f4", "curves", {{"red", json::array({json::array({0, 0.1}), json::array({0.5, 0.6}), json::array({1, 0.95})})}}),
+        tool("f5", "exposure", {{"ev", -0.3}})})));
+    Compiled::optimise(ops);
+    ASSERT_EQ(kinds(ops), "MAMCM");
+
+    const int w = 203, h = 7; // not a multiple of four values a row
+    cv::Mat picture(h, w, CV_32FC3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const float t = static_cast<float>(x) / (w - 1);
+            picture.at<cv::Vec3f>(y, x) = cv::Vec3f(t, 1.0f - t, 0.5f * t + 0.1f * y);
+        }
+    picture.at<cv::Vec3f>(1, 10) = cv::Vec3f(-0.2f, 0.5f, 6.0f);     // below black, above the tables
+    picture.at<cv::Vec3f>(2, 100) = cv::Vec3f(40.0f, -3.0f, 0.0f);
+    picture.at<cv::Vec3f>(3, 57)[1] = std::numeric_limits<float>::quiet_NaN();
+
+    for (Frame::Domain entering : {Frame::Domain::Linear, Frame::Domain::Encoded})
+    {
+        Compiled::passesForTests() = Compiled::Passes();
+        cv::Mat fused = picture.clone();
+        Frame::Domain fused_domain = entering;
+        Compiled::execute(ops, fused, fused_domain);
+        Compiled::Passes off;
+        off.fuse = false;
+        Compiled::passesForTests() = off;
+        cv::Mat plain = picture.clone();
+        Frame::Domain plain_domain = entering;
+        Compiled::execute(ops, plain, plain_domain);
+        ASSERT_EQ(fused_domain, plain_domain);
+        // Compared as encoded values, where 1e-4 means what it does to an eye.
+        if (fused_domain == Frame::Domain::Linear)
+        {
+            ChainEngine::toEncoded(fused);
+            ChainEngine::toEncoded(plain);
+        }
+        cv::patchNaNs(fused, -7.0);
+        cv::patchNaNs(plain, -7.0);
+        EXPECT_LE(cv::norm(fused, plain, cv::NORM_INF), 1e-4) << (entering == Frame::Domain::Linear ? "linear in" : "encoded in");
+    }
+
+    // A program asked to end in light does: a lane is merged there.
+    Compiled::passesForTests() = Compiled::Passes();
+    std::vector<Op> curve = opsOf(compile(json::array({tool("f6", "gamma", {{"gamma", 1.4}})})));
+    const auto lane = Compiled::program(curve, Frame::Domain::Linear, Frame::Domain::Linear);
+    EXPECT_EQ(Compiled::leaving(*lane), Frame::Domain::Linear);
+    cv::Mat grey(4, 9, CV_32FC3, cv::Scalar::all(ChainEngine::linearValue(0.5)));
+    Compiled::execute(*lane, grey);
+    EXPECT_NEAR(grey.at<cv::Vec3f>(2, 5)[1], ChainEngine::linearValue(std::pow(0.5, 1.0 / 1.4)), 1e-5);
+
+    // Gains alone on a picture that came encoded hand it back encoded.
+    std::vector<Op> gain = opsOf(compile(json::array({tool("f7", "exposure", {{"ev", 1.0}})})));
+    const auto after_encoded = Compiled::program(gain, Frame::Domain::Encoded);
+    EXPECT_EQ(Compiled::leaving(*after_encoded), Frame::Domain::Encoded);
+    cv::Mat half(4, 9, CV_32FC3, cv::Scalar::all(0.5));
+    Compiled::execute(*after_encoded, half);
+    EXPECT_NEAR(half.at<cv::Vec3f>(1, 1)[0], ChainEngine::encodeValue(2.0 * ChainEngine::linearValue(0.5)), 1e-5);
+}
+
+TEST(CompiledOps, CompilingAThirtyNodeChainIsCheap)
+{
+    // §1: compiling is done for every render, so it has to cost next to
+    // nothing: lowering thirty nodes, merging them and working out the
+    // program (its tables included) in under 0.3 ms.
+    json chain = json::array();
+    for (int i = 0; i < 30; ++i)
+    {
+        const std::string id = "t" + std::to_string(i);
+        switch (i % 6)
+        {
+        case 0: chain.push_back(tool(id.c_str(), "exposure", {{"ev", 0.1 + 0.01 * i}})); break;
+        case 1: chain.push_back(tool(id.c_str(), "bright_contrast", {{"contrast", 0.05 + 0.01 * i}})); break;
+        case 2: chain.push_back(tool(id.c_str(), "saturation", {{"amount", 0.1 + 0.01 * i}})); break;
+        case 3: chain.push_back(tool(id.c_str(), "gamma", {{"gamma", 1.1 + 0.01 * i}})); break;
+        case 4: chain.push_back(tool(id.c_str(), "white_balance", {{"temperature", 0.05 + 0.01 * i}})); break;
+        default: chain.push_back(tool(id.c_str(), "hue", {{"degrees", 5 + i}})); break;
+        }
+    }
+    const RenderPlan plan = compile(chain);
+    ASSERT_EQ(plan.size(), 30u);
+    double best = 1e9;
+    size_t stages = 0;
+    for (int round = 0; round < 30; ++round)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        std::vector<Op> ops;
+        for (const auto &n : plan.nodes())
+            Compiled::lowerNode(*n.tool, *n.state, n.blend, n.strength, ops);
+        Compiled::optimise(ops);
+        const auto mid = std::chrono::steady_clock::now();
+        const auto program = Compiled::program(ops, Frame::Domain::Linear);
+        if (round == 29)
+            std::printf("of which the program: %.3f ms (%s)\n",
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - mid).count(), kinds(ops).c_str());
+        best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        stages = ops.size();
+    }
+    EXPECT_GT(stages, 5u) << "the chain merged to almost nothing: not much of a measure";
+    EXPECT_LT(best, 0.3) << "compiling 30 nodes took " << best << " ms at best";
+    std::printf("compiling 30 nodes (%zu ops after merging): %.3f ms at best\n", stages, best);
+}
+
+TEST(LinearLight, ThePackToEightBitsIsTheClipTheTransferAndTheRounding)
+{
+    // §2, out, in one pass: against the three steps done one by one, for a
+    // linear and an encoded frame, three bytes a pixel and four.
+    const int w = 131, h = 5; // not a multiple of four pixels a row
+    for (Frame::Domain domain : {Frame::Domain::Linear, Frame::Domain::Encoded})
+    {
+        Frame f;
+        f.pixels = cv::Mat(h, w, CV_32FC3);
+        f.domain = domain;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                f.pixels.at<cv::Vec3f>(y, x) = cv::Vec3f(-0.2f + 1.4f * x / (w - 1), 0.001f * x, 1.0f - static_cast<float>(x) / (w - 1));
+        f.pixels.at<cv::Vec3f>(2, 17)[0] = std::numeric_limits<float>::quiet_NaN();
+        f.pixels.at<cv::Vec3f>(2, 130)[2] = std::numeric_limits<float>::quiet_NaN(); // in the row's tail
+        const cv::Mat three = ChainEngine::toBgr8(f), four = ChainEngine::toBgrx8(f);
+        ASSERT_EQ(three.type(), CV_8UC3);
+        ASSERT_EQ(four.type(), CV_8UC4);
+        int worst = 0;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const cv::Vec3f v = f.pixels.at<cv::Vec3f>(y, x);
+                for (int c = 0; c < 3; ++c)
+                {
+                    double e = v[c] != v[c] ? 0.0 : std::min(1.0, std::max(0.0, static_cast<double>(v[c])));
+                    if (domain == Frame::Domain::Linear)
+                        e = ChainEngine::encodeValue(e);
+                    const int expected = static_cast<int>(std::lround(e * 255.0));
+                    worst = std::max(worst, std::abs(expected - three.at<cv::Vec3b>(y, x)[c]));
+                    EXPECT_EQ(three.at<cv::Vec3b>(y, x)[c], four.at<cv::Vec4b>(y, x)[c]);
+                }
+                EXPECT_EQ(four.at<cv::Vec4b>(y, x)[3], 255);
+            }
+        // (A value that sits on the boundary between two codes may round either way.)
+        EXPECT_LE(worst, 1) << (domain == Frame::Domain::Linear ? "linear" : "encoded");
+    }
+    // Every code survives the round trip: in as 8 bits, out as the same 8 bits.
+    cv::Mat codes(1, 256, CV_8UC3);
+    for (int i = 0; i < 256; ++i)
+        codes.at<cv::Vec3b>(0, i) = cv::Vec3b(static_cast<uchar>(i), static_cast<uchar>(255 - i), static_cast<uchar>(i));
+    const cv::Mat back = ChainEngine::toBgrx8(ChainEngine::fromBgr8(codes));
+    for (int i = 0; i < 256; ++i)
+        for (int c = 0; c < 3; ++c)
+            ASSERT_EQ(back.at<cv::Vec4b>(0, i)[c], codes.at<cv::Vec3b>(0, i)[c]) << i;
+}
+
+TEST(LinearLight, TheTransferFunctionsHandleARowOfAnyLengthAndAnyValue)
+{
+    // The four-at-a-time path and the plain one, on one row: values in the
+    // tables, outside them, negative, and not a number.
+    for (int n : {1, 3, 4, 7, 64, 131})
+    {
+        cv::Mat row(1, n, CV_32FC1);
+        for (int i = 0; i < n; ++i)
+            row.at<float>(0, i) = -0.5f + 4.6f * i / std::max(1, n - 1); // up to 4.1: past E's table
+        if (n > 5)
+        {
+            row.at<float>(0, 2) = 30.0f;
+            row.at<float>(0, 5) = std::numeric_limits<float>::quiet_NaN();
+        }
+        cv::Mat encoded = row.clone(), linear = row.clone();
+        ChainEngine::toEncoded(encoded);
+        ChainEngine::toLinear(linear);
+        for (int i = 0; i < n; ++i)
+        {
+            const float v = row.at<float>(0, i);
+            if (v != v)
+            {
+                EXPECT_EQ(encoded.at<float>(0, i), 0.0f);
+                EXPECT_EQ(linear.at<float>(0, i), 0.0f);
+                continue;
+            }
+            EXPECT_NEAR(encoded.at<float>(0, i), ChainEngine::encodeValue(v), 1e-5) << n << " at " << i;
+            EXPECT_NEAR(linear.at<float>(0, i), ChainEngine::linearValue(v), 1e-5 * std::max(1.0, ChainEngine::linearValue(v))) << n << " at " << i;
         }
     }
 }
@@ -1939,9 +2133,13 @@ TEST(RecipeRefit, DISABLED_Run)
         const std::string &photo = photos[i * photos.size() / count];
         cv::Mat source = cv::imread(photo, cv::IMREAD_COLOR);
         ASSERT_FALSE(source.empty()) << photo;
+        // Shrunk here, the same way on either engine: the comparison is of
+        // the recipes, not of how an engine resamples.
+        const double shrink = 640.0 / std::max(source.cols, source.rows);
+        if (shrink < 1.0)
+            cv::resize(source, source, cv::Size(), shrink, shrink, cv::INTER_AREA);
         Frame f = ChainEngine::fromBgr8(source);
         f.resetAffine();
-        ChainEngine::fitFrame(f, 640);
         plan.render(f);
         cv::Mat out = ChainEngine::toBgr8(f);
         const std::string picture = env("VURIO_REFIT_DIR") + "/" + std::to_string(i) + ".png";
@@ -1959,5 +2157,6 @@ TEST(RecipeRefit, DISABLED_Run)
         worst = std::max(worst, mean);
     }
     if (mode == "diff")
-        std::printf("REFIT mean %.4f worst %.4f over %zu\n", sum / count, worst, count);
+        std::printf("REFIT mean %.4f worst %.4f over %zu, values the finite guard changed: %zu\n", sum / count, worst, count,
+                    ChainEngine::guardHits());
 }

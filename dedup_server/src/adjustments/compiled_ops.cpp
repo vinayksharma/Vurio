@@ -1,4 +1,7 @@
 #include "adjustments/compiled_ops.hpp"
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 #include "adjustments/adjustment_tool.hpp"
 #include "adjustments/blend.hpp"
 #include "adjustments/chain_engine.hpp"
@@ -339,6 +342,399 @@ namespace MediaDedup::Adjustments
 
     namespace Compiled
     {
+        void executeUnfused(const std::vector<Op> &ops, cv::Mat &pixels, Frame::Domain &domain);
+
+        struct Program
+        {
+            struct Stage
+            {
+                enum class Kind
+                {
+                    Matrix,  // on linear values
+                    Affine,  // encoded in, encoded out: the op as it is
+                    Curve,   // likewise
+                    Kernel,  // in its own domain
+                    Convert, // E or L alone
+                    Channels // a table a channel: conversions and the ops between them
+                };
+                Kind kind = Kind::Matrix;
+                Op op;                                     // Matrix, Affine, Curve, Kernel
+                Frame::Domain to = Frame::Domain::Linear;  // Convert
+                // Channels: `in` → the chain → `out`.
+                Frame::Domain in = Frame::Domain::Linear, out = Frame::Domain::Linear;
+                std::vector<Op> chain;
+                // Tables cover |u| < limit; index = (root of |u| or |u|) · scale.
+                // Values below 0 are few (out of gamut, a curve's foot):
+                // their table is an eighth the size, to keep compiling cheap.
+                float limit = 0, scale = 0, negative_scale = 0;
+                Op::Table positive[3], negative[3];
+
+                // The function itself, one value of channel c. A chain
+                // holds affines and curves (on encoded values) and gains
+                // (diagonal matrices, on linear values); the value is
+                // brought to each one's domain as it goes.
+                template <typename Encode, typename Linear>
+                double walk(double u, int c, Encode encode, Linear linear) const
+                {
+                    Frame::Domain d = in;
+                    double v = u;
+                    auto bring = [&](Frame::Domain want)
+                    {
+                        if (d == want)
+                            return;
+                        v = want == Frame::Domain::Encoded ? encode(v) : linear(v);
+                        d = want;
+                    };
+                    for (const Op &o : chain)
+                    {
+                        bring(o.domain());
+                        if (o.kind == Op::Kind::Matrix)
+                            v *= o.m[c][c];
+                        else if (o.kind == Op::Kind::EncAffine)
+                            v = o.a[c] * v + o.b[c];
+                        else
+                            v = read(o.curve[c], v);
+                    }
+                    bring(out);
+                    return v;
+                }
+                double exact(double u, int c) const
+                {
+                    return walk(u != u ? 0.0 : u, c, [](double x) { return ChainEngine::encodeValue(x); },
+                                [](double x) { return ChainEngine::linearValue(x); });
+                }
+            };
+            std::vector<Op> ops; // as given (the unfused path runs these)
+            std::vector<Stage> stages;
+            bool fused = false;
+            Frame::Domain entering = Frame::Domain::Linear, leaving = Frame::Domain::Linear;
+        };
+
+        namespace
+        {
+            bool sameForEveryChannel(const std::vector<Op> &chain, int c)
+            {
+                for (const Op &o : chain)
+                {
+                    if (o.kind == Op::Kind::Matrix && o.m[c][c] != o.m[c - 1][c - 1])
+                        return false;
+                    if (o.kind == Op::Kind::EncAffine && (o.a[c] != o.a[c - 1] || o.b[c] != o.b[c - 1]))
+                        return false;
+                    if (o.kind == Op::Kind::EncCurve && o.curve[c] != o.curve[c - 1])
+                        return false;
+                }
+                return true;
+            }
+
+            // The stage's function for one sign of the input, the three
+            // channels at once, on the grid E's own table uses. Built
+            // as a one-row picture put through the very passes the
+            // stage stands for, so the two agree to float precision and
+            // a table costs what ten thousand pixels cost.
+            void tabulate(Program::Stage &stage, float sign, int n, Op::Table out[3])
+            {
+                const bool root = stage.in == Frame::Domain::Linear;
+                const float step = (root ? ChainEngine::kTransferMaxRoot : ChainEngine::kTransferMaxEncoded) / n;
+                auto sample = [&](int i)
+                {
+                    const float r = static_cast<float>(i) * step;
+                    return sign * (root ? r * r : r);
+                };
+                // One function for the three channels: every value of the
+                // row is a sample, so the row is a third as long.
+                const bool one = sameForEveryChannel(stage.chain, 1) && sameForEveryChannel(stage.chain, 2);
+                const int count = n + 2;
+                cv::Mat row(1, one ? (count + 2) / 3 : count, CV_32FC3);
+                float *p = row.ptr<float>(0);
+                if (one)
+                    for (int i = 0; i < row.cols * 3; ++i)
+                        p[i] = sample(std::min(i, count - 1));
+                else
+                    for (int i = 0; i < count; ++i, p += 3)
+                        p[0] = p[1] = p[2] = sample(i);
+                Frame::Domain d = stage.in;
+                for (const Op &o : stage.chain)
+                {
+                    to(row, d, o.domain());
+                    if (o.kind == Op::Kind::Matrix)
+                        runMatrix(o, row);
+                    else if (o.kind == Op::Kind::EncAffine)
+                        runAffine(o, row);
+                    else
+                        runCurve(o, row);
+                }
+                to(row, d, stage.out);
+                const float *q = row.ptr<float>(0);
+                if (one)
+                {
+                    out[0] = out[1] = out[2] = std::make_shared<std::vector<float>>(q, q + count);
+                    return;
+                }
+                for (int c = 0; c < 3; ++c)
+                {
+                    if (c > 0 && sameForEveryChannel(stage.chain, c))
+                    {
+                        out[c] = out[c - 1];
+                        continue;
+                    }
+                    auto t = std::make_shared<std::vector<float>>(static_cast<size_t>(count));
+                    for (int i = 0; i < count; ++i)
+                        (*t)[static_cast<size_t>(i)] = q[3 * i + c];
+                    out[c] = t;
+                }
+            }
+
+            void flush(Program &p, std::vector<Op> &chain, Frame::Domain in, Frame::Domain out)
+            {
+                if (chain.empty())
+                    return;
+                Program::Stage stage;
+                // Nothing to fold in: the op's own loop is the faster.
+                const bool alone = chain.size() == 1 && in == out && chain[0].domain() == in;
+                if (alone)
+                {
+                    stage.kind = chain[0].kind == Op::Kind::Matrix      ? Program::Stage::Kind::Matrix
+                                 : chain[0].kind == Op::Kind::EncAffine ? Program::Stage::Kind::Affine
+                                                                        : Program::Stage::Kind::Curve;
+                    stage.op = chain[0];
+                    p.stages.push_back(std::move(stage));
+                    chain.clear();
+                    return;
+                }
+                stage.kind = Program::Stage::Kind::Channels;
+                stage.in = in;
+                stage.out = out;
+                stage.chain = std::move(chain);
+                chain.clear();
+                const bool root = in == Frame::Domain::Linear;
+                stage.limit = root ? ChainEngine::kTransferMaxRoot * ChainEngine::kTransferMaxRoot : ChainEngine::kTransferMaxEncoded;
+                stage.scale = ChainEngine::kTransferSamples / (root ? ChainEngine::kTransferMaxRoot : ChainEngine::kTransferMaxEncoded);
+                const float span = root ? ChainEngine::kTransferMaxRoot : ChainEngine::kTransferMaxEncoded;
+                const int fewer = ChainEngine::kTransferSamples / 8;
+                stage.negative_scale = fewer / span;
+                tabulate(stage, 1.0f, ChainEngine::kTransferSamples, stage.positive);
+                tabulate(stage, -1.0f, fewer, stage.negative);
+                p.stages.push_back(std::move(stage));
+            }
+
+            void runChannels(const Program::Stage &stage, cv::Mat &px)
+            {
+                const float *pos[3] = {stage.positive[0]->data(), stage.positive[1]->data(), stage.positive[2]->data()};
+                const float *neg[3] = {stage.negative[0]->data(), stage.negative[1]->data(), stage.negative[2]->data()};
+                const bool root = stage.in == Frame::Domain::Linear;
+                const float limit = stage.limit, scale = stage.scale, negative_scale = stage.negative_scale;
+                auto one = [&](float &value, int c)
+                {
+                    const float x = value;
+                    const float a = std::fabs(x);
+                    if (a < limit)
+                    {
+                        const float at = (root ? std::sqrt(a) : a) * (x < 0 ? negative_scale : scale);
+                        const int k = static_cast<int>(at);
+                        const float *t = x < 0 ? neg[c] : pos[c];
+                        value = t[k] + (t[k + 1] - t[k]) * (at - static_cast<float>(k));
+                    }
+                    else
+                        value = static_cast<float>(stage.exact(x, c));
+                };
+                for (int y = 0; y < px.rows; ++y)
+                {
+                    float *p = px.ptr<float>(y);
+                    const int n = px.cols * 3;
+                    int i = 0;
+#if defined(__ARM_NEON)
+                    // Twelve values (four pixels) at a time: where to read
+                    // and how far between two samples is worked out four
+                    // values at once; the reads themselves are one by one
+                    // (there is no gather). A block with a value below 0
+                    // or outside the tables goes the plain way.
+                    const float32x4_t vlimit = vdupq_n_f32(limit), vscale = vdupq_n_f32(scale), zero = vdupq_n_f32(0.0f);
+                    for (; i + 12 <= n; i += 12)
+                    {
+                        float32x4_t v[3] = {vld1q_f32(p + i), vld1q_f32(p + i + 4), vld1q_f32(p + i + 8)};
+                        uint32x4_t ok = vandq_u32(vandq_u32(vcgeq_f32(v[0], zero), vcltq_f32(v[0], vlimit)),
+                                                  vandq_u32(vandq_u32(vcgeq_f32(v[1], zero), vcltq_f32(v[1], vlimit)),
+                                                            vandq_u32(vcgeq_f32(v[2], zero), vcltq_f32(v[2], vlimit))));
+                        if (vminvq_u32(ok) == 0)
+                        {
+                            for (int j = 0; j < 12; ++j)
+                                one(p[i + j], j % 3);
+                            continue;
+                        }
+                        for (int b = 0; b < 3; ++b)
+                        {
+                            const float32x4_t at = vmulq_f32(root ? vsqrtq_f32(v[b]) : v[b], vscale);
+                            const int32x4_t k = vcvtq_s32_f32(at);
+                            const float32x4_t f = vsubq_f32(at, vcvtq_f32_s32(k));
+                            int32_t ks[4];
+                            vst1q_s32(ks, k);
+                            float lo[4], hi[4];
+                            for (int j = 0; j < 4; ++j)
+                            {
+                                const float *t = pos[(b * 4 + j) % 3];
+                                lo[j] = t[ks[j]];
+                                hi[j] = t[ks[j] + 1];
+                            }
+                            const float32x4_t l = vld1q_f32(lo);
+                            vst1q_f32(p + i + b * 4, vmlaq_f32(l, vsubq_f32(vld1q_f32(hi), l), f));
+                        }
+                    }
+#endif
+                    for (; i < n; ++i)
+                        one(p[i], i % 3);
+                }
+            }
+        }
+
+        namespace
+        {
+            std::shared_ptr<const Program> programTo(const std::vector<Op> &ops, Frame::Domain entering, const Frame::Domain *wanted);
+        }
+
+        std::shared_ptr<const Program> program(const std::vector<Op> &ops, Frame::Domain entering)
+        {
+            return programTo(ops, entering, nullptr);
+        }
+
+        std::shared_ptr<const Program> program(const std::vector<Op> &ops, Frame::Domain entering, Frame::Domain leaving)
+        {
+            return programTo(ops, entering, &leaving);
+        }
+
+        namespace
+        {
+        std::shared_ptr<const Program> programTo(const std::vector<Op> &ops, Frame::Domain entering, const Frame::Domain *wanted)
+        {
+            auto p = std::make_shared<Program>();
+            p->ops = ops;
+            p->entering = entering;
+            p->fused = g_passes.group && g_passes.fuse;
+            if (!p->fused)
+            {
+                p->leaving = wanted ? *wanted
+                                    : ops.empty() ? entering : (g_passes.group ? ops.back().domain() : Frame::Domain::Linear);
+                return p;
+            }
+            Frame::Domain at = entering; // the domain of the pixels before the pending chain
+            std::vector<Op> chain;
+            // A gain a channel (a diagonal matrix) is a function of one
+            // channel's value too, so it joins the chain.
+            auto isGain = [](const Op &op)
+            {
+                if (op.kind != Op::Kind::Matrix)
+                    return false;
+                for (int i = 0; i < 3; ++i)
+                {
+                    if (op.o[i] != 0)
+                        return false;
+                    for (int j = 0; j < 3; ++j)
+                        if (i != j && op.m[i][j] != 0)
+                            return false;
+                }
+                return true;
+            };
+            for (const Op &op : ops)
+            {
+                if (op.kind == Op::Kind::EncAffine || op.kind == Op::Kind::EncCurve || isGain(op))
+                {
+                    chain.push_back(op);
+                    continue;
+                }
+                const Frame::Domain wants = op.domain();
+                if (!chain.empty())
+                {
+                    flush(*p, chain, at, wants);
+                    at = wants;
+                }
+                if (at != wants)
+                {
+                    Program::Stage convert;
+                    convert.kind = Program::Stage::Kind::Convert;
+                    convert.to = wants;
+                    p->stages.push_back(std::move(convert));
+                    at = wants;
+                }
+                Program::Stage stage;
+                stage.kind = op.kind == Op::Kind::Matrix ? Program::Stage::Kind::Matrix : Program::Stage::Kind::Kernel;
+                stage.op = op;
+                p->stages.push_back(std::move(stage));
+            }
+            if (!chain.empty())
+            {
+                // A run leaves its values where its last op has them,
+                // unless its caller says where it wants them. Gains alone
+                // on a picture that came encoded hand it back encoded:
+                // one table read, and whoever follows (the pack to the
+                // screen, a tool on encoded values) has what it reads.
+                bool gains_only = true;
+                for (const Op &o : chain)
+                    gains_only = gains_only && o.kind == Op::Kind::Matrix;
+                const Frame::Domain end = wanted ? *wanted : (gains_only && at == Frame::Domain::Encoded) ? Frame::Domain::Encoded
+                                                                                                            : chain.back().domain();
+                flush(*p, chain, at, end);
+                at = end;
+            }
+            if (wanted && at != *wanted)
+            {
+                Program::Stage convert;
+                convert.kind = Program::Stage::Kind::Convert;
+                convert.to = *wanted;
+                p->stages.push_back(std::move(convert));
+                at = *wanted;
+            }
+            p->leaving = at;
+            return p;
+        }
+        }
+
+        Frame::Domain leaving(const Program &program) { return program.leaving; }
+
+        void execute(const Program &program, cv::Mat &pixels)
+        {
+            CV_Assert(pixels.empty() || pixels.type() == CV_32FC3);
+            if (!program.fused)
+            {
+                Frame::Domain domain = program.entering;
+                executeUnfused(program.ops, pixels, domain);
+                if (domain != program.leaving)
+                    to(pixels, domain, program.leaving);
+                return;
+            }
+            for (const Program::Stage &stage : program.stages)
+            {
+                switch (stage.kind)
+                {
+                case Program::Stage::Kind::Matrix:
+                    runMatrix(stage.op, pixels);
+                    break;
+                case Program::Stage::Kind::Affine:
+                    runAffine(stage.op, pixels);
+                    break;
+                case Program::Stage::Kind::Curve:
+                    runCurve(stage.op, pixels);
+                    break;
+                case Program::Stage::Kind::Convert:
+                    if (stage.to == Frame::Domain::Encoded)
+                        ChainEngine::toEncoded(pixels);
+                    else
+                        ChainEngine::toLinear(pixels);
+                    break;
+                case Program::Stage::Kind::Channels:
+                    runChannels(stage, pixels);
+                    break;
+                case Program::Stage::Kind::Kernel:
+                {
+                    const uchar *home = pixels.data;
+                    cv::Mat part = pixels;
+                    stage.op.kernel(part);
+                    if (part.data != home)
+                        part.copyTo(pixels);
+                    break;
+                }
+                }
+            }
+        }
+
         Passes &passesForTests() { return g_passes; }
 
         void optimise(std::vector<Op> &ops)
@@ -445,6 +841,18 @@ namespace MediaDedup::Adjustments
         void execute(const std::vector<Op> &ops, cv::Mat &pixels, Frame::Domain &domain)
         {
             CV_Assert(pixels.empty() || pixels.type() == CV_32FC3);
+            if (g_passes.group && g_passes.fuse)
+            {
+                const auto p = program(ops, domain);
+                execute(*p, pixels);
+                domain = p->leaving;
+                return;
+            }
+            executeUnfused(ops, pixels, domain);
+        }
+
+        void executeUnfused(const std::vector<Op> &ops, cv::Mat &pixels, Frame::Domain &domain)
+        {
             for (const Op &op : ops)
             {
                 to(pixels, domain, op.domain());
@@ -489,7 +897,8 @@ namespace MediaDedup::Adjustments
             const size_t row_bytes = static_cast<size_t>(frame.pixels.cols) * frame.pixels.elemSize();
             const int strip = std::max(4, static_cast<int>((512 * 1024) / std::max<size_t>(1, row_bytes)));
             const int strips = (rows + strip - 1) / strip;
-            const Frame::Domain entering = frame.domain;
+            // Worked out once, read by every strip.
+            const auto compiled = program(ops, frame.domain);
             cv::Mat &pixels = frame.pixels;
             cv::parallel_for_(cv::Range(0, strips), [&](const cv::Range &range)
             {
@@ -497,12 +906,11 @@ namespace MediaDedup::Adjustments
                 {
                     const int y0 = s * strip, y1 = std::min(rows, y0 + strip);
                     cv::Mat part = pixels.rowRange(y0, y1);
-                    Frame::Domain domain = entering;
-                    execute(ops, part, domain);
+                    execute(*compiled, part);
                 }
             });
             // Every strip went through the same ops, so one answer.
-            frame.domain = g_passes.group ? ops.back().domain() : Frame::Domain::Linear;
+            frame.domain = compiled->leaving;
         }
 
         std::string key(const std::vector<Op> &ops)

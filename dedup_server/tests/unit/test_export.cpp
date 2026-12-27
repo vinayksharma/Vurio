@@ -21,6 +21,7 @@
 #include "adjustments/chain_engine.hpp"
 #include "adjustments/export_models.hpp"
 #include "adjustments/export_renderer.hpp"
+#include "adjustments/preview_session.hpp"
 #include "adjustments/tool_registry.hpp"
 #include "filesmanager/file_scanner.hpp"
 
@@ -777,6 +778,49 @@ TEST_F(ExportTest, AiFinishingRefusesBadRequestsAndRunsWhenTheModelsArePresent)
 }
 
 // PIPE-OPT-1, step 1: an export says where its time went.
+TEST_F(ExportTest, AnExportIsThePreviewAtTheSameSize)
+{
+    // PIPE-COMPILE-1 §12: one compiled chain for both, so an export and
+    // the preview of the same edit at the same size are the same picture,
+    // to within one level of 255 (rounding).
+    const int w = 400, h = 300;
+    cv::Mat picture(h, w, CV_8UC3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            picture.at<cv::Vec3b>(y, x) = cv::Vec3b(static_cast<uchar>(255 * x / (w - 1)), static_cast<uchar>(255 * y / (h - 1)),
+                                                    static_cast<uchar>(255 - 255 * x / (w - 1)));
+    const std::string source = (base_ / "lib" / "ramp.png").string();
+    ASSERT_TRUE(cv::imwrite(source, picture));
+
+    const char *json = R"({"format":"vurio-adjustments","version":2,"chain":[
+        {"id":"a","tool":"exposure","version":1,"params":{"ev":0.6}},
+        {"id":"b","tool":"bright_contrast","version":1,"params":{"contrast":0.25,"brightness":-0.05}},
+        {"id":"c","tool":"saturation","version":1,"params":{"amount":0.3}},
+        {"id":"d","tool":"gamma","version":1,"params":{"gamma":1.2}},
+        {"id":"e","tool":"vignette","version":1,"params":{"amount":0.5}}]})";
+    AdjustmentDocument doc;
+    std::string error;
+    ASSERT_TRUE(AdjustmentDocument::parse(json, doc, error)) << error;
+    RenderPlan plan;
+    ASSERT_TRUE(doc.compile(ToolRegistry::instance(), plan, error)) << error;
+
+    ExportRequest r = request("png");
+    r.file_path = source;
+    ExportResult out = Exporter::instance().run(r, plan);
+    ASSERT_EQ(out.outcome, ExportResult::Outcome::Ok) << out.error;
+    const cv::Mat exported = cv::imread(out.written_path, cv::IMREAD_COLOR);
+    ASSERT_EQ(exported.size(), picture.size());
+
+    PreviewSession session(source, picture, Size{double(w), double(h)}, 64ull * 1024 * 1024);
+    PreviewResult preview;
+    ASSERT_TRUE(session.render(plan, w, 90, preview, error, RenderPlan::RenderOptions(), true)) << error;
+    ASSERT_EQ(preview.bgrx8.size(), picture.size());
+    cv::Mat shown;
+    cv::cvtColor(preview.bgrx8, shown, cv::COLOR_BGRA2BGR);
+    EXPECT_GT(cv::norm(shown, picture, cv::NORM_INF), 20) << "the chain did nothing: not much of a comparison";
+    EXPECT_LE(cv::norm(shown, exported, cv::NORM_INF), 1);
+}
+
 TEST_F(ExportTest, AnExportIsTimedStageByStage)
 {
     RenderPlan plan = monochromePlan();

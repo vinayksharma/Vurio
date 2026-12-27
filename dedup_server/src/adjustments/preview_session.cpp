@@ -312,9 +312,7 @@ namespace MediaDedup::Adjustments
         {
             // Four bytes a pixel: what the client's screen takes as it is.
             StageTimer timer(timings.get(), "pack");
-            cv::Mat bgr8 = ChainEngine::toBgr8(frame);
-            if (!bgr8.empty())
-                cv::cvtColor(bgr8, out.bgrx8, cv::COLOR_BGR2BGRA);
+            out.bgrx8 = ChainEngine::toBgrx8(frame);
         }
         else
         {

@@ -87,6 +87,23 @@ namespace MediaDedup::Adjustments
         // The same over a frame, strip by strip on every core.
         void run(const std::vector<Op> &ops, Frame &frame);
 
+        // §5, pass 3 carried to its end: what `execute` does with a list
+        // of ops, worked out once. Between two matrices, "to encoded,
+        // the affines and curves, back to linear" is one function of one
+        // channel's value, so it is tabulated once and read once a value
+        // (over the root of a linear value, as E itself is) where it was
+        // two transfer functions and the ops between them. Outside the
+        // tables' range the exact functions are used.
+        struct Program;
+        std::shared_ptr<const Program> program(const std::vector<Op> &ops, Frame::Domain entering);
+        // The same, ending in the domain asked for (a lane is merged on
+        // linear values: its closing "back to linear" is folded in too).
+        std::shared_ptr<const Program> program(const std::vector<Op> &ops, Frame::Domain entering, Frame::Domain leaving);
+        // In place on a strip that is in the program's entering domain;
+        // what comes out is in `leaving(program)`.
+        void execute(const Program &program, cv::Mat &pixels);
+        Frame::Domain leaving(const Program &program);
+
         // §6: what the ops do, as text to hash. Doubles are rounded to 12
         // significant digits, so "0.0" and "0" and a default left out are
         // one key. Empty for no ops.
@@ -102,6 +119,7 @@ namespace MediaDedup::Adjustments
             bool identity = true;
             bool merge = true;
             bool group = true;
+            bool fuse = true; // the per-channel tables of `Program`
         };
         Passes &passesForTests();
     }
