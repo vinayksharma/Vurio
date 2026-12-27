@@ -318,6 +318,15 @@ TEST_F(RecipeStoreTest, ExportImportRoundTripConflictsAndDedup)
         EXPECT_FALSE(checked.outcomes[1].message.empty());
         EXPECT_EQ(checked.outcomes[2].outcome, "error");
         EXPECT_EQ(checked.imported, 0);
+        // A refusal names the node by the id its author gave it.
+        json graph = {{"format", "vurio-pipeline"}, {"version", 1}, {"environment", "vurio.pipeline.v1"}};
+        graph["pipelines"] = json::array({{{"name", "Turned"},
+                                           {"nodes", json::parse(R"([{"id":"my_turn","tool":"exposure","params":{"version":1,"ev":50}}])")},
+                                           {"edges", json::parse(R"([{"from":"in","to":"my_turn"},{"from":"my_turn","to":"out"}])")}}});
+        auto named = store.importJson(graph.dump(), RecipeStore::ConflictPolicy::KeepBoth, true);
+        ASSERT_EQ(named.outcomes.size(), 1u);
+        EXPECT_EQ(named.outcomes[0].outcome, "error");
+        EXPECT_NE(named.outcomes[0].message.find("my_turn"), std::string::npos) << named.outcomes[0].message;
         EXPECT_EQ(store.list().size(), before);
     }
 

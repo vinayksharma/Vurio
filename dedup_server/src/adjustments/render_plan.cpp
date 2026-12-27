@@ -234,7 +234,7 @@ namespace MediaDedup::Adjustments
                             if (!step.isSplit() && step.tool->category() == ToolCategory::Geometry)
                             {
                                 error = "node=" + step.id + " " + step.tool->id() +
-                                        ": a geometry tool cannot live in a lane, the lane must keep its canvas (docs §3.2)";
+                                        ": a geometry tool cannot live in a lane, the lane must keep its canvas";
                                 return false;
                             }
                         if (!l.steps->validate(input, error, depth + 1))
@@ -246,7 +246,7 @@ namespace MediaDedup::Adjustments
             if (n.tool->category() == ToolCategory::Geometry &&
                 (n.blend != "normal" || std::fabs(n.strength - 1.0) > 1e-9))
             {
-                error = nodeTag(n) + n.tool->id() + ": a geometry node takes no blend or strength (docs §3.2)";
+                error = nodeTag(n) + n.tool->id() + ": a geometry node takes no blend or strength";
                 return false;
             }
             if (!isBlendMode(n.blend))
@@ -256,7 +256,7 @@ namespace MediaDedup::Adjustments
             }
             if (n.tool->category() == ToolCategory::Raster && n.blend != "normal")
             {
-                error = nodeTag(n) + n.tool->id() + ": a raster node takes a strength but no blend mode (docs §3.2)";
+                error = nodeTag(n) + n.tool->id() + ": a raster node takes a strength but no blend mode";
                 return false;
             }
             if (n.strength < 0.0 || n.strength > 1.0)
@@ -287,7 +287,7 @@ namespace MediaDedup::Adjustments
                         }
                     if (!next_geometry || next_geometry->tool->id() != CropTool::kId)
                     {
-                        error = nodeTag(n) + "rotate: a straighten angle requires a following crop (docs §3.3)";
+                        error = nodeTag(n) + "rotate: a straighten angle requires a following crop";
                         return false;
                     }
                     const auto &crop = static_cast<const CropState &>(*next_geometry->state);

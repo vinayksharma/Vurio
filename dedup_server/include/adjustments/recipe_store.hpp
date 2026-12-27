@@ -43,6 +43,9 @@ namespace MediaDedup::Adjustments
             std::string name;
             std::string description;
             nlohmann::json chain; // null when `error` is set
+            // A pipeline file's chain with the ids its author wrote, so a
+            // refusal can name a node by them; null for other sources.
+            nlohmann::json written;
             std::string error;
         };
         // The recipes of a parsed file. False with `error` when the file is

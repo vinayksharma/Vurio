@@ -852,7 +852,10 @@ namespace MediaDedup::Adjustments
                 if (PipelineRequirements::satisfied(item.contains("requires") ? item["requires"] : nlohmann::json(),
                                                     nullptr, entry.error) &&
                     PipelineGraph::toChain(item, entry.chain, entry.error))
+                {
+                    entry.written = entry.chain; // with the author's ids
                     stripIds(entry.chain);
+                }
             }
             else if (!item.contains("chain") || !item["chain"].is_array())
                 entry.error = "entry has no chain";
@@ -863,6 +866,13 @@ namespace MediaDedup::Adjustments
                 Drivers::inlineParameters(entry.chain,
                                           item.contains(Drivers::kParameters) ? item[Drivers::kParameters] : nlohmann::json(),
                                           entry.error);
+            if (entry.error.empty() && entry.written.is_array())
+            {
+                std::string ignored;
+                Drivers::inlineParameters(entry.written,
+                                          item.contains(Drivers::kParameters) ? item[Drivers::kParameters] : nlohmann::json(),
+                                          ignored);
+            }
             // And what it uses, listed or not: an unknown tool would
             // otherwise be kept and do nothing (SPEC-3).
             if (entry.error.empty())
@@ -921,7 +931,15 @@ namespace MediaDedup::Adjustments
                 continue;
             }
             nlohmann::json ready = prepared(entry.chain, true);
-            Validation v = validate(ready.dump());
+            // Checked first as written, so a refusal names the node by the
+            // id its author gave it, not by the one it is stored under
+            // (API-FIX-1).
+            Validation v;
+            v.ok = true;
+            if (entry.written.is_array())
+                v = validate(entry.written.dump());
+            if (v.ok)
+                v = validate(ready.dump());
             if (v.ok)
                 v.ok = Drivers::validateParameters(ready, v.error) && Conditions::validateParameters(ready, v.error) &&
                        RecipeCalls::validate(ready, o.name, v.error);
