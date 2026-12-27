@@ -5,6 +5,7 @@
 #include "config/unified_observable_config.hpp"
 #include "core/media_generation_failures.hpp"
 #include "core/media_ready_bus.hpp"
+#include "database/audit_ops.hpp"
 #include "database/database_manager.hpp"
 #include "database/scanned_files_ops.hpp"
 #include "database/thumbnail_cache_ops.hpp"
@@ -630,7 +631,7 @@ namespace MediaDedup::Adjustments
             return result;
         }
         doc.appendHistoryStep(step_label, historyMaxEntries());
-        return commitDocument(file_path, doc, plan, *scanned, base);
+        return commitDocument(file_path, doc, plan, *scanned, base, {{"step", step_label}});
     }
 
     AdjustmentStore::CommitResult AdjustmentStore::stepHistory(const std::string &file_path, int delta,
@@ -678,6 +679,10 @@ namespace MediaDedup::Adjustments
             result.error = "no history step " + std::to_string(target);
             return result;
         }
+        // The trail names the step the photograph went back (or forward) to.
+        nlohmann::json how = {{"history", target}};
+        if (auto steps = doc.historySteps(); target >= 0 && target < static_cast<int>(steps.size()))
+            how["step"] = steps[static_cast<size_t>(target)].first;
         RenderPlan plan;
         if (!doc.compile(ToolRegistry::instance(), plan, error))
         {
@@ -693,7 +698,7 @@ namespace MediaDedup::Adjustments
             result.error = error;
             return result;
         }
-        return commitDocument(file_path, doc, plan, *scanned, base);
+        return commitDocument(file_path, doc, plan, *scanned, base, how);
     }
 
     AdjustmentStore::CommitResult AdjustmentStore::snapshotHistory(const std::string &file_path, const std::string &action,
@@ -779,6 +784,7 @@ namespace MediaDedup::Adjustments
                 return result;
             }
             doc.appendHistoryStep("Restore snapshot " + restored, historyMaxEntries());
+            trimmed = restored;
         }
         else
         {
@@ -801,12 +807,12 @@ namespace MediaDedup::Adjustments
             result.error = error;
             return result;
         }
-        return commitDocument(file_path, doc, plan, *scanned, base);
+        return commitDocument(file_path, doc, plan, *scanned, base, {{"snapshot", action}, {"name", trimmed}});
     }
 
     AdjustmentStore::CommitResult AdjustmentStore::commitDocument(const std::string &file_path, AdjustmentDocument &doc,
                                                                   const RenderPlan &plan, const ScannedFileRow &scanned,
-                                                                  const DisplayDims &base)
+                                                                  const DisplayDims &base, nlohmann::json how)
     {
         CommitResult result;
         std::shared_ptr<DatabaseManager> db;
@@ -829,6 +835,8 @@ namespace MediaDedup::Adjustments
         {
             dropEntry(file_path, base);
             log().information("Adjustments removed for %s", file_path);
+            how["removed"] = true;
+            AuditOps::record(*db, Audit::kEdit, file_path, how.dump(), scanned.id);
             result.outcome = Outcome::Ok;
             result.render_revision = 0;
             result.display_dims = base;
@@ -855,6 +863,10 @@ namespace MediaDedup::Adjustments
                           file_path, row.render_revision, dims.width, dims.height, static_cast<int>(plan.size()),
                           doc.historyIndex() + 1, doc.historyCount(), row.sidecar_path,
                           std::string(row.sidecar_mtime == 0 ? " (spooled)" : ""));
+
+        how["revision"] = row.render_revision;
+        how["nodes"] = static_cast<int>(plan.size());
+        AuditOps::record(*db, Audit::kEdit, file_path, how.dump(), scanned.id);
 
         result.outcome = Outcome::Ok;
         result.render_revision = row.render_revision;

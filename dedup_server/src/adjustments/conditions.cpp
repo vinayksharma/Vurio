@@ -2,6 +2,7 @@
 
 #include "adjustments/condition.hpp"
 #include "adjustments/drivers.hpp"
+#include "adjustments/picture_facts.hpp"
 #include "adjustments/pipeline_requirements.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -123,14 +124,52 @@ namespace MediaDedup::Adjustments::Conditions
             }
         }
 
+        // CAP-1a: puts the costly values among `wanted` ("scene.sharpness",
+        // "content.sky") that the photograph has into `values`.
+        void fill(nlohmann::json &values, const std::string &file_path, const std::vector<std::string> &wanted)
+        {
+            for (const auto &[path, value] : FactService::instance().forFile(file_path, wanted))
+            {
+                const auto dot = path.find('.');
+                nlohmann::json &variable = values[path.substr(0, dot)];
+                if (!variable.is_object())
+                    variable = nlohmann::json::object();
+                variable[path.substr(dot + 1)] = value;
+            }
+        }
+
+        // CAP-1a: `bindings` as a condition is answered with. What
+        // bindingsFor gave names its photograph; the costly values the
+        // chain's conditions read are measured now and put in, and the
+        // name is taken out.
+        nlohmann::json prepared(const nlohmann::json &bindings, const nlohmann::json &chain)
+        {
+            nlohmann::json values = bindings.is_object() ? bindings : nlohmann::json::object();
+            if (!values.contains(kFile))
+                return values;
+            const std::string file_path = values[kFile].is_string() ? values[kFile].get<std::string>() : std::string();
+            values.erase(kFile);
+            std::vector<std::string> wanted;
+            walk(chain, [&](const nlohmann::json &item, const char *) {
+                if (item.contains(kKey) && item[kKey].is_string())
+                    for (const auto &path : PipelineRequirements::fieldsRead(item[kKey].get<std::string>()))
+                        if (PictureFacts::isCostly(path) && std::find(wanted.begin(), wanted.end(), path) == wanted.end())
+                            wanted.push_back(path);
+                return true;
+            });
+            fill(values, file_path, wanted);
+            return values;
+        }
+
         // CAP-1b: calls `visit(node, values)` for each top-level node, where
         // `values` is `bindings` with `params` set to the knobs of the
         // node's applied recipe. `only`: the nodes of that group alone.
         template <typename Visit>
-        void eachScope(nlohmann::json &chain, const nlohmann::json &bindings, const std::string *only, Visit &&visit)
+        void eachScope(nlohmann::json &chain, const nlohmann::json &given, const std::string *only, Visit &&visit)
         {
             if (!chain.is_array())
                 return;
+            const nlohmann::json bindings = prepared(given, chain);
             std::map<std::string, nlohmann::json> scopes;
             for (auto &node : chain)
             {
@@ -284,15 +323,38 @@ namespace MediaDedup::Adjustments::Conditions
         return nlohmann::json{{"source", source}, {"scene", scene}, {"content", content}};
     }
 
+    namespace
+    {
+        // What costs little: the library's columns and the scene signals.
+        nlohmann::json cheapValuesFor(const std::string &file_path)
+        {
+            SourceLookup lookup;
+            {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                lookup = g_lookup;
+            }
+            nlohmann::json facts = lookup ? lookup(file_path) : nlohmann::json::object();
+            return bindings(SignalService::instance().forFile(file_path), facts);
+        }
+    }
+
     nlohmann::json bindingsFor(const std::string &file_path)
     {
-        SourceLookup lookup;
-        {
-            std::lock_guard<std::mutex> lock(g_mutex);
-            lookup = g_lookup;
-        }
-        nlohmann::json facts = lookup ? lookup(file_path) : nlohmann::json::object();
-        return bindings(SignalService::instance().forFile(file_path), facts);
+        nlohmann::json values = cheapValuesFor(file_path);
+        values[kFile] = file_path;
+        return values;
+    }
+
+    nlohmann::json valuesFor(const std::string &file_path, const std::vector<std::string> &costly)
+    {
+        nlohmann::json values = cheapValuesFor(file_path);
+        fill(values, file_path, costly);
+        return values;
+    }
+
+    nlohmann::json valuesFor(const std::string &file_path)
+    {
+        return valuesFor(file_path, PictureFacts::paths());
     }
 
     namespace

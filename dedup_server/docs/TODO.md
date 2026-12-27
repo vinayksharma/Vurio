@@ -201,7 +201,7 @@ what to look at), merges, and 6 and 14 become free.
 | 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
 | 1 | `run/verify-built` | merged | #107 | Merged 2026-12-27 by the owner's interactive session, which has the screen. Every check in the row passed in the trial app on copies of real photographs; the checklist and what each showed are in #107. Five faults found and fixed, one commit each: the trial's export folder, VU not showing a dropped photo, a damaged catalogue database taking the server down, ⌘A in a text field selecting the strip, and `source.iso` and the other camera facts never reaching a condition. Not run: "Only if" on a branch. Rows 2, 3 and 6 are free to start. |
 | 2 | `eject-fold-manual` | merged | #110 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 959 unit tests pass, the app builds. App check in the trial app on copies of real photographs, all seven steps of #110: three ejects folded by the slim control; a fourth beside the tile; the unfold button on the tile (tile stays red under it); fold and unfold capsules in the viewer; VU showing the viewer's fold with no reload; the delay at 0 with its message; folding off (fold by hand works, unfold stays); nothing during a search. Not seen: the selection jump when a fold hides the photo in view (unit tests only). Row 3 is free to start. |
-| 3 | `audit-trail` | parked | #114 | Parked 2026-12-27 at its app check: the session was started by the hourly job and has no screen (see "Needs the owner"). Built: the rest of AUDIT-1 but the actor's identity. Category ejects (errored, ignored), their undo and the purge; exports; edits (a step, undo and redo, snapshots, an applied recipe, Auto) and a changed edits folder; photographs added, locations added, removed and moved, a missing file located, recipes saved, changed, archived, deleted and imported, all in the catalogue's own trail; a catalogue created, switched to, made the default, renamed, moved, deleted and located in a second trail in the app database, which outlives the catalogue. `AdvancedSettingsService.ListAuditEvents` reads either trail a page at a time; Settings › Audit Trail lists it. 982 unit tests pass (5 new), the app builds, 133 of its 134 tests pass (`printServerStatus` needs a server). Tried on a trial server (catalogue `audit`, 18 copied photographs) through the server's calls: every kind of row but the errored and ignored ejects, a location moved and a file located (unit tests only: no file of the trial set errors). Two faults found there and fixed: the trail's times came in two forms, and the app on this Mac showed as a run of zero bytes. App check to do, from a session where `scripts/trial.sh locked` exits 0: the steps are in #114; then merge, or fix what is seen. Worktree `../vurio-worktrees/audit-trail` (server and app built). Row 6 waits for this row; rows 11 and 13 do not. |
+| 3 | `audit-trail` | merged | #114 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 982 unit tests pass, the app builds. App check in the trial app, all six steps of the pull request passed: Settings › Audit Trail opens and "Catalogues" shows the catalogue created; an eject, a restore, a rotation, its undo and an export give five rows, newest first, with local times and "this Mac"; the filter lists only the kinds present and narrows the list; a catalogue created, renamed and deleted shows its rows; with 125 rows "Show older" continues to the first event; in a narrow window paths shorten in the middle. Not run in the app: errored and ignored ejects, a location moved, a missing file located. Seen and left: no row for the switch back to the default after the open catalogue is deleted; a renamed catalogue lists its import folder again under the old path (on main too). |
 | 4 | `strip-fill-width` | merged | #108 | Merged 2026-12-27 by the owner's interactive session, which has the screen. No change to the app or the server: six tests that hold the rows to the list's width through a resize. App check in the trial app: the window dragged by its corner narrower (1027) and wider (1633) on VU, the sidebar hidden and shown, BINNED wide and narrow (1092); the cards reached the right edge each time, screenshots looked at. No fault seen. |
 | 5 | `offline-watcher` | merged | #106 | Merged 2026-12-27. Checked in the trial app: a disk image registered as a location, unmounted, mounted again under another name; the probe found 6 of 6, the prompt appeared, Relink moved the location. Fixed on the way: the app opened the event stream only when a picture had to wait. Not seen: a tile changing state when the drive goes (that path is the app's own, older, mount notification). |
 | 6 | `api-spec-services` | to do | | |
@@ -210,7 +210,7 @@ what to look at), merges, and 6 and 14 become free.
 | 8a | `pipe-compile` | merged | #109 | Merged 2026-12-27 by the owner's interactive session. §11 steps 1 to 8 built; 954 unit tests pass. Measured against §12: first of six colour steps dragged 4.6 ms a tick at 2560 (was 7.4), no benchmark chain more than 10 % slower, export and preview within one level, packaged recipes within 3.6 levels of the old engine on 119 photographs. Checked on the trial catalogue: each packaged recipe on ten photographs and five RAW files (server renders, contact sheets), then in the trial app on a RAW file: a three-lane split, each of the four recipes clicked on, a recipe knob dragged, an export with ⇧⌘E written to the trial's export folder. One fault found there and fixed: an export with lanes and a size limit failed. Not done: formulas for the spatial tools in `rendering.md`. |
 | 9 | `auto-tune` | merged | #111 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 967 unit tests pass, the app builds. App check in the trial app, all six steps of #111, on copies of the photographs it names: the lawn, Auto twice, the dark-room DNG, Auto after each of two recipes, a strip selection with two unopened RAF files, a black frame. Seen and left: Auto's messages are behind the viewer (the status bar); an Adobe RGB JPEG changes colour as soon as any chain renders it (noted under CATCHUP-6); VU kept three JPEGs under the import day after the viewer showed their capture days. The question about Auto and a look stays under "Needs the owner". Rows that waited for none of this are unchanged. |
 | 10 | `cap-language` | merged | #112 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 973 unit tests pass, the app builds. App check in the trial app on copies of real photographs: the example file and a file needing a later Vurio imported together (the result names each file, the refused one marked "newer" with its reason in full); "Finish by light" applied, its steps shown (the called recipe's two steps, one branch of three chosen, the vignette off at 0.5); the Look knob dragged to 0.9 and back to 0.2 (the vignette on and off, the saturation following); the dial mark on the saturation slider names the knob and offers "Stop following"; the condition editor shows `params.look > 0.5`, its answer, and lists `params.look` with its value. Not seen: the "Dark scene" branch (no dark photograph in the set), a file from a later minor version. Row 11 is free to start. |
-| 11 | `cap-conditions` | parked | #115 | Parked 2026-12-27 at its app check: the session was started by the hourly job and has no screen (see "Needs the owner"). Built: `scene.sharpness` (the width of the sharpest edges on a 2048 px decode), `content.sky`, `content.people`, `content.subject` (shares of the picture), measured only for a pipeline whose conditions read them and remembered. Thresholds tried on copies of the 120 exports photographs through a trial server, the values laid out as contact sheets and looked at: sky from 0.5 (85 read 0, 26 have sky), people from the prompt "a person" at 0.3 (13 of 120, all with a person; the people mask's model read a cow as 0.61 people and is not used), subject from Vision. A recipe conditioned on the values switched the right steps on the RAW and on a photograph with no sky. 980 unit tests pass (3 new), 12 conformance cases added (63), the app builds. Not built, as the row says: daylight or night, indoor or outdoor. To do with the screen: open the condition editor on a photograph in the trial app and see the four values listed with their numbers; apply a recipe with `content.sky > 0.02` to a photograph with sky and one without. |
+| 11 | `cap-conditions` | merged | #115 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 985 unit tests pass, the app builds. App check in the trial app: the condition editor lists `scene.sharpness`, `content.sky`, `content.people` and `content.subject` with numbers (zebras under an open sky: 1, 0.31, 0, 0.08; an indoor RAW with two people and a mural of a sky: 0.82, 0, 0.10, 0.06); a step with `content.sky > 0.02` reads "True for this photo" on the first and, applied from a saved recipe to the second, is switched off with "False for this photo, so the step is off" while the recipe's other step is on. Seen and left: a recipe whose only step is switched off leaves no row in the chain, so applying it looks as if nothing happened. Not built, as the row says: daylight or night, indoor or outdoor (owner). |
 | 12 | `local-tone` | merged | #113 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in (the generated schema regenerated to settle a conflict with row 10): 977 unit tests pass, the app builds. App check in the trial app on copies of real photographs: both tools are in the catalogue, their sliders work and the picture follows a drag. One fault found and fixed before the merge: Texture at +0.8 left a pale halo around dark hair against a sky; what it adds is now also divided by how much of the band there is around the pixel, the formula in `rendering.md`, the two Texture vectors and the unit test follow, and the halo was seen gone in the app. Row 13 is free to start. |
 | 13 | `lut-and-icc` | parked | #116 | Parked 2026-12-27 at its app check: the session was started by the hourly job and has no screen (see "Needs the owner"). Built: every export carries an sRGB ICC profile (built in code, no file shipped; JPEG, PNG, TIFF, HEIC, WebP, AVIF); a `lut` chain step (3D `.cube` tables of 2 to 65 points, trilinear, on encoded sRGB values); a LUT library in the app database (`ListLuts`, `AddLut`, `RemoveLut`), a step names its table by a hash of its contents; a pipeline file carries the tables its steps name (`luts`); in the app the step has a table menu with "Add .cube file…". 986 unit tests pass, the app builds, 128 of 129 app tests (the one needs a server). On the trial server: a 17-point table on a copy of an exports photograph, the export equal to an independent trilinear lookup within one level; file round trip with the table; a removed table leaves the picture alone. Open for the owner's session: the app check (the table menu, adding a file, the missing state, the look of an export in Preview). Not built: profiles read on the way in, wide working space, soft proofing, HDR, the calibration panel, tables in a photo's sidecar. |
 | 14 | `lens-corrections` | to do | | after 13 |
@@ -720,13 +720,43 @@ what to look at), merges, and 6 and 14 become free.
 
 - **AUDIT-1 — audit trail.** *First part built 2026-12-26; run in the
   trial app 2026-12-27 (an eject and a restore from VU, the viewer and a
-  fold tile each leave their row).* A table `audit_events` (event, file, path before, a JSON
+  fold tile each leave their row). The rest built 2026-12-27 (#114), but
+  the actor's identity; run in the trial app 2026-12-27 (the five rows of
+  an eject, a restore, a rotation, its undo and an export; the filter; a
+  catalogue created, renamed and deleted; "Show older" from 100 to all
+  125 rows; a narrow window). Seen there and left: a catalogue deleted
+  while open leaves no row for the switch back to the default; the
+  errored and ignored ejects, a location moved and a missing file located
+  were not run in the app. Seen and not part of the trail: a catalogue
+  renamed while open lists its own import folder a second time under the
+  old path in Settings › Catalogues (CAT-3's rename; also on main).* A table `audit_events` (event, file, path before, a JSON
   detail, who asked, when) that is only ever added to; `AuditOps` writes
-  it. Today it records each eject and each restore done through the
-  selected-photo calls, with the client's address as the actor. Still to
-  do: the category ejects (errored, ignored) and purge, other events
-  (delete, export, edits, catalogue changes), a real device or user
-  identity for the actor, and a place in the app to read the trail.
+  it. There are two trails. The catalogue's own, in its database:
+  `eject` and `restore` (with `detail.category` for the errored and
+  ignored ejects), `purge`, `export`, `edit` (a step, undo and redo, a
+  snapshot, an applied recipe, Auto; a commit that stores nothing leaves
+  no row), `edits.root`, `catalogue.add` (a drop, imported or linked),
+  `location.add`, `.remove`, `.move`, `file.relink`, `recipe.save`,
+  `.update`, `.archive`, `.delete`, `.import`. The app's, in the app
+  database, so that it outlives a catalogue: `catalogue.create`, `.open`
+  (a switch), `.default`, `.rename`, `.move`, `.delete`, `.locate`; a
+  change to the open catalogue is recorded when it is done after the
+  restart and still names who asked. The names are in
+  `include/database/audit_ops.hpp`; a request handler opens an
+  `Audit::ActorScope` and everything recorded on its thread carries that
+  actor. `AdvancedSettingsService.ListAuditEvents` reads either trail,
+  newest first, a page at a time, filtered by kind; Settings › Audit
+  Trail lists it (the words are made in the app, `AuditSection.swift`).
+  The actor is the client's address as the server sees it; over the
+  app's local socket that is a run of escaped zero bytes, which the list
+  shows as "this Mac". Still to do: a real device or user identity for
+  the actor (owner). Not recorded, by the agent's reading of "what was
+  done to the library": settings (export, eject fold, theme,
+  configuration), people and face groups, resets and cache clearing,
+  pausing, a fold or unfold (moves no file), and what the server does on
+  its own (scans, sidecars it imports). An edit row is written for every
+  commit of a chain, so a long editing session adds many rows; nothing
+  trims the trail.
 - **EJECT-FOLD-1 — old ejects fold into one tile a day.** *Built
   2026-12-26; run in the trial app 2026-12-27 (the tile and its click, the
   viewer's restore button, the delay in Settings both ways, nothing folded
@@ -892,15 +922,26 @@ what to look at), merges, and 6 and 14 become free.
     - *File facts, built: `source.width`, `height`, `orientation`,
       `is_raw`, `capture_time` (a CEL timestamp on the camera's clock).
       Lens model was already there.*
-    - *Content facts: `content.faces` built (the face scan's count). Not
-      built: has sky, has people, subject area. The detectors' masks are
-      stretched to their own peak, so they cannot say "none"; needs the
-      unstretched response, a threshold tried on real photographs, and
-      computing only when a condition reads them.*
+    - *Content facts: `content.faces` built (the face scan's count).
+      Built 2026-12-27 (#115; run in the trial app the same day: the
+      condition editor lists the four values with their numbers; a
+      step with `content.sky > 0.02` is on for a photograph of zebras
+      under an open sky, 0.31, and off for an indoor RAW whose only sky
+      is painted on a wall, 0): `content.sky`, `content.people`, `content.subject`, each the
+      share of the picture it covers, 0 when looked for and not found.
+      Sky and people are the prompt model's own response to "the sky"
+      (counted from 0.5) and "a person" (from 0.3); the people mask's
+      model is not used, it marks an animal as readily as a person. The
+      subject is the platform's detector alone. Thresholds tried on
+      copies of the 120 exports photographs (`todo_pipeline_spec.md`
+      §4.1 has the numbers, §7 what was not tried).*
     - *Histogram facts, built: `scene.shadows`, `scene.contrast`,
-      `scene.colourfulness` (highlight clipping was already there). Not
-      built: a sharpness or blur estimate; it needs a decode of about
-      2000 px, not the 512 px the signals use.*
+      `scene.colourfulness` (highlight clipping was already there).
+      Built 2026-12-27 (same branch): `scene.sharpness`, the width of
+      the picture's sharpest edges on a 2048 px decode.*
+    - *The four values of 2026-12-27 cost a decode or a model run each,
+      so they are measured only for a pipeline whose conditions read
+      them, once per photograph, and remembered while the server runs.*
     - *Place and time facts, not built: daylight or night needs UTC and
       the capture time has no time zone; indoor or outdoor needs a
       classifier (the stored CLIP embedding could serve).*

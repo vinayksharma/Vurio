@@ -60,6 +60,11 @@ namespace MediaDedup::Adjustments::MaskDetectors
     // `platform` reports whether the registered backend produced the mask
     // (true) or the prompt-model fallback did (false).
     bool subject(const cv::Mat &base_bgr8, cv::Mat &out, std::string *error = nullptr, bool *platform = nullptr);
+    // CAP-1a: the registered backend's answer and nothing else. false when
+    // none is registered. A backend that finds no subject leaves `out` all
+    // zero: the prompt model always answers with something, so it cannot
+    // say "there is none" and is not asked here.
+    bool platformSubject(const cv::Mat &base_bgr8, cv::Mat &out);
 
     // CHAIN-5b: SAM refinement. A coarse coverage (CLIPSeg at 352 px, the
     // selfie model at 256 px) is turned into prompts — one per connected
