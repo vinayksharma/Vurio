@@ -3323,6 +3323,156 @@
         }
       }
     },
+    "tool_lens": {
+      "title": "Lens",
+      "description": "geometry tool; not allowed in a branch",
+      "type": "object",
+      "required": [
+        "tool"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "tool": {
+          "const": "lens"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1
+            },
+            "profile": {
+              "title": "Profile",
+              "type": "string",
+              "default": ""
+            },
+            "distortion": {
+              "title": "Distortion",
+              "type": "number",
+              "minimum": -1.0,
+              "maximum": 1.0,
+              "default": 0.0
+            },
+            "distortion_r3": {
+              "title": "Edge term",
+              "type": "number",
+              "minimum": -1.0,
+              "maximum": 1.0,
+              "default": 0.0
+            },
+            "distortion_r1": {
+              "title": "Linear term",
+              "type": "number",
+              "minimum": -1.0,
+              "maximum": 1.0,
+              "default": 0.0
+            },
+            "fill": {
+              "title": "Fill the frame",
+              "type": "boolean",
+              "default": true
+            },
+            "ca_red": {
+              "title": "Red",
+              "type": "number",
+              "minimum": -0.02,
+              "maximum": 0.02,
+              "default": 0.0
+            },
+            "ca_blue": {
+              "title": "Blue",
+              "type": "number",
+              "minimum": -0.02,
+              "maximum": 0.02,
+              "default": 0.0
+            },
+            "ca_red_edge": {
+              "title": "Red, edge",
+              "type": "number",
+              "minimum": -0.02,
+              "maximum": 0.02,
+              "default": 0.0
+            },
+            "ca_blue_edge": {
+              "title": "Blue, edge",
+              "type": "number",
+              "minimum": -0.02,
+              "maximum": 0.02,
+              "default": 0.0
+            },
+            "vignetting": {
+              "title": "Vignetting",
+              "type": "number",
+              "minimum": -4.0,
+              "maximum": 4.0,
+              "default": 0.0
+            },
+            "vignetting_r4": {
+              "title": "Mid term",
+              "type": "number",
+              "minimum": -8.0,
+              "maximum": 8.0,
+              "default": 0.0
+            },
+            "vignetting_r6": {
+              "title": "Corner term",
+              "type": "number",
+              "minimum": -8.0,
+              "maximum": 8.0,
+              "default": 0.0
+            }
+          },
+          "additionalProperties": false
+        },
+        "drivers": {
+          "type": "object",
+          "properties": {
+            "distortion": {
+              "$ref": "#/$defs/driver"
+            },
+            "distortion_r3": {
+              "$ref": "#/$defs/driver"
+            },
+            "distortion_r1": {
+              "$ref": "#/$defs/driver"
+            },
+            "ca_red": {
+              "$ref": "#/$defs/driver"
+            },
+            "ca_blue": {
+              "$ref": "#/$defs/driver"
+            },
+            "ca_red_edge": {
+              "$ref": "#/$defs/driver"
+            },
+            "ca_blue_edge": {
+              "$ref": "#/$defs/driver"
+            },
+            "vignetting": {
+              "$ref": "#/$defs/driver"
+            },
+            "vignetting_r4": {
+              "$ref": "#/$defs/driver"
+            },
+            "vignetting_r6": {
+              "$ref": "#/$defs/driver"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
     "tool_recipe": {
       "title": "Run a recipe",
       "description": "Runs the recipe of that name from the reader's library at this point, with its parameters at the given values (the rest at their defaults). Its geometry is left out.",
@@ -3540,6 +3690,9 @@
           },
           {
             "$ref": "#/$defs/tool_lut"
+          },
+          {
+            "$ref": "#/$defs/tool_lens"
           },
           {
             "$ref": "#/$defs/tool_recipe"
@@ -3795,6 +3948,9 @@
                   },
                   {
                     "$ref": "#/$defs/tool_lut"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_lens"
                   },
                   {
                     "$ref": "#/$defs/tool_recipe"

@@ -767,9 +767,9 @@ TEST(LensToolTest, TheFillScaleEndsAtTheBorder)
     cv::Point2d edge = LensTool::distort({0, 1.0 * k}, 0, -0.03, 0);
     EXPECT_NEAR(edge.y, 1.0, 1e-6) << "the middle of the long edge reads the base's edge";
     // A setting that folds the picture over stops where it would fold.
-    k = LensTool::fillScale(1.5, 1.0, 0, -0.5, 0);
-    EXPECT_GT(k, 0.5);
-    EXPECT_LT(k, 1.0);
+    // 1 − 3·0.2·r² = 0 at r = 1.291, which is k = 0.716 of the corner.
+    k = LensTool::fillScale(1.5, 1.0, 0, -0.2, 0);
+    EXPECT_NEAR(k, std::sqrt(1 / 0.6) / std::hypot(1.5, 1.0), 1e-6);
 }
 
 TEST(LensToolTest, DistortionMovesThePictureAboutItsCentre)

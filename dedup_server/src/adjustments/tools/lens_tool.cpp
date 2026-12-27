@@ -206,15 +206,27 @@ namespace MediaDedup::Adjustments
                     }
                 }
         });
+        // The edge is repeated for the filter's reach (black there would
+        // ring into the last rows); a place outside the picture is black.
+        auto blackOutside = [&](cv::Mat &plane, const cv::Mat &sx, const cv::Mat &sy) {
+            cv::Mat outside = (sx < -0.5f) | (sx > w - 0.5f) | (sy < -0.5f) | (sy > h - 0.5f);
+            plane.setTo(cv::Scalar::all(0), outside);
+        };
         cv::Mat out;
         if (!fringes)
-            cv::remap(io.pixels, out, mx[0], my[0], cv::INTER_LANCZOS4, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+        {
+            cv::remap(io.pixels, out, mx[0], my[0], cv::INTER_LANCZOS4, cv::BORDER_REPLICATE);
+            blackOutside(out, mx[0], my[0]);
+        }
         else
         {
             cv::Mat in[3], moved[3];
             cv::split(io.pixels, in);
             for (int p = 0; p < 3; ++p)
-                cv::remap(in[p], moved[p], mx[p], my[p], cv::INTER_LANCZOS4, cv::BORDER_CONSTANT, cv::Scalar(0));
+            {
+                cv::remap(in[p], moved[p], mx[p], my[p], cv::INTER_LANCZOS4, cv::BORDER_REPLICATE);
+                blackOutside(moved[p], mx[p], my[p]);
+            }
             cv::merge(moved, 3, out);
         }
         io.pixels = out;

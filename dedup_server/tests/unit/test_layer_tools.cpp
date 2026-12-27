@@ -144,7 +144,7 @@ TEST(BlendModeTest, MatApplyMatchesPixelFormula)
 TEST(LayerToolTest, RegistryServesTheCatalogueWithCategories)
 {
     const auto &tools = ToolRegistry::instance().tools();
-    ASSERT_EQ(tools.size(), 27u);
+    ASSERT_EQ(tools.size(), 28u);
     EXPECT_EQ(tools[0]->id(), "rotate");
     EXPECT_EQ(tools[2]->id(), "perspective");
     EXPECT_EQ(tools[3]->id(), "exposure");

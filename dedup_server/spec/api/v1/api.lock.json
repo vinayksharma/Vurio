@@ -75,6 +75,7 @@
       "SnapshotHistory": "SnapshotRequest -> AdjustmentDocumentResponse",
       "MaskStatus": "Empty -> MaskStatusResponse",
       "ClearMaskCache": "Empty -> MaskStatusResponse",
+      "LensProfile": "LensProfileRequest -> LensProfileResponse",
       "ExportRendered": "ExportRequest -> ExportResponse",
       "GetExportSettings": "ExportSettingsRequest -> ExportSettingsResponse",
       "SetExportSettings": "SetExportSettingsRequest -> ExportSettingsResponse"
@@ -881,6 +882,23 @@
     },
     "AdjustmentsFileRequest": {
       "1": "file_path: string"
+    },
+    "LensProfileRequest": {
+      "1": "file_path: string",
+      "2": "lens: string"
+    },
+    "LensProfileResponse": {
+      "1": "found: bool",
+      "2": "message: string",
+      "3": "camera: string",
+      "4": "lens: string",
+      "5": "params_json: string",
+      "6": "candidates: list of string",
+      "7": "focal_length: double",
+      "8": "aperture: double",
+      "9": "distortion: bool",
+      "10": "colour_fringes: bool",
+      "11": "vignetting: bool"
     },
     "AdjustmentDocumentResponse": {
       "1": "has_adjustments: bool",

@@ -34,8 +34,9 @@
 //   looked for upward from 0.5 in steps of 1/64, then by bisection; 33
 //   points on each side of the border are tried.
 //
-// One Lanczos-4 resampling (one per channel when there are fringes);
-// outside the frame is black. The canvas keeps its size. Identity when
+// One Lanczos-4 resampling (one per channel when there are fringes),
+// the frame's edge repeated for the filter's reach; a place more than
+// half a pixel outside the frame is black. The canvas keeps its size. Identity when
 // the ten numbers are 0. Put the step first: after a crop it still
 // corrects about the lens's centre, but what the crop removed cannot be
 // read back.
