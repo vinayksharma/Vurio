@@ -10,6 +10,7 @@
 #include <string>
 
 #include "adjustments/chain_engine.hpp"
+#include "adjustments/lut3d.hpp"
 #include "adjustments/compiled_ops.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/blend.hpp"
@@ -143,7 +144,7 @@ TEST(BlendModeTest, MatApplyMatchesPixelFormula)
 TEST(LayerToolTest, RegistryServesTheCatalogueWithCategories)
 {
     const auto &tools = ToolRegistry::instance().tools();
-    ASSERT_EQ(tools.size(), 26u);
+    ASSERT_EQ(tools.size(), 27u);
     EXPECT_EQ(tools[0]->id(), "rotate");
     EXPECT_EQ(tools[2]->id(), "perspective");
     EXPECT_EQ(tools[3]->id(), "exposure");
@@ -165,7 +166,7 @@ TEST(LayerToolTest, RegistryServesTheCatalogueWithCategories)
         ASSERT_NE(back, nullptr) << d.id << ": " << error;
         EXPECT_EQ(t->isIdentity(*back), !d.active_at_defaults) << d.id;
     }
-    EXPECT_EQ(layers, 17);
+    EXPECT_EQ(layers, 18); // CATCHUP-7 added the 3D LUT
     EXPECT_EQ(rasters, 6); // sharpen, denoise, clarity, dehaze, local_tone, texture
     // Monochrome is active at its defaults and identity only when switched off.
     const AdjustmentTool *mono = ToolRegistry::instance().find("monochrome");
@@ -1106,4 +1107,293 @@ TEST(TextureTest, ABandOfDetailIsRaisedOrSmoothedAndEdgesAreSpared)
     std::string error;
     EXPECT_TRUE(tool->isIdentity(*tool->parse(json{{"radius", 0.01}}, error)));
     EXPECT_EQ(tool->descriptor().domain, ToolDomain::Encoded);
+}
+
+// ---------------------------------------------------------------- 3D LUT
+// CATCHUP-7: the `.cube` reader, the lookup and the tool.
+
+namespace
+{
+    // A table made from a function of the grid point.
+    std::shared_ptr<Lut3D> tableOf(int n, const std::function<void(float r, float g, float b, float *out)> &f)
+    {
+        auto lut = std::make_shared<Lut3D>(Lut3D::identity(n));
+        for (size_t i = 0; i + 2 < lut->table.size(); i += 3)
+        {
+            float out[3];
+            f(lut->table[i], lut->table[i + 1], lut->table[i + 2], out);
+            std::copy(out, out + 3, lut->table.begin() + static_cast<std::ptrdiff_t>(i));
+        }
+        return lut;
+    }
+
+    struct CleanLibrary
+    {
+        CleanLibrary() { LutLibrary::instance().reset(); }
+        ~CleanLibrary() { LutLibrary::instance().reset(); }
+    };
+}
+
+TEST(LutTest, ACubeFileIsReadAsItIsWritten)
+{
+    const char *text = "# a look\n"
+                       "TITLE \"Warm fade\"\r\n"
+                       "LUT_3D_SIZE 2\n"
+                       "\n"
+                       "DOMAIN_MIN 0 0 0\n"
+                       "DOMAIN_MAX 1.0 1.0 1.0\n"
+                       "SOME_FUTURE_KEYWORD 7\n"
+                       "0.1 0.0 0.0\n"
+                       "1.0 0.0 0.05   \n"
+                       "0.1 1.0 0.0\n"
+                       "\t1.0 1.0 0.05\n"
+                       "0.1 0.0 0.9\n"
+                       "1.0 0.0 .95\n"
+                       "0.1 1.0 0.9\n"
+                       "1.0 1.0 9.5e-1\n";
+    std::string error;
+    const auto lut = Lut3D::parseCube(text, error);
+    ASSERT_NE(lut, nullptr) << error;
+    EXPECT_EQ(lut->size, 2);
+    EXPECT_EQ(lut->title, "Warm fade");
+    ASSERT_EQ(lut->table.size(), 24u);
+    // Red changes fastest: the second entry is red at its maximum.
+    EXPECT_FLOAT_EQ(lut->table[3], 1.0f);
+    EXPECT_FLOAT_EQ(lut->table[5], 0.05f);
+    EXPECT_FLOAT_EQ(lut->table[23], 0.95f);
+    EXPECT_FALSE(lut->isIdentity());
+    EXPECT_TRUE(Lut3D::identity(17).isIdentity());
+
+    // Written out and read back: the same numbers, so the same id. The
+    // title, the comments and the spacing do not count.
+    const auto again = Lut3D::parseCube(lut->toCube(), error);
+    ASSERT_NE(again, nullptr) << error;
+    EXPECT_EQ(again->table, lut->table);
+    EXPECT_EQ(again->id(), lut->id());
+    EXPECT_EQ(lut->id().size(), 64u);
+    EXPECT_NE(lut->id(), Lut3D::identity(2).id());
+    // A table with awkward numbers survives the text exactly.
+    const auto awkward = tableOf(5, [](float r, float g, float b, float *o) {
+        o[0] = r / 3.0f;
+        o[1] = std::sqrt(g) * 1.1f - 0.05f;
+        o[2] = b * b * b + 1e-7f;
+    });
+    const auto awkward_back = Lut3D::parseCube(awkward->toCube(), error);
+    ASSERT_NE(awkward_back, nullptr) << error;
+    EXPECT_EQ(awkward_back->table, awkward->table);
+    EXPECT_EQ(awkward_back->id(), awkward->id());
+    // A domain is part of the table.
+    Lut3D shifted = *lut;
+    shifted.domain_max[0] = 2.0f;
+    EXPECT_NE(shifted.id(), lut->id());
+    const auto shifted_back = Lut3D::parseCube(shifted.toCube(), error);
+    ASSERT_NE(shifted_back, nullptr) << error;
+    EXPECT_FLOAT_EQ(shifted_back->domain_max[0], 2.0f);
+    EXPECT_EQ(shifted_back->id(), shifted.id());
+    const auto ranged = Lut3D::parseCube("LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0.1 0.9\n" + Lut3D::identity(2).toCube().substr(14), error);
+    ASSERT_NE(ranged, nullptr) << error;
+    EXPECT_FLOAT_EQ(ranged->domain_min[2], 0.1f);
+    EXPECT_FLOAT_EQ(ranged->domain_max[1], 0.9f);
+}
+
+TEST(LutTest, AFileThatIsNotATableIsRefusedWithTheReason)
+{
+    const std::string eight = Lut3D::identity(2).toCube().substr(14); // the entries alone
+    const std::vector<std::pair<std::string, std::string>> bad = {
+        {"", "no LUT_3D_SIZE"},
+        {"hello\nworld\n", "no LUT_3D_SIZE"},
+        {"LUT_1D_SIZE 4\n0 0 0\n", "1D table"},
+        {"LUT_3D_SIZE 2\n" + eight.substr(0, eight.size() - 6), "7 entries"},
+        {"LUT_3D_SIZE 2\n" + eight + "1 1 1\n", "more entries"},
+        {"LUT_3D_SIZE 2\n0 0\n", "not three numbers"},
+        {"LUT_3D_SIZE 2\n0 0 0 0\n", "not three numbers"},
+        {"LUT_3D_SIZE 2\n0 0 1e999\n", "not three numbers"},
+        {"0 0 0\nLUT_3D_SIZE 2\n", "before LUT_3D_SIZE"},
+        {"LUT_3D_SIZE 1\n0 0 0\n", "size 1 is not read"},
+        {"LUT_3D_SIZE 128\n", "size 128 is not read"},
+        {"LUT_3D_SIZE 2.5\n", "not a whole number"},
+        {"LUT_3D_SIZE 2\nLUT_3D_SIZE 2\n" + eight, "given twice"},
+        {"LUT_3D_SIZE 2\nDOMAIN_MAX 0 1 1\n" + eight, "maximum is not above"},
+        {"LUT_3D_SIZE 2\nDOMAIN_MIN 0 0\n" + eight, "DOMAIN_MIN is not three numbers"},
+    };
+    for (const auto &[text, why] : bad)
+    {
+        std::string error;
+        EXPECT_EQ(Lut3D::parseCube(text, error), nullptr) << why;
+        EXPECT_NE(error.find(why), std::string::npos) << "'" << error << "' does not say '" << why << "'";
+        EXPECT_EQ(error.rfind("line ", 0), 0u) << error;
+    }
+    // The largest size read.
+    std::string error;
+    const auto big = Lut3D::parseCube(Lut3D::identity(Lut3D::kMaxSize).toCube(), error);
+    ASSERT_NE(big, nullptr) << error;
+    EXPECT_TRUE(big->isIdentity());
+}
+
+TEST(LutTest, TheLookupIsTrilinearAndClipsItsInputToTheDomain)
+{
+    // The identity returns what it is given, at any size.
+    for (int n : {2, 3, 17, 33})
+    {
+        const Lut3D id = Lut3D::identity(n);
+        for (const cv::Vec3f v : {cv::Vec3f(0, 0, 0), cv::Vec3f(1, 1, 1), cv::Vec3f(0.123f, 0.5f, 0.987f), cv::Vec3f(0.999f, 0.001f, 0.31f)})
+        {
+            float out[3];
+            id.lookup(v.val, out);
+            for (int c = 0; c < 3; ++c)
+                EXPECT_NEAR(out[c], v[c], 2e-6) << n;
+        }
+    }
+    // A table that is linear in each of r, g, b is reproduced exactly
+    // between its points: that is what trilinear means.
+    const auto f = [](float r, float g, float b, float *o) {
+        o[0] = 0.1f + 0.5f * r + 0.2f * g * b;
+        o[1] = g * (1.0f - r);
+        o[2] = 0.9f - 0.4f * b + 0.3f * r * g * b;
+    };
+    const auto lut = tableOf(2, f);
+    for (const cv::Vec3f v : {cv::Vec3f(0.25f, 0.5f, 0.75f), cv::Vec3f(0.9f, 0.1f, 0.4f), cv::Vec3f(0, 1, 0.5f)})
+    {
+        float out[3], want[3];
+        lut->lookup(v.val, out);
+        f(v[0], v[1], v[2], want);
+        for (int c = 0; c < 3; ++c)
+            EXPECT_NEAR(out[c], want[c], 1e-6);
+    }
+    // Between the points of a finer table of a curved function the answer
+    // is the straight line between the neighbours.
+    const auto square = tableOf(3, [](float r, float g, float b, float *o) {
+        o[0] = r * r;
+        o[1] = g;
+        o[2] = b;
+    });
+    {
+        const float in[3] = {0.25f, 0.3f, 0.6f};
+        float out[3];
+        square->lookup(in, out);
+        EXPECT_NEAR(out[0], 0.125f, 1e-6) << "halfway from 0 to 0.25, not 0.0625";
+        EXPECT_NEAR(out[1], 0.3f, 1e-6);
+    }
+    // Outside the domain reads the nearest edge; the entries themselves
+    // may lie outside 0..1 and come out as they are.
+    const auto wide = tableOf(2, [](float r, float g, float b, float *o) {
+        o[0] = -0.2f + 1.5f * r;
+        o[1] = g;
+        o[2] = b;
+    });
+    {
+        const float below[3] = {-3.0f, 0.5f, 0.5f}, above[3] = {7.0f, 0.5f, 0.5f};
+        float out[3];
+        wide->lookup(below, out);
+        EXPECT_NEAR(out[0], -0.2f, 1e-6);
+        wide->lookup(above, out);
+        EXPECT_NEAR(out[0], 1.3f, 1e-6);
+    }
+    // A domain other than 0..1: its ends read the table's ends.
+    Lut3D domain = Lut3D::identity(2);
+    for (int c = 0; c < 3; ++c)
+    {
+        domain.domain_min[c] = 0.2f;
+        domain.domain_max[c] = 0.6f;
+    }
+    {
+        const float in[3] = {0.4f, 0.2f, 0.6f};
+        float out[3];
+        domain.lookup(in, out);
+        EXPECT_NEAR(out[0], 0.5f, 1e-6);
+        EXPECT_NEAR(out[1], 0.0f, 1e-6);
+        EXPECT_NEAR(out[2], 1.0f, 1e-6);
+    }
+    // On a picture: the frame's B, G, R order is turned round and back.
+    cv::Mat px(2, 3, CV_32FC3, cv::Scalar(0.75f, 0.5f, 0.25f)); // b, g, r
+    lut->apply(px);
+    float want[3];
+    f(0.25f, 0.5f, 0.75f, want);
+    EXPECT_NEAR(px.at<cv::Vec3f>(1, 2)[2], want[0], 1e-6);
+    EXPECT_NEAR(px.at<cv::Vec3f>(1, 2)[1], want[1], 1e-6);
+    EXPECT_NEAR(px.at<cv::Vec3f>(1, 2)[0], want[2], 1e-6);
+}
+
+TEST(LutTest, TheToolLooksUpEncodedValuesAndDoesNothingWithoutItsTable)
+{
+    CleanLibrary clean;
+    const AdjustmentTool *tool = ToolRegistry::instance().find("lut");
+    ASSERT_NE(tool, nullptr);
+    EXPECT_TRUE(tool->descriptor().pointwise);
+    EXPECT_TRUE(tool->descriptor().clips_input);
+    EXPECT_EQ(tool->descriptor().domain, ToolDomain::Encoded);
+    std::string error;
+    EXPECT_TRUE(tool->isIdentity(*tool->defaultState()));
+
+    // A negative, as a table.
+    const std::string id = LutLibrary::instance().put(tableOf(9, [](float r, float g, float b, float *o) {
+        o[0] = 1.0f - r;
+        o[1] = 1.0f - g;
+        o[2] = 1.0f - b;
+    }));
+    ASSERT_EQ(id.size(), 64u);
+    EXPECT_FALSE(tool->isIdentity(*tool->parse(json{{"lut", id}}, error)));
+    // Encoded values in, encoded values out.
+    const cv::Vec3f out = run("lut", json{{"lut", id}}, cv::Vec3f(0.2f, 0.5f, 0.9f));
+    EXPECT_NEAR(out[0], 0.8f, 1e-5);
+    EXPECT_NEAR(out[1], 0.5f, 1e-5);
+    EXPECT_NEAR(out[2], 0.1f, 1e-5);
+
+    // In a chain the picture is linear light: the table is still read
+    // with encoded values. Middle grey (encoded 0.5) stays, and a dark
+    // linear value comes out as the negative of its ENCODED value.
+    Frame f = solid(0.05f, 0.05f, 0.05f);
+    f.domain = Frame::Domain::Linear;
+    applyTo(f, "lut", json{{"lut", id}});
+    ChainEngine::ensure(f, Frame::Domain::Encoded);
+    EXPECT_NEAR(centre(f)[1], 1.0f - enc(0.05), 1e-4);
+
+    // Values an earlier step pushed outside 0..1 read the table's edge.
+    const cv::Vec3f edge = run("lut", json{{"lut", id}}, cv::Vec3f(-0.5f, 1.7f, 0.5f));
+    EXPECT_NEAR(edge[0], 1.0f, 1e-5);
+    EXPECT_NEAR(edge[1], 0.0f, 1e-5);
+
+    // A table that is not in the library: the step changes nothing, and
+    // says nothing went wrong (a photograph opened in another library
+    // must still open).
+    const std::string missing(64, 'a');
+    auto state = tool->parse(json{{"lut", missing}}, error);
+    ASSERT_NE(state, nullptr) << error;
+    std::vector<Op> ops;
+    EXPECT_TRUE(tool->lower(*state, ops));
+    EXPECT_TRUE(ops.empty());
+    const cv::Vec3f same = run("lut", json{{"lut", missing}}, cv::Vec3f(0.2f, 0.5f, 0.9f));
+    EXPECT_NEAR(same[2], 0.9f, 1e-6);
+
+    // Two steps with two tables are two different kernels to the compiler.
+    const std::string other = LutLibrary::instance().put(std::make_shared<Lut3D>(Lut3D::identity(4)));
+    std::vector<Op> a, b;
+    tool->lower(*tool->parse(json{{"lut", id}}, error), a);
+    tool->lower(*tool->parse(json{{"lut", other}}, error), b);
+    ASSERT_EQ(a.size(), 1u);
+    ASSERT_EQ(b.size(), 1u);
+    EXPECT_NE(a[0].kernel_key, b[0].kernel_key);
+}
+
+TEST(LutTest, TheLibraryKeepsWhatItIsGivenAndAsksItsLoaderOnce)
+{
+    CleanLibrary clean;
+    auto &library = LutLibrary::instance();
+    EXPECT_EQ(library.find(""), nullptr);
+    EXPECT_EQ(library.find(std::string(64, 'b')), nullptr);
+    int asked = 0;
+    const auto stored = std::make_shared<Lut3D>(Lut3D::identity(3));
+    const std::string id = stored->id();
+    library.configure([&asked, stored, id](const std::string &wanted) -> std::shared_ptr<const Lut3D> {
+        ++asked;
+        return wanted == id ? stored : nullptr;
+    });
+    EXPECT_EQ(library.find(id), stored);
+    EXPECT_EQ(library.find(id), stored);
+    EXPECT_EQ(asked, 1);
+    library.forget(id);
+    EXPECT_EQ(library.find(id), stored);
+    EXPECT_EQ(asked, 2);
+    EXPECT_EQ(library.find(std::string(64, 'c')), nullptr);
+    EXPECT_EQ(asked, 3);
 }

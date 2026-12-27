@@ -60,4 +60,28 @@ namespace MediaDedup::Adjustments
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
         bool lower(const ToolState &, std::vector<Op> &out) const override;
     };
+
+    // CATCHUP-7: a 3D colour lookup table from a `.cube` file, for a look
+    // the other tools cannot express. `lut` is the table's id in the LUT
+    // library (lut3d.hpp); the step holds the id, not the table, so that a
+    // photograph's history does not carry a megabyte per step.
+    //
+    //   out = T(clip(E))        E the encoded R, G, B; T the table read
+    //                           with trilinear interpolation (lut3d.hpp)
+    //
+    // The table is read with encoded (sRGB) values and its entries are
+    // taken as encoded values: what a display-referred `.cube` look
+    // expects. The input is clipped to the table's domain; the output is
+    // not clipped. How much of it shows is the step's strength, as for
+    // any tool. Identity when no table is named. A table that is not in
+    // the library changes nothing (the step says which it wanted).
+    class LutTool final : public ParamTool
+    {
+    public:
+        static constexpr const char *kId = "lut";
+        LutTool();
+        bool isIdentity(const ToolState &state) const override;
+        void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
+    };
 }
