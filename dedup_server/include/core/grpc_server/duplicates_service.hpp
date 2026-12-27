@@ -241,17 +241,33 @@ public:
     // short TTL — this ran a full user_settings scan (plus a pool lease) on
     // EVERY list RPC; ejection paths change only via the settings UI, and the
     // frontend reloads its views after changing them anyway.
+    struct EjectionPathsCache {
+        std::mutex mutex;
+        std::vector<std::string> paths;
+        std::chrono::steady_clock::time_point at{};
+    };
+    static EjectionPathsCache& ejectionPathsCache() {
+        static EjectionPathsCache cache;
+        return cache;
+    }
+    // A location's ejection root is stored at its first eject. The list
+    // read before that eject must not answer for the seconds that follow:
+    // the photo just ejected would be listed as not ejected.
+    static void forgetEjectionPaths() {
+        auto& cache = ejectionPathsCache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        cache.at = {};
+    }
+
     std::vector<std::string> loadEjectionPaths() {
-        static std::mutex cache_mutex;
-        static std::vector<std::string> cached;
-        static std::chrono::steady_clock::time_point cached_at{};
+        auto& cache = ejectionPathsCache();
         constexpr auto kTtl = std::chrono::seconds(5);
 
         const auto now_tp = std::chrono::steady_clock::now();
         {
-            std::lock_guard<std::mutex> lock(cache_mutex);
-            if (cached_at != std::chrono::steady_clock::time_point{} && now_tp - cached_at < kTtl)
-                return cached;
+            std::lock_guard<std::mutex> lock(cache.mutex);
+            if (cache.at != std::chrono::steady_clock::time_point{} && now_tp - cache.at < kTtl)
+                return cache.paths;
         }
 
         auto user_settings = MediaDedup::UserSettingsOps::list(*db_);
@@ -265,9 +281,9 @@ public:
         }
 
         {
-            std::lock_guard<std::mutex> lock(cache_mutex);
-            cached = ejection_paths;
-            cached_at = now_tp;
+            std::lock_guard<std::mutex> lock(cache.mutex);
+            cache.paths = ejection_paths;
+            cache.at = now_tp;
         }
         return ejection_paths;
     }
@@ -299,26 +315,39 @@ public:
         return out;
     }
 
-    // The folded ejected photos of the whole library: which files, and how
-    // many (with their paths) on each day of the day view.
+    // The ejected photos of the whole library by fold state: which files
+    // are folded, how many (with their paths) on each day of the day view,
+    // and which are still shown on their own (EJECT-FOLD-2).
     struct FoldedIndex {
         std::unordered_set<int> ids;
         std::unordered_map<std::string, std::vector<std::string>> paths_by_day;
+        std::unordered_map<std::string, std::vector<int>> folded_ids_by_day;
+        std::unordered_map<std::string, std::vector<int>> unfolded_ids_by_day;
         int countFor(const std::string& day) const {
             auto it = paths_by_day.find(day);
             return it == paths_by_day.end() ? 0 : static_cast<int>(it->second.size());
         }
+        int unfoldedCountFor(const std::string& day) const {
+            auto it = unfolded_ids_by_day.find(day);
+            return it == unfolded_ids_by_day.end() ? 0 : static_cast<int>(it->second.size());
+        }
     };
 
-    // Empty when folding is off. Only files under an ejection root count,
-    // the same rule that sets is_ejected.
+    // Only files under an ejection root count, the same rule that sets
+    // is_ejected. With automatic folding off a photo is folded only when
+    // it was folded by hand.
     FoldedIndex loadFoldedIndex(const std::vector<std::string>& ejection_paths) {
         FoldedIndex index;
+        if (!db_) return index;
         const EjectFold fold = loadEjectFold();
-        if (!fold.fold || !db_) return index;
-        for (auto& f : MediaDedup::EjectedFilesOps::folded(*db_, fold.after_hours)) {
+        for (auto& f : MediaDedup::EjectedFilesOps::foldStates(*db_, fold.fold, fold.after_hours)) {
             if (!isUnderEjectionPath(f.ejected_path, ejection_paths)) continue;
+            if (!f.folded) {
+                index.unfolded_ids_by_day[f.day].push_back(f.file_id);
+                continue;
+            }
             index.ids.insert(f.file_id);
+            index.folded_ids_by_day[f.day].push_back(f.file_id);
             index.paths_by_day[f.day].push_back(std::move(f.ejected_path));
         }
         return index;
@@ -665,6 +694,7 @@ public:
             proto_day->set_day(day.day);
             proto_day->set_total_files(day.total_files);
             proto_day->set_folded_ejected(folded.countFor(day.day));
+            proto_day->set_unfolded_ejected(folded.unfoldedCountFor(day.day));
 
             for (const auto& file : day.files) {
                 fillDayFileProto(proto_day->add_files(), file, ejection_paths, mounted_fs,
@@ -709,6 +739,7 @@ public:
         auto ejection_paths = loadEjectionPaths();
         const FoldedIndex folded = match_ids ? FoldedIndex{} : loadFoldedIndex(ejection_paths);
         reply->set_folded_ejected(folded.countFor(request->day()));
+        reply->set_unfolded_ejected(folded.unfoldedCountFor(request->day()));
         auto mounted_fs = MediaDedup::MediaAvailability::mountedFilesystems();
 
         for (const auto& file : page.files) {
@@ -736,6 +767,30 @@ public:
         reply->set_failure_count(r.failureCount);
         reply->set_skipped_unavailable(r.skippedUnavailable);
         reply->set_error_message(r.lastError);
+        return grpc::Status::OK;
+    }
+
+    // EJECT-FOLD-2: folds or unfolds the ejected photos of one day by
+    // hand. Only the photos whose state changes are written, so an unfold
+    // restarts the delay of the photos it brings back and of no other.
+    grpc::Status SetDayEjectFold(grpc::ServerContext*, const vurio::dedup::SetDayEjectFoldRequest* request,
+                                 vurio::dedup::SetDayEjectFoldResponse* reply) override {
+        if (!db_) return grpc::Status(grpc::StatusCode::INTERNAL, "Database missing");
+        if (request->day().empty())
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "day is required");
+        const auto ejection_paths = loadEjectionPaths();
+        const FoldedIndex before = loadFoldedIndex(ejection_paths);
+        const auto& by_day = request->folded() ? before.unfolded_ids_by_day : before.folded_ids_by_day;
+        int changed = 0;
+        if (auto it = by_day.find(request->day()); it != by_day.end()) {
+            changed = MediaDedup::EjectedFilesOps::setFolded(*db_, it->second, request->folded());
+            if (changed < 0)
+                return grpc::Status(grpc::StatusCode::INTERNAL, "the fold state could not be saved");
+        }
+        const FoldedIndex after = changed > 0 ? loadFoldedIndex(ejection_paths) : before;
+        reply->set_changed(changed);
+        reply->set_folded_ejected(after.countFor(request->day()));
+        reply->set_unfolded_ejected(after.unfoldedCountFor(request->day()));
         return grpc::Status::OK;
     }
 
@@ -813,6 +868,7 @@ public:
         // single batched transaction) used by the HTTP handler too.
         std::vector<std::string> paths(request->file_paths().begin(), request->file_paths().end());
         auto r = MediaDedup::Services::bulkEject(*db_, paths, context ? context->peer() : "");
+        forgetEjectionPaths();
         reply->set_success(r.successCount > 0 || (r.failureCount == 0 && r.skippedUnavailable > 0));
         reply->set_success_count(r.successCount);
         reply->set_failure_count(r.failureCount);
