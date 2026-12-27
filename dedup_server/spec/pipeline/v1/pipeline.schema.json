@@ -3088,6 +3088,168 @@
         }
       }
     },
+    "tool_local_tone": {
+      "title": "Shadows & Highlights",
+      "description": "raster tool",
+      "type": "object",
+      "required": [
+        "tool"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "tool": {
+          "const": "local_tone"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1
+            },
+            "highlights": {
+              "title": "Highlights",
+              "type": "number",
+              "minimum": -1.0,
+              "maximum": 1.0,
+              "default": 0.0
+            },
+            "shadows": {
+              "title": "Shadows",
+              "type": "number",
+              "minimum": -1.0,
+              "maximum": 1.0,
+              "default": 0.0
+            },
+            "whites": {
+              "title": "Whites",
+              "type": "number",
+              "minimum": -1.0,
+              "maximum": 1.0,
+              "default": 0.0
+            },
+            "blacks": {
+              "title": "Blacks",
+              "type": "number",
+              "minimum": -1.0,
+              "maximum": 1.0,
+              "default": 0.0
+            },
+            "radius": {
+              "title": "Radius (of short side)",
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 0.2,
+              "default": 0.05
+            }
+          },
+          "additionalProperties": false
+        },
+        "strength": {
+          "$ref": "#/$defs/strength"
+        },
+        "drivers": {
+          "type": "object",
+          "properties": {
+            "highlights": {
+              "$ref": "#/$defs/driver"
+            },
+            "shadows": {
+              "$ref": "#/$defs/driver"
+            },
+            "whites": {
+              "$ref": "#/$defs/driver"
+            },
+            "blacks": {
+              "$ref": "#/$defs/driver"
+            },
+            "radius": {
+              "$ref": "#/$defs/driver"
+            },
+            "strength": {
+              "$ref": "#/$defs/driver"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
+    "tool_texture": {
+      "title": "Texture",
+      "description": "raster tool",
+      "type": "object",
+      "required": [
+        "tool"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "tool": {
+          "const": "texture"
+        },
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "when": {
+          "$ref": "#/$defs/condition"
+        },
+        "params": {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1
+            },
+            "amount": {
+              "title": "Amount",
+              "type": "number",
+              "minimum": -1.0,
+              "maximum": 1.0,
+              "default": 0.0
+            },
+            "radius": {
+              "title": "Radius (of short side)",
+              "type": "number",
+              "minimum": 0.002,
+              "maximum": 0.03,
+              "default": 0.006
+            }
+          },
+          "additionalProperties": false
+        },
+        "strength": {
+          "$ref": "#/$defs/strength"
+        },
+        "drivers": {
+          "type": "object",
+          "properties": {
+            "amount": {
+              "$ref": "#/$defs/driver"
+            },
+            "radius": {
+              "$ref": "#/$defs/driver"
+            },
+            "strength": {
+              "$ref": "#/$defs/driver"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    },
     "tool_recipe": {
       "title": "Run a recipe",
       "description": "Runs the recipe of that name from the reader's library at this point, with its parameters at the given values (the rest at their defaults). Its geometry is left out.",
@@ -3296,6 +3458,12 @@
           },
           {
             "$ref": "#/$defs/tool_color_grade"
+          },
+          {
+            "$ref": "#/$defs/tool_local_tone"
+          },
+          {
+            "$ref": "#/$defs/tool_texture"
           },
           {
             "$ref": "#/$defs/tool_recipe"
@@ -3542,6 +3710,12 @@
                   },
                   {
                     "$ref": "#/$defs/tool_color_grade"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_local_tone"
+                  },
+                  {
+                    "$ref": "#/$defs/tool_texture"
                   },
                   {
                     "$ref": "#/$defs/tool_recipe"

@@ -143,7 +143,7 @@ TEST(BlendModeTest, MatApplyMatchesPixelFormula)
 TEST(LayerToolTest, RegistryServesTheCatalogueWithCategories)
 {
     const auto &tools = ToolRegistry::instance().tools();
-    ASSERT_EQ(tools.size(), 24u);
+    ASSERT_EQ(tools.size(), 26u);
     EXPECT_EQ(tools[0]->id(), "rotate");
     EXPECT_EQ(tools[2]->id(), "perspective");
     EXPECT_EQ(tools[3]->id(), "exposure");
@@ -166,7 +166,7 @@ TEST(LayerToolTest, RegistryServesTheCatalogueWithCategories)
         EXPECT_EQ(t->isIdentity(*back), !d.active_at_defaults) << d.id;
     }
     EXPECT_EQ(layers, 17);
-    EXPECT_EQ(rasters, 4);
+    EXPECT_EQ(rasters, 6); // sharpen, denoise, clarity, dehaze, local_tone, texture
     // Monochrome is active at its defaults and identity only when switched off.
     const AdjustmentTool *mono = ToolRegistry::instance().find("monochrome");
     ASSERT_NE(mono, nullptr);
@@ -926,4 +926,184 @@ TEST(LookToolTest, HalationShowsOnlyOnTheDarkSideOfAnEdgeAndOnlyFromRedLight)
     cv::Vec3f ring = f.pixels.at<cv::Vec3f>(60, 94);
     EXPECT_GT(ring[2], 2.0f * ring[0] + 0.1f) << "the ring is red-orange";
     EXPECT_NEAR(moved(60, 80), 0.0, 1e-3) << "the lamp's core stays white";
+}
+
+// ---- CATCHUP-1: Shadows & Highlights, Texture ------------------------------
+
+namespace
+{
+    // One tool applied to a whole frame of encoded values, in place.
+    void applyTo(Frame &f, const char *tool_id, const json &params)
+    {
+        const AdjustmentTool *tool = ToolRegistry::instance().find(tool_id);
+        ASSERT_NE(tool, nullptr) << tool_id;
+        std::string error;
+        auto state = tool->parse(params, error);
+        ASSERT_NE(state, nullptr) << error;
+        RenderContext ctx;
+        ctx.pixel_scale = f.pixelScale();
+        tool->apply(*state, f, ctx);
+    }
+
+    double spreadOf(const cv::Mat &pixels, cv::Rect where)
+    {
+        cv::Scalar m, d;
+        cv::meanStdDev(pixels(where), m, d);
+        return d[1];
+    }
+}
+
+TEST(LocalToneTest, AFlatPictureIsMovedByTheFormula)
+{
+    const auto grey = [](const json &params, float v) { return run("local_tone", params, cv::Vec3f(v, v, v), 200, 120)[1]; };
+    // Shadows: a gain where the surroundings are dark, none where they are bright.
+    EXPECT_NEAR(grey({{"shadows", 1.0}}, 0.1f), 0.1 * std::exp2(1.25 * (1.0 - 0.0740741)), 1e-4);
+    EXPECT_NEAR(grey({{"shadows", 1.0}}, 0.9f), 0.9f, 1e-5);
+    EXPECT_NEAR(grey({{"shadows", 1.0}}, 0.0f), 0.0f, 1e-6) << "black stays black";
+    EXPECT_LT(grey({{"shadows", -1.0}}, 0.1f), 0.05f);
+    // Highlights: the other end.
+    EXPECT_NEAR(grey({{"highlights", -1.0}}, 0.9f), 0.9 * std::exp2(-0.75 * 0.9259259), 1e-4);
+    EXPECT_NEAR(grey({{"highlights", -1.0}}, 0.1f), 0.1f, 1e-5);
+    EXPECT_NEAR(grey({{"highlights", -1.0}}, 1.3f), 1.3 * std::exp2(-0.75), 1e-4) << "above white comes back under it";
+    EXPECT_LT(grey({{"highlights", -1.0}}, 1.3f), 1.0f);
+    // Whites and blacks move the ends, by the pixel's own brightness.
+    EXPECT_NEAR(grey({{"whites", -1.0}}, 1.0f), 0.75f, 1e-5);
+    EXPECT_NEAR(grey({{"whites", 1.0}}, 0.5f), 0.5 * (1 + 0.25 * 0.25), 1e-5);
+    EXPECT_NEAR(grey({{"whites", 1.0}}, 0.0f), 0.0f, 1e-6);
+    EXPECT_NEAR(grey({{"blacks", 1.0}}, 0.0f), 0.12f, 1e-5);
+    EXPECT_NEAR(grey({{"blacks", -1.0}}, 0.0f), -0.12f, 1e-5) << "nothing is clipped";
+    EXPECT_NEAR(grey({{"blacks", 1.0}}, 0.5f), 0.5 + 0.12 * 0.125, 1e-5);
+    EXPECT_NEAR(grey({{"blacks", 1.0}}, 1.0f), 1.0f, 1e-6);
+    // A colour keeps its channel ratios under the local gain.
+    const cv::Vec3f c = run("local_tone", json{{"shadows", 0.8}}, cv::Vec3f(0.05f, 0.1f, 0.2f), 200, 120);
+    EXPECT_NEAR(c[0] / c[1], 0.5f, 1e-4);
+    EXPECT_NEAR(c[2] / c[1], 2.0f, 1e-4);
+    EXPECT_GT(c[1], 0.15f);
+
+    const AdjustmentTool *tool = ToolRegistry::instance().find("local_tone");
+    std::string error;
+    EXPECT_TRUE(tool->isIdentity(*tool->parse(json{{"radius", 0.1}}, error))) << "the radius alone changes nothing";
+    EXPECT_FALSE(tool->isIdentity(*tool->parse(json{{"blacks", 0.1}}, error)));
+    EXPECT_EQ(tool->descriptor().domain, ToolDomain::Encoded);
+    EXPECT_FALSE(tool->descriptor().clips_input);
+}
+
+TEST(LocalToneTest, ShadowsAreLiftedByTheirSurroundingsSoDetailKeepsItsContrast)
+{
+    // Left half: a dark wall with a fine pattern. Right half: a bright sky.
+    Frame f = solid(0.8f, 0.8f, 0.8f, 400, 300);
+    for (int y = 0; y < 300; ++y)
+        for (int x = 0; x < 200; ++x)
+        {
+            const float v = ((x / 2 + y / 2) % 2) ? 0.12f : 0.08f;
+            f.pixels.at<cv::Vec3f>(y, x) = cv::Vec3f(v, v, v);
+        }
+    Frame before = f;
+    before.pixels = f.pixels.clone();
+    applyTo(f, "local_tone", json{{"shadows", 1.0}});
+    // Well inside the wall both tones are lifted by the same gain.
+    const float lo = f.pixels.at<cv::Vec3f>(150, 62)[1], hi = f.pixels.at<cv::Vec3f>(150, 60)[1];
+    ASSERT_NEAR(before.pixels.at<cv::Vec3f>(150, 62)[1], 0.08f, 1e-6);
+    ASSERT_NEAR(before.pixels.at<cv::Vec3f>(150, 60)[1], 0.12f, 1e-6);
+    EXPECT_GT(lo, 0.16f) << "lifted";
+    EXPECT_NEAR(hi / lo, 1.5f, 0.03f) << "the pattern keeps its ratio";
+    // A curve that lifted each pixel by its own brightness would have brought the two closer.
+    const auto own = [](float v) {
+        const float t = v / 0.6f;
+        return v * std::exp2(1.25f * (1.0f - t * t * (3.0f - 2.0f * t)));
+    };
+    EXPECT_GT(hi / lo, own(0.12f) / own(0.08f) + 0.02f);
+    // The sky is left alone, right up to the wall: no halo.
+    EXPECT_NEAR(f.pixels.at<cv::Vec3f>(150, 320)[1], 0.8f, 0.005f);
+    EXPECT_NEAR(f.pixels.at<cv::Vec3f>(150, 215)[1], 0.8f, 0.03f);
+
+    // Highlights held back: the sky comes down, the wall stays.
+    Frame g = before;
+    g.pixels = before.pixels.clone();
+    applyTo(g, "local_tone", json{{"highlights", -1.0}});
+    EXPECT_LT(g.pixels.at<cv::Vec3f>(150, 320)[1], 0.6f);
+    EXPECT_NEAR(g.pixels.at<cv::Vec3f>(150, 62)[1], 0.08f, 0.004f);
+}
+
+TEST(LocalToneTest, TheResultIsTheSameAtEveryWorkingSize)
+{
+    const auto picture = [](int w, int h) {
+        Frame f = solid(0, 0, 0, w, h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const float u = (x + 0.5f) / w, v = (y + 0.5f) / h;
+                float l = 0.05f + 0.9f * u * u;      // a ramp
+                if (v > 0.5f && u > 0.3f && u < 0.6f) // a dark block in it
+                    l = 0.06f;
+                f.pixels.at<cv::Vec3f>(y, x) = cv::Vec3f(l * 0.8f, l, l * 0.9f);
+            }
+        return f;
+    };
+    const json params = {{"shadows", 0.7}, {"highlights", -0.6}, {"whites", 0.2}, {"blacks", -0.2}};
+    Frame small = picture(300, 200), large = picture(1200, 800);
+    applyTo(small, "local_tone", params);
+    applyTo(large, "local_tone", params);
+    cv::Mat reduced;
+    cv::resize(large.pixels, reduced, small.pixels.size(), 0, 0, cv::INTER_AREA);
+    cv::Mat diff;
+    cv::absdiff(reduced, small.pixels, diff);
+    // Away from the block's edge (where the two sizes sample it differently).
+    double worst = 0;
+    for (int y = 0; y < 200; ++y)
+        for (int x = 0; x < 300; ++x)
+        {
+            const float u = (x + 0.5f) / 300, v = (y + 0.5f) / 200;
+            if (std::fabs(u - 0.3f) < 0.02f || std::fabs(u - 0.6f) < 0.02f || std::fabs(v - 0.5f) < 0.03f)
+                continue;
+            for (int c = 0; c < 3; ++c)
+                worst = std::max(worst, static_cast<double>(diff.at<cv::Vec3f>(y, x)[c]));
+        }
+    EXPECT_LT(worst, 0.02) << "a quarter-size preview shows what the full size will";
+}
+
+TEST(TextureTest, ABandOfDetailIsRaisedOrSmoothedAndEdgesAreSpared)
+{
+    cv::Vec3f flat = run("texture", json{{"amount", 1.0}}, cv::Vec3f(0.3f, 0.5f, 0.7f), 300, 200);
+    EXPECT_NEAR(flat[1], 0.5f, 1e-4);
+
+    // Left: a fine weave of low contrast. Right: one hard edge.
+    const auto picture = []() {
+        Frame f = solid(0.5f, 0.5f, 0.5f, 400, 300);
+        for (int y = 0; y < 300; ++y)
+            for (int x = 0; x < 200; ++x)
+            {
+                const float v = 0.5f + 0.03f * std::sin(x * 1.05f) * std::sin(y * 1.05f);
+                f.pixels.at<cv::Vec3f>(y, x) = cv::Vec3f(v, v, v);
+            }
+        f.pixels(cv::Rect(300, 0, 100, 300)).setTo(cv::Scalar(0.9f, 0.9f, 0.9f));
+        f.pixels(cv::Rect(200, 0, 100, 300)).setTo(cv::Scalar(0.1f, 0.1f, 0.1f));
+        return f;
+    };
+    const cv::Rect weave(40, 40, 120, 220);
+    Frame original = picture(), up = picture(), down = picture();
+    applyTo(up, "texture", json{{"amount", 1.0}});
+    applyTo(down, "texture", json{{"amount", -1.0}});
+    const double before = spreadOf(original.pixels, weave);
+    EXPECT_GT(spreadOf(up.pixels, weave), before * 1.4) << "the weave stands out";
+    EXPECT_LT(spreadOf(down.pixels, weave), before * 0.6) << "the weave is smoothed";
+    // The hard edge: what is added is bounded, so it does not ring.
+    cv::Mat diff;
+    cv::absdiff(up.pixels, original.pixels, diff);
+    double worst = 0;
+    cv::minMaxLoc(diff.reshape(1), nullptr, &worst);
+    EXPECT_LT(worst, 0.15 + 1e-4) << "g·d' is below 1.5 × 0.1";
+    // Beside the hard edge (0.1 against 0.9) no halo: an unsharp mask
+    // would add about 0.1 on each side of it.
+    cv::minMaxLoc(diff(cv::Rect(270, 20, 60, 260)).clone().reshape(1), nullptr, &worst);
+    EXPECT_LT(worst, 0.02) << "no halo beside a hard edge";
+    EXPECT_LT(std::fabs(up.pixels.at<cv::Vec3f>(150, 299)[1] - 0.1f), 0.12f);
+    // Away from any detail nothing moves.
+    EXPECT_NEAR(up.pixels.at<cv::Vec3f>(150, 380)[1], 0.9f, 1e-3);
+    EXPECT_NEAR(down.pixels.at<cv::Vec3f>(150, 250)[1], 0.1f, 1e-3);
+
+    const AdjustmentTool *tool = ToolRegistry::instance().find("texture");
+    std::string error;
+    EXPECT_TRUE(tool->isIdentity(*tool->parse(json{{"radius", 0.01}}, error)));
+    EXPECT_EQ(tool->descriptor().domain, ToolDomain::Encoded);
 }

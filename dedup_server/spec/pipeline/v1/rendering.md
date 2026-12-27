@@ -196,6 +196,7 @@ the same part of the picture when a step above it turns or crops.
 | `blur` | linear | Gaussian; with `linear` off, the encoded values are blurred instead |
 | `sharpen` | encoded | `in + amount·(in − blurred)`, the difference dropped per channel where it is not above `threshold` |
 | `clarity`, `dehaze`, `grain`, `luma_key` | encoded | |
+| `local_tone`, `texture` | encoded | given below |
 | `hsl` | encoded, input clipped to 0..1 | works in HSV, which needs 0..1 |
 | `denoise` | encoded, input clipped to 0..1 | |
 | `crop` | either | a cut: no value changes |
@@ -210,6 +211,43 @@ picture: `nx = 2(x + ½)/w − 1`, `ny = 2(y + ½)/h − 1`,
 `r = rE + (rC − rE)·roundness`, `lo = √2·midpoint`,
 `hi = lo + √2·max(feather, 0.01)`, `t = clip01((r − lo)/(hi − lo))`,
 `falloff = t²·(3 − 2t)`.
+
+**`local_tone`** (shadows, highlights, whites, blacks). Shadows and
+highlights are decided by a pixel's surroundings, so the detail inside a
+shadow or a bright sky keeps its contrast. With `v` the pixel's encoded
+values and `Y'` the encoded luma of the picture:
+
+    B  = the guided filter of Y' against itself, box radius r, eps 0.01
+    b  = clip01(B)
+    wS = 1 − smooth(0, 0.6, b)        wH = smooth(0.4, 1, b)
+    v1 = v · 2^(1.25·shadows·wS + 0.75·highlights·wH)
+    l  = clip01(encoded luma of v1)
+    out = v1 · (1 + 0.25·whites·l²) + 0.12·blacks·(1 − l)³
+
+`smooth(lo, hi, x)` is `t²·(3 − 2t)` with `t = clip01((x − lo)/(hi − lo))`.
+`r` is `radius` of the shorter side in pixels, rounded, at least 1. The
+guided filter (He, Sun and Tang) with a picture `I` as its own guide is,
+with `mean` a box average over (2r+1)² pixels, borders reflected:
+`a = var(I) / (var(I) + eps)`, `c = mean(I) − a·mean(I)`,
+`B = mean(a)·I + mean(c)`, where `var(I) = mean(I²) − mean(I)²`. An
+engine may find `a` and `c` on a reduced copy of `I`. Nothing is
+clipped: a value above white comes back under it when the highlights
+are held back, and blacks below 0 lower values under black.
+
+**`texture`.** The detail between the finest (noise) and the coarse
+(`clarity`). With `Y'` the encoded luma and `s = max(0.8, radius of the
+shorter side in pixels)`:
+
+    d   = gauss(Y', s/4) − gauss(Y', s)
+    m   = gauss(|d|, 2s)
+    d'  = d / (1 + |d|/0.1) / (1 + (m/0.03)²)
+    out = in + g·d'  on every channel;  g = 1.5·amount if amount > 0, else amount
+
+`gauss(·, σ)` is a Gaussian blur of standard deviation σ pixels; below
+0.3 it is no blur. The first division makes strong detail count for less
+than a weave. `m` is how much of the band there is around the pixel:
+beside a hard edge it is large for a few radii, and the second division
+takes away what would be the halo of an unsharp mask there.
 
 **Resampling.** Area averaging when a picture is shrunk by more than 2,
 otherwise Lanczos with four lobes; always on linear values. Geometry

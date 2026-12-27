@@ -384,6 +384,7 @@ add_executable(media_dedup_server
     src/adjustments/tools/perspective_tool.cpp
     src/adjustments/tools/tone_tools.cpp
     src/adjustments/tools/detail_tools.cpp
+    src/adjustments/tools/local_tone_tools.cpp
     src/adjustments/tools/look_tools.cpp
     src/adjustments/blend.cpp
     src/adjustments/drivers.cpp
