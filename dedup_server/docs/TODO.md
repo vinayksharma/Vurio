@@ -204,7 +204,7 @@ goes on when a parked row is checked on the screen and merged.
 | 9 | `auto-tune` | merged | #111 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 967 unit tests pass, the app builds. App check in the trial app, all six steps of #111, on copies of the photographs it names: the lawn, Auto twice, the dark-room DNG, Auto after each of two recipes, a strip selection with two unopened RAF files, a black frame. Seen and left: Auto's messages are behind the viewer (the status bar); an Adobe RGB JPEG changes colour as soon as any chain renders it (noted under CATCHUP-6); VU kept three JPEGs under the import day after the viewer showed their capture days. The question about Auto and a look stays under "Needs the owner". Rows that waited for none of this are unchanged. |
 | 10 | `cap-language` | merged | #112 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 973 unit tests pass, the app builds. App check in the trial app on copies of real photographs: the example file and a file needing a later Vurio imported together (the result names each file, the refused one marked "newer" with its reason in full); "Finish by light" applied, its steps shown (the called recipe's two steps, one branch of three chosen, the vignette off at 0.5); the Look knob dragged to 0.9 and back to 0.2 (the vignette on and off, the saturation following); the dial mark on the saturation slider names the knob and offers "Stop following"; the condition editor shows `params.look > 0.5`, its answer, and lists `params.look` with its value. Not seen: the "Dark scene" branch (no dark photograph in the set), a file from a later minor version. Row 11 is free to start. |
 | 11 | `cap-conditions` | to do | | after 10 |
-| 12 | `local-tone` | parked | #113 | Parked 2026-12-27, waiting for the owner's screen (as rows 2, 4, 9 and 10): only the app check is left. Built: two chain tools, `local_tone` (Shadows & Highlights: shadows, highlights, whites, blacks) and `texture`, with formulas in the rendering specification, 4 unit tests and 4 render vectors (none changed). Tried on a trial server with 18 copied photographs, looked at before and after: no halos, texture does not ring. Not seen on the screen: the tools' sliders in the app (they are drawn from the descriptors like every tool). |
+| 12 | `local-tone` | merged | #113 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in (the generated schema regenerated to settle a conflict with row 10): 977 unit tests pass, the app builds. App check in the trial app on copies of real photographs: both tools are in the catalogue, their sliders work and the picture follows a drag. One fault found and fixed before the merge: Texture at +0.8 left a pale halo around dark hair against a sky; what it adds is now also divided by how much of the band there is around the pixel, the formula in `rendering.md`, the two Texture vectors and the unit test follow, and the halo was seen gone in the app. Row 13 is free to start. |
 | 13 | `lut-and-icc` | to do | | after 12 |
 | 14 | `lens-corrections` | to do | | after 13 |
 
@@ -1236,8 +1236,10 @@ built. Most important first; 1 to 4 close most of the everyday gap.*
 - **CATCHUP-1 — local tone.** Shadows, highlights, whites and blacks
   that recover detail locally, and texture. *Same item as CAP-1d "local
   tone". Built 2026-12-27 as two chain tools (formulas in
-  `spec/pipeline/v1/rendering.md` §6; design in pull request #113), not
-  run on the screen:*
+  `spec/pipeline/v1/rendering.md` §6; design in pull request #113) and
+  seen in the trial app the same day: both tools in the catalogue, their
+  sliders, the picture following a drag (shadows +0.6 and highlights
+  −0.5 on a backlit group, texture +0.8 on hay):*
   - *`local_tone`, "Shadows & Highlights": shadows and highlights are a
     gain decided by a pixel's surroundings (an edge-preserving base of
     the picture, the guided filter), so the detail in a shadow or a sky
@@ -1245,14 +1247,22 @@ built. Most important first; 1 to 4 close most of the everyday gap.*
     move the two ends by the pixel's own brightness. Nothing is clipped,
     so highlights held back bring values above white back under it.*
   - *`texture`: a band of detail between the finest and the coarse,
-    with strong edges counted for less. Negative smooths.*
+    with strong detail counted for less and nothing added beside a hard
+    edge. Negative smooths. The app check found a pale halo around dark
+    hair against a sky at +0.8 (the band was only compressed at an
+    edge); fixed before the merge, and seen gone in the app.*
   - *Both work on encoded values and are the same at every working
     size. The app shows them from their descriptors like any tool.*
   - *Tried on a trial server with 18 copies of the owner's exported
     photographs (14 JPEG, 4 RAW), each rendered plain and at five
     settings and looked at: shadows lift without a halo at roof against
     sky, highlights come down evenly, texture brings out bark and fur
-    and does not ring. Seen and left: a strong shadow lift (+0.7) leaves
+    (those sheets missed the halo above: none had a dark shape against
+    a plain sky at a strong setting). Seen and left: a photograph
+    opened again after the engine changed under the same edits shows
+    its cached picture until a slider moves (a rebuild during
+    development only; a released change of a formula raises the engine
+    epoch); a strong shadow lift (+0.7) leaves
     the lifted area a little flat. A full-size export (11 megapixels)
     takes about 0.1 s more with either tool, as Clarity does. Sheets
     kept in `~/.vurio-trial/tone/tone-report/`.*
