@@ -713,13 +713,36 @@ it will park there as before.
 
 - **AUDIT-1 — audit trail.** *First part built 2026-12-26; run in the
   trial app 2026-12-27 (an eject and a restore from VU, the viewer and a
-  fold tile each leave their row).* A table `audit_events` (event, file, path before, a JSON
+  fold tile each leave their row). The rest built 2026-12-27 (#114), but
+  the actor's identity; run on a trial server through its calls, not yet
+  in the app.* A table `audit_events` (event, file, path before, a JSON
   detail, who asked, when) that is only ever added to; `AuditOps` writes
-  it. Today it records each eject and each restore done through the
-  selected-photo calls, with the client's address as the actor. Still to
-  do: the category ejects (errored, ignored) and purge, other events
-  (delete, export, edits, catalogue changes), a real device or user
-  identity for the actor, and a place in the app to read the trail.
+  it. There are two trails. The catalogue's own, in its database:
+  `eject` and `restore` (with `detail.category` for the errored and
+  ignored ejects), `purge`, `export`, `edit` (a step, undo and redo, a
+  snapshot, an applied recipe, Auto; a commit that stores nothing leaves
+  no row), `edits.root`, `catalogue.add` (a drop, imported or linked),
+  `location.add`, `.remove`, `.move`, `file.relink`, `recipe.save`,
+  `.update`, `.archive`, `.delete`, `.import`. The app's, in the app
+  database, so that it outlives a catalogue: `catalogue.create`, `.open`
+  (a switch), `.default`, `.rename`, `.move`, `.delete`, `.locate`; a
+  change to the open catalogue is recorded when it is done after the
+  restart and still names who asked. The names are in
+  `include/database/audit_ops.hpp`; a request handler opens an
+  `Audit::ActorScope` and everything recorded on its thread carries that
+  actor. `AdvancedSettingsService.ListAuditEvents` reads either trail,
+  newest first, a page at a time, filtered by kind; Settings › Audit
+  Trail lists it (the words are made in the app, `AuditSection.swift`).
+  The actor is the client's address as the server sees it; over the
+  app's local socket that is a run of escaped zero bytes, which the list
+  shows as "this Mac". Still to do: a real device or user identity for
+  the actor (owner). Not recorded, by the agent's reading of "what was
+  done to the library": settings (export, eject fold, theme,
+  configuration), people and face groups, resets and cache clearing,
+  pausing, a fold or unfold (moves no file), and what the server does on
+  its own (scans, sidecars it imports). An edit row is written for every
+  commit of a chain, so a long editing session adds many rows; nothing
+  trims the trail.
 - **EJECT-FOLD-1 — old ejects fold into one tile a day.** *Built
   2026-12-26; run in the trial app 2026-12-27 (the tile and its click, the
   viewer's restore button, the delay in Settings both ways, nothing folded
