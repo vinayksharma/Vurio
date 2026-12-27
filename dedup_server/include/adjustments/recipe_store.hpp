@@ -109,8 +109,9 @@ namespace MediaDedup::Adjustments
         struct ImportOutcome
         {
             std::string name;
-            std::string outcome; // imported | replaced | renamed | skipped | error
+            std::string outcome; // imported | replaced | renamed | skipped | error | valid
             std::string message;
+            std::string id;      // the stored recipe; "" when none was stored or found
         };
         struct ImportResult
         {
@@ -119,7 +120,9 @@ namespace MediaDedup::Adjustments
             int imported = 0, replaced = 0, skipped = 0;
             std::vector<ImportOutcome> outcomes;
         };
-        ImportResult importJson(const std::string &text, ConflictPolicy policy);
+        // `check_only`: everything an import checks is checked and nothing
+        // is stored; a recipe that would be accepted answers "valid".
+        ImportResult importJson(const std::string &text, ConflictPolicy policy, bool check_only = false);
 
         // Starter recipes, when config allows: each is offered to a library
         // once (the names offered are kept under kBuiltinsSeededKey), so a

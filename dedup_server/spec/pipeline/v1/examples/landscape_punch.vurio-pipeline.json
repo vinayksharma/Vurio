@@ -1,0 +1,150 @@
+{
+  "format": "vurio-pipeline",
+  "version": 1,
+  "environment": "vurio.pipeline.v1",
+  "minor": 0,
+  "pipelines": [
+    {
+      "name": "Landscape punch",
+      "description": "Lifts the shadows, deepens and blues the sky where there is one, warms the picture a little and sharpens gently. One knob, Punch, makes all of it stronger or weaker.",
+      "requires": [
+        "blend.normal",
+        "field.content.sky",
+        "mask.sky@1",
+        "spec.parameters",
+        "tool.hsl@1",
+        "tool.local_tone@1",
+        "tool.sharpen@1",
+        "tool.white_balance@2"
+      ],
+      "includes_geometry": false,
+      "parameters": [
+        {
+          "id": "punch",
+          "label": "Punch",
+          "min": 0,
+          "max": 1,
+          "default": 0.5,
+          "description": "How strong the whole effect is: nothing at the far left, the designed look in the middle, twice that at the right."
+        }
+      ],
+      "nodes": [
+        {
+          "id": "shadows",
+          "tool": "local_tone",
+          "params": {
+            "version": 1,
+            "shadows": 0.35,
+            "highlights": 0.0,
+            "whites": 0.0,
+            "blacks": 0.0,
+            "radius": 0.05
+          },
+          "drivers": {
+            "shadows": {
+              "param": "punch",
+              "points": [
+                [0, 0],
+                [0.5, 0.35],
+                [1, 0.7]
+              ]
+            }
+          }
+        },
+        {
+          "id": "warm",
+          "tool": "white_balance",
+          "params": {
+            "version": 2,
+            "temperature": 0.06,
+            "tint": 0.0
+          },
+          "drivers": {
+            "temperature": {
+              "param": "punch",
+              "points": [
+                [0, 0],
+                [0.5, 0.06],
+                [1, 0.12]
+              ]
+            }
+          }
+        },
+        {
+          "id": "sky_colour",
+          "tool": "hsl",
+          "params": {
+            "version": 1,
+            "blue_sat": 0.3,
+            "blue_lum": -0.25,
+            "aqua_sat": 0.15,
+            "aqua_lum": -0.15,
+            "aqua_hue": 10.0
+          }
+        },
+        {
+          "id": "sky",
+          "name": "Sky",
+          "merge": {
+            "blend": "normal",
+            "strength": 0.5
+          },
+          "mask": {
+            "components": [
+              {
+                "source": "sky",
+                "params": {
+                  "version": 1,
+                  "refine": true,
+                  "threshold": 0.5,
+                  "softness": 0.15,
+                  "snap": true
+                }
+              }
+            ]
+          },
+          "when": "content.sky > 0.02",
+          "drivers": {
+            "strength": {
+              "param": "punch",
+              "points": [
+                [0, 0],
+                [0.5, 0.5],
+                [1, 1]
+              ]
+            }
+          }
+        },
+        {
+          "id": "sharpen",
+          "tool": "sharpen",
+          "params": {
+            "version": 1,
+            "amount": 0.4,
+            "radius": 0.002,
+            "threshold": 0.02
+          },
+          "drivers": {
+            "amount": {
+              "param": "punch",
+              "points": [
+                [0, 0],
+                [0.5, 0.4],
+                [1, 0.8]
+              ]
+            }
+          }
+        }
+      ],
+      "edges": [
+        {"from": "in", "to": "shadows"},
+        {"from": "shadows", "to": "warm"},
+        {"from": "warm", "to": "sky_colour"},
+        {"from": "sky_colour", "to": "sky", "port": "layer"},
+        {"from": "warm", "to": "sky"},
+        {"from": "sky", "to": "sharpen"},
+        {"from": "sharpen", "to": "out"}
+      ]
+    }
+  ]
+}

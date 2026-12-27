@@ -1461,7 +1461,9 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
   /// trail. An eject folder left empty is removed.
   /// A file is skipped when the volume of its eject folder or of its original
   /// place is disconnected. An ejected file that is gone from the disk counts
-  /// as failed and its eject record is dropped.
+  /// as failed and its eject record is dropped. A restore never replaces a
+  /// file: when something is already at the original place the ejected file
+  /// stays where it is, with its record, and counts as failed.
   /// Always answers OK; the reply carries the counts.
   ///
   /// - Parameters:
@@ -2731,9 +2733,8 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
   /// new one goes into a subfolder `<name>_1`, `<name>_2`, ...
   /// Each file moved leaves an `eject` row in the audit trail with `category`
   /// "errored". UndoEjectErrors puts the files back.
-  /// The files taken are all those with a negative processing state, which
-  /// today includes files that are only queued or held back, not just the ones
-  /// ResetErrors would retry.
+  /// The files taken are those ResetErrors would retry: a file that is only
+  /// queued or held back has not failed and stays.
   /// `success_count` and `failure_count` count files. A file fails when its
   /// location is not registered, the file is not on disk, or the copy did not
   /// match.
@@ -2757,11 +2758,14 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
   /// Moves every file that EjectErrors moved back to the path it came from,
   /// verified the same way, and marks it as not yet processed with its
   /// recorded
-  /// errors cleared, so it is tried again. A file already at the original path
-  /// is overwritten. The eject folder is removed once it is empty.
+  /// errors cleared, so it is tried again. A restore never replaces a file:
+  /// when something is already at the original path the ejected file stays in
+  /// the eject folder, with its record, and counts as a failure. The eject
+  /// folder is removed once it is empty.
   /// Each file restored leaves a `restore` row in the audit trail. A file no
   /// longer in the eject folder counts as a failure and its eject record is
-  /// dropped.
+  /// dropped. A file whose drive is not connected is counted in
+  /// `skipped_unavailable` and keeps its record.
   ///
   /// - Parameters:
   ///   - request: Request to send to UndoEjectErrors.
@@ -2949,8 +2953,9 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
   /// place names.
   /// It never deletes a photograph or an edit's sidecar file; the only files
   /// it
-  /// deletes are orphaned thumbnails. A file on a drive that is not connected
-  /// is not on disk and its records are removed like any other missing file's.
+  /// deletes are orphaned thumbnails. A file whose drive is not connected, or
+  /// whose location's folder cannot be read, is left alone and counted in
+  /// `files_unreachable`: nothing is known about it.
   ///
   /// - Parameters:
   ///   - request: Request to send to StartDatabaseIntegrityCheck.
@@ -6845,7 +6850,7 @@ internal enum Vurio_Dedup_PreviewServiceClientMetadata {
 }
 
 /// ---------------------------------------------------------
-/// Catalogue Service (CAT-2, docs/todo_catalogue.md)
+/// Catalogue Service
 /// ---------------------------------------------------------
 /// A catalogue is one folder holding a library's database, its caches and
 /// the photos imported into it. A server runs on exactly one; an action
@@ -7232,7 +7237,7 @@ internal struct Vurio_Dedup_CatalogueServiceNIOClient: Vurio_Dedup_CatalogueServ
 }
 
 /// ---------------------------------------------------------
-/// Catalogue Service (CAT-2, docs/todo_catalogue.md)
+/// Catalogue Service
 /// ---------------------------------------------------------
 /// A catalogue is one folder holding a library's database, its caches and
 /// the photos imported into it. A server runs on exactly one; an action
@@ -8532,7 +8537,9 @@ internal protocol Vurio_Dedup_DuplicatesServiceProvider: CallHandlerProvider {
   /// trail. An eject folder left empty is removed.
   /// A file is skipped when the volume of its eject folder or of its original
   /// place is disconnected. An ejected file that is gone from the disk counts
-  /// as failed and its eject record is dropped.
+  /// as failed and its eject record is dropped. A restore never replaces a
+  /// file: when something is already at the original place the ejected file
+  /// stays where it is, with its record, and counts as failed.
   /// Always answers OK; the reply carries the counts.
   func undoEjectDuplicates(request: Vurio_Dedup_UndoEjectDuplicatesRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_UndoEjectDuplicatesResponse>
 
@@ -8946,7 +8953,9 @@ internal protocol Vurio_Dedup_DuplicatesServiceAsyncProvider: CallHandlerProvide
   /// trail. An eject folder left empty is removed.
   /// A file is skipped when the volume of its eject folder or of its original
   /// place is disconnected. An ejected file that is gone from the disk counts
-  /// as failed and its eject record is dropped.
+  /// as failed and its eject record is dropped. A restore never replaces a
+  /// file: when something is already at the original place the ejected file
+  /// stays where it is, with its record, and counts as failed.
   /// Always answers OK; the reply carries the counts.
   func undoEjectDuplicates(
     request: Vurio_Dedup_UndoEjectDuplicatesRequest,
@@ -9522,9 +9531,8 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceProvider: CallHandlerProvid
   /// new one goes into a subfolder `<name>_1`, `<name>_2`, ...
   /// Each file moved leaves an `eject` row in the audit trail with `category`
   /// "errored". UndoEjectErrors puts the files back.
-  /// The files taken are all those with a negative processing state, which
-  /// today includes files that are only queued or held back, not just the ones
-  /// ResetErrors would retry.
+  /// The files taken are those ResetErrors would retry: a file that is only
+  /// queued or held back has not failed and stays.
   /// `success_count` and `failure_count` count files. A file fails when its
   /// location is not registered, the file is not on disk, or the copy did not
   /// match.
@@ -9533,11 +9541,14 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceProvider: CallHandlerProvid
   /// Moves every file that EjectErrors moved back to the path it came from,
   /// verified the same way, and marks it as not yet processed with its
   /// recorded
-  /// errors cleared, so it is tried again. A file already at the original path
-  /// is overwritten. The eject folder is removed once it is empty.
+  /// errors cleared, so it is tried again. A restore never replaces a file:
+  /// when something is already at the original path the ejected file stays in
+  /// the eject folder, with its record, and counts as a failure. The eject
+  /// folder is removed once it is empty.
   /// Each file restored leaves a `restore` row in the audit trail. A file no
   /// longer in the eject folder counts as a failure and its eject record is
-  /// dropped.
+  /// dropped. A file whose drive is not connected is counted in
+  /// `skipped_unavailable` and keeps its record.
   func undoEjectErrors(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
   /// Moves every file the server set aside as not worth processing (an ignored
@@ -9605,8 +9616,9 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceProvider: CallHandlerProvid
   /// place names.
   /// It never deletes a photograph or an edit's sidecar file; the only files
   /// it
-  /// deletes are orphaned thumbnails. A file on a drive that is not connected
-  /// is not on disk and its records are removed like any other missing file's.
+  /// deletes are orphaned thumbnails. A file whose drive is not connected, or
+  /// whose location's folder cannot be read, is left alone and counted in
+  /// `files_unreachable`: nothing is known about it.
   func startDatabaseIntegrityCheck(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
   /// Where the integrity check is and what it has removed so far. After a
@@ -9868,9 +9880,8 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceAsyncProvider: CallHandlerP
   /// new one goes into a subfolder `<name>_1`, `<name>_2`, ...
   /// Each file moved leaves an `eject` row in the audit trail with `category`
   /// "errored". UndoEjectErrors puts the files back.
-  /// The files taken are all those with a negative processing state, which
-  /// today includes files that are only queued or held back, not just the ones
-  /// ResetErrors would retry.
+  /// The files taken are those ResetErrors would retry: a file that is only
+  /// queued or held back has not failed and stays.
   /// `success_count` and `failure_count` count files. A file fails when its
   /// location is not registered, the file is not on disk, or the copy did not
   /// match.
@@ -9882,11 +9893,14 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceAsyncProvider: CallHandlerP
   /// Moves every file that EjectErrors moved back to the path it came from,
   /// verified the same way, and marks it as not yet processed with its
   /// recorded
-  /// errors cleared, so it is tried again. A file already at the original path
-  /// is overwritten. The eject folder is removed once it is empty.
+  /// errors cleared, so it is tried again. A restore never replaces a file:
+  /// when something is already at the original path the ejected file stays in
+  /// the eject folder, with its record, and counts as a failure. The eject
+  /// folder is removed once it is empty.
   /// Each file restored leaves a `restore` row in the audit trail. A file no
   /// longer in the eject folder counts as a failure and its eject record is
-  /// dropped.
+  /// dropped. A file whose drive is not connected is counted in
+  /// `skipped_unavailable` and keeps its record.
   func undoEjectErrors(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
@@ -9978,8 +9992,9 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceAsyncProvider: CallHandlerP
   /// place names.
   /// It never deletes a photograph or an edit's sidecar file; the only files
   /// it
-  /// deletes are orphaned thumbnails. A file on a drive that is not connected
-  /// is not on disk and its records are removed like any other missing file's.
+  /// deletes are orphaned thumbnails. A file whose drive is not connected, or
+  /// whose location's folder cannot be read, is left alone and counted in
+  /// `files_unreachable`: nothing is known about it.
   func startDatabaseIntegrityCheck(
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
@@ -12402,7 +12417,7 @@ internal enum Vurio_Dedup_PreviewServiceServerMetadata {
   }
 }
 /// ---------------------------------------------------------
-/// Catalogue Service (CAT-2, docs/todo_catalogue.md)
+/// Catalogue Service
 /// ---------------------------------------------------------
 /// A catalogue is one folder holding a library's database, its caches and
 /// the photos imported into it. A server runs on exactly one; an action
@@ -12633,7 +12648,7 @@ extension Vurio_Dedup_CatalogueServiceProvider {
 }
 
 /// ---------------------------------------------------------
-/// Catalogue Service (CAT-2, docs/todo_catalogue.md)
+/// Catalogue Service
 /// ---------------------------------------------------------
 /// A catalogue is one folder holding a library's database, its caches and
 /// the photos imported into it. A server runs on exactly one; an action

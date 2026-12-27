@@ -2281,16 +2281,29 @@ message ImportRecipesRequest {
   // What to do when a name is already taken: "keep_both" (the new one is
   // renamed), "replace" or "skip".
   string conflict_policy = 2;
+  // True: check the file and store nothing. Every check an import makes is
+  // made (the format, each tool and its values, masks, conditions, parameters,
+  // calls of other recipes, colour tables); a recipe that would be accepted
+  // answers `outcome` "valid", one that would be refused "error" with the
+  // reason. Use it to try a pipeline file before offering it to anyone.
+  bool check_only = 3;
 }
 
 // What became of one recipe in an imported file.
 message ImportOutcome {
   // The recipe's name in the file.
   string name = 1;
-  // "imported", "renamed", "replaced", "skipped" or "error".
+  // "imported", "renamed", "replaced", "skipped" or "error"; "valid" from a
+  // call with `check_only`.
   string outcome = 2;
-  // The new name when renamed, the reason when refused; "" otherwise.
+  // The new name when renamed, the reason when refused or skipped; ""
+  // otherwise.
   string message = 3;
+  // The stored recipe, to pass to ApplyRecipe and the other recipe calls:
+  // the one just stored or replaced, or the one already there when skipped.
+  // "" when the recipe was refused. From a call with `check_only`: the
+  // recipe that has this name now, if any.
+  string recipe_id = 4;
 }
 
 // What an import did.
@@ -2567,6 +2580,10 @@ message ParamSpec {
   // "#RRGGBB" colours for the slider's track, left to right; empty = a
   // plain track.
   repeated string track_colors = 14;
+  // What the parameter does, in words: its unit, which way a larger value
+  // goes, what leaves the picture unchanged. For a tooltip, and for an agent
+  // choosing a value. English.
+  string description = 15;
 }
 
 // The parameter values an enum option stands for.
@@ -2614,6 +2631,9 @@ message ToolDescriptor {
   // returns a weight for each parameter, and the client moves those
   // parameters together in that ratio while the button is held.
   bool pick_drag = 12;
+  // What the tool is for and when to choose it over its neighbours, in
+  // words. English.
+  string description = 13;
 }
 
 // Everything a client needs to build its editing controls.
@@ -2809,7 +2829,7 @@ message SetEditsRootResponse {
 }
 
 // ---------------------------------------------------------
-// Catalogue Service (CAT-2, docs/todo_catalogue.md)
+// Catalogue Service
 // ---------------------------------------------------------
 // A catalogue is one folder holding a library's database, its caches and
 // the photos imported into it. A server runs on exactly one; an action

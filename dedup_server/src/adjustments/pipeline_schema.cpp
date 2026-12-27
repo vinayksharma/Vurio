@@ -1,3 +1,4 @@
+#include "adjustments/tool_help.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/pipeline_schema.hpp"
 #include "adjustments/recipe_calls.hpp"
@@ -19,11 +20,14 @@ namespace MediaDedup::Adjustments::PipelineSchema
 
         json refTo(const std::string &name) { return json{{"$ref", "#/$defs/" + name}}; }
 
-        json paramSchema(const ParamSpec &p)
+        // `help`: what the parameter does, in words (ToolHelp).
+        json paramSchema(const ParamSpec &p, const std::string &help)
         {
             json s = json::object();
             if (!p.label.empty())
                 s["title"] = p.label;
+            if (!help.empty())
+                s["description"] = help;
             switch (p.kind)
             {
             case ParamSpec::Kind::Number:
@@ -66,12 +70,12 @@ namespace MediaDedup::Adjustments::PipelineSchema
         }
 
         // `params` of a tool or a mask source: its parameters and a version.
-        json paramsSchema(const ToolDescriptor &d)
+        json paramsSchema(const ToolDescriptor &d, bool mask = false)
         {
             json properties = json::object();
             properties["version"] = json{{"type", "integer"}, {"minimum", 1}, {"maximum", d.version}};
             for (const ParamSpec &p : d.params)
-                properties[p.id] = paramSchema(p);
+                properties[p.id] = paramSchema(p, mask ? ToolHelp::maskParam(d.id, p.id) : ToolHelp::param(d.id, p.id));
             return json{{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
         }
 
@@ -105,8 +109,14 @@ namespace MediaDedup::Adjustments::PipelineSchema
             properties["drivers"] = driversSchema(d, !geometry);
             json s = json::object();
             s["title"] = d.label;
-            s["description"] = std::string(categoryName(d.category)) + " tool" +
-                               (d.lane_allowed ? "" : "; not allowed in a branch");
+            {
+                std::string text = ToolHelp::tool(d.id);
+                if (!text.empty())
+                    text += " ";
+                text += std::string("(A ") + categoryName(d.category) + " tool" +
+                        (d.lane_allowed ? "" : "; not allowed in a branch") + ".)";
+                s["description"] = text;
+            }
             s["type"] = "object";
             // `id` is required of a pipeline file's nodes (edges name them),
             // not of a chain's: the server gives a step an id when it has none.
@@ -129,7 +139,17 @@ namespace MediaDedup::Adjustments::PipelineSchema
                                 ConditionEngine::kEnvironmentName +
                                 " (environment.yaml). When it is false for a photo the step is switched off."}};
         defs["strength"] = json{{"type", "number"}, {"minimum", 0}, {"maximum", 1}, {"default", 1}};
+        if (!ToolHelp::mergeStrength().empty())
+            defs["strength"]["description"] = ToolHelp::mergeStrength();
         defs["blend"] = json{{"enum", Blend::modes()}, {"default", "normal"}};
+        {
+            std::string text;
+            for (const std::string &mode : Blend::modes())
+                if (!ToolHelp::blendMode(mode).empty())
+                    text += (text.empty() ? "" : " ") + mode + ": " + ToolHelp::blendMode(mode);
+            if (!text.empty())
+                defs["blend"]["description"] = text;
+        }
         defs["point"] = json{{"type", "array"},
                              {"minItems", 2},
                              {"maxItems", 2},
@@ -138,6 +158,10 @@ namespace MediaDedup::Adjustments::PipelineSchema
         json signal_ids = json::array();
         for (const SignalSpec &spec : SceneSignals::catalogue())
             signal_ids.push_back(spec.id);
+        std::string signal_help;
+        for (const SignalSpec &spec : SceneSignals::catalogue())
+            if (!ToolHelp::signal(spec.id).empty())
+                signal_help += (signal_help.empty() ? "" : " ") + spec.id + ": " + ToolHelp::signal(spec.id);
         const json points = json{{"type", "array"},
                                  {"minItems", 1},
                                  {"maxItems", Drivers::kMaxPoints},
@@ -171,7 +195,7 @@ namespace MediaDedup::Adjustments::PipelineSchema
              json::array({json{{"type", "object"},
                                {"title", "Follows a scene signal"},
                                {"required", json::array({"signal", "points"})},
-                               {"properties", json{{"signal", json{{"enum", signal_ids}}}, {"points", points}}},
+                               {"properties", json{{"signal", json{{"enum", signal_ids}, {"description", signal_help}}}, {"points", points}}},
                                {"additionalProperties", false}},
                           json{{"type", "object"},
                                {"title", "Follows a recipe parameter"},
@@ -191,18 +215,22 @@ namespace MediaDedup::Adjustments::PipelineSchema
         {
             const ToolDescriptor &d = source->descriptor();
             components.push_back(json{{"title", d.label},
+                                      {"description", ToolHelp::mask(d.id)},
                                       {"type", "object"},
                                       {"required", json::array({"source"})},
                                       {"properties", json{{"source", json{{"const", d.id}}},
                                                           {"version", json{{"type", "integer"}}},
-                                                          {"op", json{{"enum", json::array({"add", "subtract", "intersect"})}}},
-                                                          {"params", paramsSchema(d)}}}});
+                                                          {"op", json{{"enum", json::array({"add", "subtract", "intersect"})},
+                                                                      {"description", ToolHelp::maskField("op")}}},
+                                                          {"params", paramsSchema(d, true)}}}});
         }
         defs["mask"] = json{{"type", "object"},
                             {"description", "Where a branch applies. No components: everywhere."},
                             {"properties", json{{"components", json{{"type", "array"}, {"items", json{{"oneOf", components}}}}},
-                                                {"invert", json{{"type", "boolean"}, {"default", false}}},
-                                                {"feather", json{{"type", "number"}, {"minimum", 0}}}}}};
+                                                {"invert", json{{"type", "boolean"}, {"default", false},
+                                                                {"description", ToolHelp::maskField("invert")}}},
+                                                {"feather", json{{"type", "number"}, {"minimum", 0}, {"maximum", 0.5},
+                                                                 {"description", ToolHelp::maskField("feather")}}}}}};
 
         defs["choose"] = json{
             {"enum", json::array({"first"})},
@@ -352,8 +380,11 @@ namespace MediaDedup::Adjustments::PipelineSchema
                                       {"description",
                                        "What the pipeline needs of the software reading it: tool.<id>@<params version>, "
                                        "mask.<id>@<params version>, blend.<mode>, signal.<id>, field.<condition value>, "
-                                       "spec.parameters. "
-                                       "A reader that lacks one refuses the pipeline and says which."},
+                                       "spec.parameters, spec.parameters.conditions, spec.choose. "
+                                       "Optional: a reader works out what the content uses for itself, so a list "
+                                       "that is short or absent does no harm. A reader that lacks a name, listed "
+                                       "or used, refuses the pipeline and says which. README.md beside this file "
+                                       "has the full list."},
                                       {"items", json{{"type", "string"}, {"minLength", 1}}}}},
                                 {"parameters",
                                  json{{"type", "array"},
@@ -371,8 +402,8 @@ namespace MediaDedup::Adjustments::PipelineSchema
         schema["$id"] = "urn:vurio:pipeline:v1";
         schema["title"] = "Vurio pipeline file";
         schema["description"] = "Generated from the tool registry by the Vurio server; do not edit. "
-                                "docs/todo_pipeline_spec.md describes the format and the wiring rules a "
-                                "schema cannot express. $defs/chain and $defs/document are the shapes the "
+                                "README.md beside this file describes the format and the wiring rules a "
+                                "schema cannot express, and how to check a file. $defs/chain and $defs/document are the shapes the "
                                 "API (spec/api/v1) carries as JSON text.";
         schema["type"] = "object";
         schema["required"] = json::array({"format", "version", "pipelines"});

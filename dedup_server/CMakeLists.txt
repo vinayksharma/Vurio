@@ -134,7 +134,20 @@ add_custom_command(
     COMMENT "Embedding the lens profiles"
     VERBATIM
 )
-add_custom_target(gen_builtin_recipes DEPENDS ${BUILTIN_RECIPES_INC} ${LENS_PROFILES_INC})
+# API-FIX-1: what each tool and parameter is for, in words
+# (assets/tool_help.json), embedded for src/adjustments/tool_help.cpp.
+set(TOOL_HELP_JSON ${CMAKE_CURRENT_SOURCE_DIR}/assets/tool_help.json)
+set(TOOL_HELP_INC ${CMAKE_BINARY_DIR}/embedded/tool_help.inc)
+add_custom_command(
+    OUTPUT ${TOOL_HELP_INC}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/embedded
+    COMMAND ${CMAKE_COMMAND} -DIN=${TOOL_HELP_JSON} -DOUT=${TOOL_HELP_INC} -DTAG=VHELP
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_text.cmake
+    DEPENDS ${TOOL_HELP_JSON} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_text.cmake
+    COMMENT "Embedding the tool descriptions"
+    VERBATIM
+)
+add_custom_target(gen_builtin_recipes DEPENDS ${BUILTIN_RECIPES_INC} ${LENS_PROFILES_INC} ${TOOL_HELP_INC})
 
 # Find yaml-cpp
 find_package(yaml-cpp REQUIRED)
@@ -402,6 +415,7 @@ add_executable(media_dedup_server
     src/adjustments/tools/local_tone_tools.cpp
     src/adjustments/tools/lens_tool.cpp
     src/adjustments/lens_profiles.cpp
+    src/adjustments/tool_help.cpp
     src/adjustments/tools/look_tools.cpp
     src/adjustments/blend.cpp
     src/adjustments/drivers.cpp

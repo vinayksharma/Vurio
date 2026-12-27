@@ -16,6 +16,9 @@
 #include "adjustments/blend.hpp"
 #include "adjustments/render_plan.hpp"
 #include "adjustments/tool_registry.hpp"
+#include "adjustments/tool_help.hpp"
+#include "adjustments/masks.hpp"
+#include "adjustments/scene_signals.hpp"
 #include "adjustments/tools/detail_tools.hpp"
 #include "adjustments/tools/layer_tools.hpp"
 #include "adjustments/tools/look_tools.hpp"
@@ -140,6 +143,46 @@ TEST(BlendModeTest, MatApplyMatchesPixelFormula)
 }
 
 // ------------------------------------------------------------------- tools
+
+// API-FIX-1: every tool, mask source, parameter, blend mode and signal
+// says what it is for. A title and a range are not enough for someone,
+// or some agent, writing a recipe from the published schema.
+TEST(ToolHelpTest, EverythingPublishedHasItsWords)
+{
+    std::vector<std::string> missing;
+    for (const auto &d : ToolRegistry::instance().descriptors())
+    {
+        if (ToolHelp::tool(d.id).empty())
+            missing.push_back("tool " + d.id);
+        for (const auto &p : d.params)
+            if (ToolHelp::param(d.id, p.id).empty())
+                missing.push_back("tool " + d.id + "." + p.id);
+    }
+    for (const MaskSource *source : MaskRegistry::instance().sources())
+    {
+        const ToolDescriptor &d = source->descriptor();
+        if (ToolHelp::mask(d.id).empty())
+            missing.push_back("mask " + d.id);
+        for (const auto &p : d.params)
+            if (ToolHelp::maskParam(d.id, p.id).empty())
+                missing.push_back("mask " + d.id + "." + p.id);
+    }
+    for (const std::string &mode : Blend::modes())
+        if (ToolHelp::blendMode(mode).empty())
+            missing.push_back("blend " + mode);
+    for (const SignalSpec &spec : SceneSignals::catalogue())
+        if (ToolHelp::signal(spec.id).empty())
+            missing.push_back("signal " + spec.id);
+    for (const char *field : {"invert", "feather", "op"})
+        if (ToolHelp::maskField(field).empty())
+            missing.push_back(std::string("mask field ") + field);
+    if (ToolHelp::mergeStrength().empty())
+        missing.push_back("merge strength");
+    std::string all;
+    for (const auto &m : missing)
+        all += m + "\n";
+    EXPECT_TRUE(missing.empty()) << "assets/tool_help.json says nothing about:\n" << all;
+}
 
 TEST(LayerToolTest, RegistryServesTheCatalogueWithCategories)
 {

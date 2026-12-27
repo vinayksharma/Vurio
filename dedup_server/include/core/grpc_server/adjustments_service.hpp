@@ -11,6 +11,7 @@
 #include "adjustments/condition.hpp"
 #include "adjustments/engine_epoch.hpp"
 #include "adjustments/pipeline_requirements.hpp"
+#include "adjustments/tool_help.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/adjustment_store.hpp"
 #include "adjustments/export_models.hpp"
@@ -259,6 +260,9 @@ public:
             t->set_summary(d.summary);
             t->set_active_at_defaults(d.active_at_defaults);
             t->set_pick_hint(d.pick_hint);
+            const bool is_mask = d.category == MediaDedup::Adjustments::ToolCategory::Mask;
+            namespace Help = MediaDedup::Adjustments::ToolHelp;
+            t->set_description(is_mask ? Help::mask(d.id) : Help::tool(d.id));
             t->set_pick_drag(d.pick_drag);
             for (const auto& p : d.params) {
                 auto* ps = t->add_params();
@@ -280,6 +284,7 @@ public:
                 }
                 ps->set_custom_option(p.custom_option);
                 for (const auto& c : p.track_colors) ps->add_track_colors(c);
+                ps->set_description(is_mask ? Help::maskParam(d.id, p.id) : Help::param(d.id, p.id));
             }
         }
     }

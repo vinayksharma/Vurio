@@ -685,7 +685,7 @@ namespace MediaDedup::Adjustments
             // Stores the tables `chain` names and gives its steps the ids
             // they are stored under. False with the reason when a table
             // is neither readable in the file nor already in the library.
-            bool settle(nlohmann::json &chain, std::string &error) const
+            bool settle(nlohmann::json &chain, std::string &error, bool store = true) const
             {
                 std::set<std::string> used;
                 LutRefs::collect(chain, used);
@@ -707,7 +707,7 @@ namespace MediaDedup::Adjustments
                         error = "its LUT '" + called + "' cannot be read: " + t.error;
                         return false;
                     }
-                    if (LutStore::instance().isInitialized())
+                    if (store && LutStore::instance().isInitialized())
                     {
                         LutInfo info;
                         std::string why;
@@ -718,7 +718,7 @@ namespace MediaDedup::Adjustments
                         }
                         stored_as[key] = info.id;
                     }
-                    else
+                    else if (store)
                         stored_as[key] = LutLibrary::instance().put(t.lut);
                 }
                 LutRefs::rename(chain, stored_as);
@@ -885,7 +885,7 @@ namespace MediaDedup::Adjustments
         return ConflictPolicy::KeepBoth;
     }
 
-    RecipeStore::ImportResult RecipeStore::importJson(const std::string &text, ConflictPolicy policy)
+    RecipeStore::ImportResult RecipeStore::importJson(const std::string &text, ConflictPolicy policy, bool check_only)
     {
         ImportResult result;
         auto d = db();
@@ -927,11 +927,22 @@ namespace MediaDedup::Adjustments
                        RecipeCalls::validate(ready, o.name, v.error);
             // CATCHUP-7: the file's tables, kept under their own ids.
             if (v.ok)
-                v.ok = file_luts.settle(ready, v.error);
+                v.ok = file_luts.settle(ready, v.error, !check_only);
             if (!v.ok)
             {
                 o.outcome = "error";
                 o.message = v.error;
+                result.outcomes.push_back(o);
+                continue;
+            }
+            if (check_only)
+            {
+                o.outcome = "valid";
+                if (auto taken = RecipesOps::getByName(*d, o.name))
+                {
+                    o.id = taken->id;
+                    o.message = "a recipe with this name exists";
+                }
                 result.outcomes.push_back(o);
                 continue;
             }
@@ -947,6 +958,7 @@ namespace MediaDedup::Adjustments
             if (same_hash && policy != ConflictPolicy::KeepBoth)
             {
                 o.outcome = "skipped";
+                o.id = same_hash->id;
                 o.message = "already present as '" + same_hash->name + "'";
                 // Asking for a recipe that sits in the archive brings it back.
                 if (same_hash->archived && RecipesOps::setArchived(*d, same_hash->id, false))
@@ -962,6 +974,7 @@ namespace MediaDedup::Adjustments
                 {
                 case ConflictPolicy::Skip:
                     o.outcome = "skipped";
+                    o.id = same_name->id;
                     o.message = same_name->archived ? "an archived recipe has this name" : "a recipe with this name exists";
                     ++result.skipped;
                     result.outcomes.push_back(o);
@@ -969,6 +982,7 @@ namespace MediaDedup::Adjustments
                 case ConflictPolicy::Replace:
                 {
                     RecipeRow row = *same_name;
+                    o.id = row.id;
                     row.description = description;
                     row.chain = ready.dump();
                     row.content_hash = hash;
@@ -999,6 +1013,7 @@ namespace MediaDedup::Adjustments
             RecipeRow row = rowFor(newId(), name, description, ready, has_geometry, "imported");
             if (RecipesOps::insert(*d, row))
             {
+                o.id = row.id;
                 o.outcome = name == o.name ? "imported" : "renamed";
                 if (name != o.name)
                     o.message = "stored as '" + name + "'";

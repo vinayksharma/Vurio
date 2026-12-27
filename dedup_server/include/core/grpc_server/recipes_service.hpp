@@ -349,7 +349,8 @@ public:
     grpc::Status ImportRecipes(grpc::ServerContext* context, const vurio::dedup::ImportRecipesRequest* request,
                                vurio::dedup::ImportRecipesResult* reply) override {
         auto& store = MediaDedup::Adjustments::RecipeStore::instance();
-        auto r = store.importJson(request->json(), MediaDedup::Adjustments::RecipeStore::policyFromString(request->conflict_policy()));
+        auto r = store.importJson(request->json(), MediaDedup::Adjustments::RecipeStore::policyFromString(request->conflict_policy()),
+                                  request->check_only());
         if (r.ok && (r.imported > 0 || r.replaced > 0)) {
             nlohmann::json names = nlohmann::json::array();
             for (const auto& o : r.outcomes)
@@ -367,6 +368,7 @@ public:
             po->set_name(o.name);
             po->set_outcome(o.outcome);
             po->set_message(o.message);
+            po->set_recipe_id(o.id);
         }
         return grpc::Status::OK;
     }

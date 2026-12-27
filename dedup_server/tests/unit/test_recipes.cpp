@@ -299,8 +299,33 @@ TEST_F(RecipeStoreTest, ExportImportRoundTripConflictsAndDedup)
     EXPECT_EQ(skipped.skipped, 2);
     EXPECT_EQ(skipped.outcomes[0].outcome, "skipped");
 
+    // API-FIX-1: each outcome names the stored recipe, so a caller can
+    // apply it without listing the library and matching names.
+    EXPECT_EQ(skipped.outcomes[0].id, mono_id);
+
+    // API-FIX-1: a check stores nothing and says what an import would.
+    {
+        json probe = {{"format", "vurio-recipes"}, {"version", 1}};
+        probe["recipes"] = json::array({{{"name", "Fine"}, {"chain", json::parse(R"([{"tool":"gamma","params":{"version":1,"gamma":1.2}}])")}},
+                                        {{"name", "Broken"}, {"chain", json::parse(R"([{"tool":"exposure","params":{"version":1,"ev":50}}])")}},
+                                        {{"name", "Misspelt"}, {"chain", json::parse(R"([{"tool":"exposure","params":{"version":1,"evv":1}}])")}}});
+        const size_t before = store.list().size();
+        auto checked = store.importJson(probe.dump(), RecipeStore::ConflictPolicy::KeepBoth, true);
+        ASSERT_TRUE(checked.ok);
+        ASSERT_EQ(checked.outcomes.size(), 3u);
+        EXPECT_EQ(checked.outcomes[0].outcome, "valid");
+        EXPECT_EQ(checked.outcomes[1].outcome, "error");
+        EXPECT_FALSE(checked.outcomes[1].message.empty());
+        EXPECT_EQ(checked.outcomes[2].outcome, "error");
+        EXPECT_EQ(checked.imported, 0);
+        EXPECT_EQ(store.list().size(), before);
+    }
+
     // Keep both: stored again under a suffixed name.
     auto both = store.importJson(text, RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_EQ(both.outcomes.size(), 2u);
+    EXPECT_FALSE(both.outcomes[0].id.empty());
+    EXPECT_NE(both.outcomes[0].id, mono_id);
     EXPECT_EQ(both.imported, 2);
     EXPECT_EQ(both.outcomes[0].outcome, "renamed");
     EXPECT_NE(both.outcomes[0].message.find("Mono 2"), std::string::npos);

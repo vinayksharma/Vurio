@@ -1,10 +1,12 @@
 # Vurio API, version 1
 
-Generated from `src/api/dedup.proto` by the unit test `ApiSpecTest`; do not edit.
+Generated from the definition by the unit test `ApiSpecTest`; do not edit.
 Change the descriptions in the definition and run the test with `VURIO_UPDATE_SPEC=1`.
 
-The API is gRPC. The definition is protocol buffers version 3, package `vurio.dedup`; a client in any
-language is generated from it. This page covers every service.
+The API is gRPC. The definition is protocol buffers version 3, package `vurio.dedup`, published beside
+this page as [dedup.proto](dedup.proto); a client in any language is generated from it.
+This page covers every service. [README.md](README.md) says how to connect and how to tell
+whether a call worked.
 
 Text fields that carry structured content say what they follow:
 
@@ -94,7 +96,7 @@ the reply's success flag and error_message.
 | `DissolveFaceCluster` | [DissolveFaceClusterRequest](#dissolvefaceclusterrequest) | [FaceClusterActionResponse](#faceclusteractionresponse) | Deletes a cluster and sets its faces loose, so the face scan groups them again under the current rules. The person and their other names are deleted when this was their only cluster. What "not this person" recorded against the cluster is forgotten. Refused with success false and "Failed to dissolve cluster" when the cluster does not exist. |
 | `GetDayFiles` | [GetDayFilesRequest](#getdayfilesrequest) | [GetDayFilesResponse](#getdayfilesresponse) | More photographs of one day of the day view, in the order GetDayGroups lists them. Send the same search fields the day list was fetched with. A day with no photographs answers an empty list. INVALID_ARGUMENT: `day` is empty. UNIMPLEMENTED and UNAVAILABLE: as GetDayGroups. |
 | `EjectDuplicates` | [EjectDuplicatesRequest](#ejectduplicatesrequest) | [EjectDuplicatesResponse](#ejectduplicatesresponse) | Ejects files: moves each into the eject folder of its location and points the catalogue at the new place. Any file of the catalogue can be ejected, not only a duplicate. The eject folder is a folder "ejected_<uuid>" in the location, made at the location's first eject. A file whose name is taken there goes into a sub-folder "<name>_<n>". Each eject is written to the audit trail. The catalogue is updated once, after all the moves. If that fails every move is taken back and every file counts as failed. A file already in an eject folder counts as a success. A file on a disconnected volume is skipped. Always answers OK; the reply carries the counts. |
-| `UndoEjectDuplicates` | [UndoEjectDuplicatesRequest](#undoejectduplicatesrequest) | [UndoEjectDuplicatesResponse](#undoejectduplicatesresponse) | Restores ejected files: moves each back to the place it was ejected from and points the catalogue at it again. Each restore is written to the audit trail. An eject folder left empty is removed. A file is skipped when the volume of its eject folder or of its original place is disconnected. An ejected file that is gone from the disk counts as failed and its eject record is dropped. Always answers OK; the reply carries the counts. |
+| `UndoEjectDuplicates` | [UndoEjectDuplicatesRequest](#undoejectduplicatesrequest) | [UndoEjectDuplicatesResponse](#undoejectduplicatesresponse) | Restores ejected files: moves each back to the place it was ejected from and points the catalogue at it again. Each restore is written to the audit trail. An eject folder left empty is removed. A file is skipped when the volume of its eject folder or of its original place is disconnected. An ejected file that is gone from the disk counts as failed and its eject record is dropped. A restore never replaces a file: when something is already at the original place the ejected file stays where it is, with its record, and counts as failed. Always answers OK; the reply carries the counts. |
 | `RestoreDayEjected` | [RestoreDayEjectedRequest](#restoredayejectedrequest) | [UndoEjectDuplicatesResponse](#undoejectduplicatesresponse) | Restores every folded ejected photograph of one day of the day view, as UndoEjectDuplicates does. Ejected photographs of the day that are still shown on their own are left alone. A day with nothing folded answers success with all counts 0. INVALID_ARGUMENT: `day` is empty. |
 | `SetDayEjectFold` | [SetDayEjectFoldRequest](#setdayejectfoldrequest) | [SetDayEjectFoldResponse](#setdayejectfoldresponse) | Folds every ejected photograph of one day into the day's tile, or unfolds them so each is shown on its own again. Moves no file and is not written to the audit trail. INVALID_ARGUMENT: `day` is empty. INTERNAL: the change could not be saved. |
 | `GetEjectSettings` | [Empty](#empty) | [EjectSettings](#ejectsettings) | When an ejected photograph stops being shown on its own. Until something is stored: folding on, after 24 hours. |
@@ -120,8 +122,8 @@ status.
 | Call | Takes | Returns | What it does |
 |---|---|---|---|
 | `ResetErrors` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Marks every file whose processing failed as not yet processed, so the next scan tries it again. Files that are only waiting (queued, or held back while the server is busy) are left as they are. Nothing is moved or deleted. `success` is false when the catalogue could not be written. The counts are not filled. |
-| `EjectErrors` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Moves every file whose processing failed out of the library, into a folder named `errored_<uuid>` at the top of the file's own location. The folder is made on first use and reused after that. A file is copied, the copy is compared with the original (SHA-1), the catalogue is updated to the new path, and only then is the original removed: a file is never lost half way. A file of the same name already in the folder is not overwritten; the new one goes into a subfolder `<name>_1`, `<name>_2`, ... Each file moved leaves an `eject` row in the audit trail with `category` "errored". UndoEjectErrors puts the files back. The files taken are all those with a negative processing state, which today includes files that are only queued or held back, not just the ones ResetErrors would retry. `success_count` and `failure_count` count files. A file fails when its location is not registered, the file is not on disk, or the copy did not match. |
-| `UndoEjectErrors` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Moves every file that EjectErrors moved back to the path it came from, verified the same way, and marks it as not yet processed with its recorded errors cleared, so it is tried again. A file already at the original path is overwritten. The eject folder is removed once it is empty. Each file restored leaves a `restore` row in the audit trail. A file no longer in the eject folder counts as a failure and its eject record is dropped. |
+| `EjectErrors` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Moves every file whose processing failed out of the library, into a folder named `errored_<uuid>` at the top of the file's own location. The folder is made on first use and reused after that. A file is copied, the copy is compared with the original (SHA-1), the catalogue is updated to the new path, and only then is the original removed: a file is never lost half way. A file of the same name already in the folder is not overwritten; the new one goes into a subfolder `<name>_1`, `<name>_2`, ... Each file moved leaves an `eject` row in the audit trail with `category` "errored". UndoEjectErrors puts the files back. The files taken are those ResetErrors would retry: a file that is only queued or held back has not failed and stays. `success_count` and `failure_count` count files. A file fails when its location is not registered, the file is not on disk, or the copy did not match. |
+| `UndoEjectErrors` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Moves every file that EjectErrors moved back to the path it came from, verified the same way, and marks it as not yet processed with its recorded errors cleared, so it is tried again. A restore never replaces a file: when something is already at the original path the ejected file stays in the eject folder, with its record, and counts as a failure. The eject folder is removed once it is empty. Each file restored leaves a `restore` row in the audit trail. A file no longer in the eject folder counts as a failure and its eject record is dropped. A file whose drive is not connected is counted in `skipped_unavailable` and keeps its record. |
 | `EjectIgnored` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Moves every file the server set aside as not worth processing (an ignored file) out of the library, into a folder named `ignored_<uuid>` at the top of the file's own location. Works as EjectErrors does, with `category` "ignored" in the audit trail. UndoEjectIgnored puts the files back. |
 | `UndoEjectIgnored` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Moves every file that EjectIgnored moved back to the path it came from and marks it as not yet processed, so it is looked at again. Works as UndoEjectErrors does, but recorded errors are kept. |
 | `PurgeEjectedAndErrored` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Forgets every ejected file: those ejected by hand as duplicates and those ejected as errored or ignored. Their records leave the catalogue (the file's row, its duplicate memberships, errors, thumbnails and the record of the eject); a duplicate group that loses its representative gets the next best one. The files themselves stay in the eject folders and are not deleted. Not reversible: a purged file can no longer be restored by an undo call. Each file leaves a `purge` row in the audit trail. `success_count` and `failure_count` count files. |
@@ -129,7 +131,7 @@ status.
 | `ClearAllFaceGroups` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | FACE-8b: wipe the people layer — every cluster, person, alias, cannot-link, exemplar and pin. Detected faces and embeddings stay; the sweep regroups from scratch (fresh unnamed clusters within ticks). |
 | `PauseProcessing` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Pauses background work: scheduled jobs and the worker pool stop taking work, and a scan or duplicate search that is running is abandoned. Stays paused until ResumeProcessing or a restart of the server. Calling it while paused changes nothing. `success` is false only when the server has no scheduler. |
 | `ResumeProcessing` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Lets background work run again after PauseProcessing. Calling it when nothing is paused changes nothing. An integrity check pauses and resumes on its own; resuming while one runs lets other work write to the catalogue under it. `success` is false only when the server has no scheduler. |
-| `StartDatabaseIntegrityCheck` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Starts the integrity check in the background and returns at once; follow it with GetDatabaseIntegrityCheckStatus. Only one runs at a time: a second call answers `success` false with a message. The check pauses background work, then removes from the catalogue the records of every file that is no longer on disk, duplicate groups left with one member or none, and thumbnails, analysis results, errors and edit records that belong to no file. It compacts the database, resumes background work, then re-reads the metadata of RAW files and resolves place names. It never deletes a photograph or an edit's sidecar file; the only files it deletes are orphaned thumbnails. A file on a drive that is not connected is not on disk and its records are removed like any other missing file's. |
+| `StartDatabaseIntegrityCheck` | [Empty](#empty) | [AdvancedActionResponse](#advancedactionresponse) | Starts the integrity check in the background and returns at once; follow it with GetDatabaseIntegrityCheckStatus. Only one runs at a time: a second call answers `success` false with a message. The check pauses background work, then removes from the catalogue the records of every file that is no longer on disk, duplicate groups left with one member or none, and thumbnails, analysis results, errors and edit records that belong to no file. It compacts the database, resumes background work, then re-reads the metadata of RAW files and resolves place names. It never deletes a photograph or an edit's sidecar file; the only files it deletes are orphaned thumbnails. A file whose drive is not connected, or whose location's folder cannot be read, is left alone and counted in `files_unreachable`: nothing is known about it. |
 | `GetDatabaseIntegrityCheckStatus` | [Empty](#empty) | [IntegrityCheckStatusResponse](#integritycheckstatusresponse) | Where the integrity check is and what it has removed so far. After a check the last one's numbers stay until the next starts. All zero with an empty phase when none has run since the server started. |
 | `ClearAllCaches` | [Empty](#empty) | [ClearCachesResponse](#clearcachesresponse) | Deletes everything the server can make again: every thumbnail and preview file with their records, the viewer's full-resolution renders, generated masks, and the memory of files whose thumbnail or preview failed to generate, so they are tried again. Photographs, edits and the catalogue's other records are untouched. Thumbnails and previews are made again when next asked for. |
 | `ConfigurePurityOrder` | [ConfigurePurityOrderRequest](#configurepurityorderrequest) | [AdvancedActionResponse](#advancedactionresponse) | Sets the order of the tests that choose a duplicate group's representative (the file to keep) and saves it in the configuration. The duplicate finder then regroups with the new order. The text is not checked here: see `purity_order` for how it is read. `success` is false only when the server has no configuration. |
@@ -234,7 +236,7 @@ document when the previous frame returns.
 ### CatalogueService
 
 ---------------------------------------------------------
-Catalogue Service (CAT-2, docs/todo_catalogue.md)
+Catalogue Service
 ---------------------------------------------------------
 A catalogue is one folder holding a library's database, its caches and
 the photos imported into it. A server runs on exactly one; an action
@@ -902,7 +904,8 @@ the action worked is said here.
 | 1 | `success` | `bool` | True when the action was done. For an eject, an undo and the purge, which work file by file: true when at least one file was done or none failed, so true with a non-zero `failure_count` means some files were left. |
 | 2 | `success_count` | `int32` | Files done. Filled only by the ejects, their undos and the purge; 0 from every other call. |
 | 3 | `failure_count` | `int32` | Files that could not be done and were left as they were. Filled only by the ejects, their undos and the purge; 0 from every other call. |
-| 4 | `error_message` | `string` | Why the action failed, in English, for a log or an alert. Empty on success. For an eject, set only when no file was done, and then it is the last file's error. Some failures give no message. |
+| 4 | `error_message` | `string` | Why the action failed, in English, for a log or an alert. Empty on success. For an eject, an undo and the purge: the reason the last failed file was left, whenever `failure_count` is not 0. |
+| 5 | `skipped_unavailable` | `int32` | Files left as they are because their drive is not connected. They are neither done nor failed; run the call again with the drive connected. Filled only by the undos of the bulk ejects. |
 
 ### IntegrityCheckStatusResponse
 
@@ -921,6 +924,7 @@ last one.
 | 8 | `artifacts_removed` | `int32` | Analysis records (embeddings and the like) removed because their photograph is no longer in the catalogue. |
 | 9 | `errors_removed` | `int32` | Processing error records removed: those of files no longer in the catalogue and those of files that have since been processed. |
 | 10 | `current_phase` | `string` | What the check is doing, in English, to show as it is; the wording may change. "Complete" when it ended well, "Failed: " and the reason when it did not, empty when none has run. |
+| 11 | `files_unreachable` | `int32` | Files left as they are because their drive is not connected or their location's folder could not be read. Run the check again with the drive connected to have them looked at. |
 
 ### ClearCachesResponse
 
@@ -1393,6 +1397,7 @@ A pipeline file to import.
 |---|---|---|---|
 | 1 | `json` | `string` | The file's text. A file in the older "vurio-recipes" format is accepted too. JSON: [pipeline file](../../pipeline/v1/pipeline.schema.json). |
 | 2 | `conflict_policy` | `string` | What to do when a name is already taken: "keep_both" (the new one is renamed), "replace" or "skip". |
+| 3 | `check_only` | `bool` | True: check the file and store nothing. Every check an import makes is made (the format, each tool and its values, masks, conditions, parameters, calls of other recipes, colour tables); a recipe that would be accepted answers `outcome` "valid", one that would be refused "error" with the reason. Use it to try a pipeline file before offering it to anyone. |
 
 ### ImportOutcome
 
@@ -1401,8 +1406,9 @@ What became of one recipe in an imported file.
 | # | Field | Type | Meaning |
 |---|---|---|---|
 | 1 | `name` | `string` | The recipe's name in the file. |
-| 2 | `outcome` | `string` | "imported", "renamed", "replaced", "skipped" or "error". |
-| 3 | `message` | `string` | The new name when renamed, the reason when refused; "" otherwise. |
+| 2 | `outcome` | `string` | "imported", "renamed", "replaced", "skipped" or "error"; "valid" from a call with `check_only`. |
+| 3 | `message` | `string` | The new name when renamed, the reason when refused or skipped; "" otherwise. |
+| 4 | `recipe_id` | `string` | The stored recipe, to pass to ApplyRecipe and the other recipe calls: the one just stored or replaced, or the one already there when skipped. "" when the recipe was refused. From a call with `check_only`: the recipe that has this name now, if any. |
 
 ### ImportRecipesResult
 
@@ -1589,6 +1595,7 @@ One parameter of a tool or a mask source: its type, limits and default.
 | 12 | `presets` | list of [ParamPreset](#parampreset) | For an enum whose options are shortcuts for values of OTHER parameters: picking an option that has a preset sets those parameters. |
 | 13 | `custom_option` | `string` | The option to select when a parameter named by a preset is changed by hand; "" = none. |
 | 14 | `track_colors` | list of `string` | "#RRGGBB" colours for the slider's track, left to right; empty = a plain track. |
+| 15 | `description` | `string` | What the parameter does, in words: its unit, which way a larger value goes, what leaves the picture unchanged. For a tooltip, and for an agent choosing a value. English. |
 
 ### ParamPreset
 
@@ -1618,6 +1625,7 @@ where it may be placed.
 | 10 | `active_at_defaults` | `bool` | It changes the picture even with every parameter at its default. |
 | 11 | `pick_hint` | `string` | Not empty: the tool has an eyedropper (PreviewService.PickParams), and this says what to click on. |
 | 12 | `pick_drag` | `bool` | False: PickParams returns the values to set, for one click. True: it returns a weight for each parameter, and the client moves those parameters together in that ratio while the button is held. |
+| 13 | `description` | `string` | What the tool is for and when to choose it over its neighbours, in words. English. |
 
 ### ToolDescriptors
 

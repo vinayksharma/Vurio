@@ -1,0 +1,391 @@
+{
+ "tools": {
+  "rotate": {
+   "about": "Turns the picture: whole quarter turns first, then a fine straighten angle about the centre. Positive values turn the picture clockwise as the viewer sees it. A quarter turn only swaps width and height; a straighten angle makes the canvas grow to the bounding box of the turned picture, leaving black corners, so the next geometry step must be a crop that lies inside the turned picture or the edit is refused.",
+   "params": {
+    "quarter_turns": "Number of exact 90 degree turns, clockwise as seen: 1 puts the top of the picture on the right, 2 is upside down, 3 is one quarter turn counter-clockwise. No pixels are resampled.",
+    "angle": "Straighten angle in degrees, applied after the quarter turns. Positive turns the picture clockwise, negative counter-clockwise. Any value other than 0 requires a following crop inside the turned picture."
+   }
+  },
+  "crop": {
+   "about": "Cuts a rectangle out of the picture as it arrives at this step. The four numbers are fractions of the canvas the crop receives, with the origin at its top left corner: after a rotate that is the turned (and, with a straighten angle, enlarged) canvas, not the original photograph. After a straighten angle all four corners of the rectangle must lie on the turned picture (about half a percent of slack), otherwise the edit is refused.",
+   "params": {
+    "left": "Distance of the rectangle's left edge from the left edge of the incoming canvas, as a fraction of that canvas's width. left + width may not exceed 1.",
+    "top": "Distance of the rectangle's top edge from the top edge of the incoming canvas, as a fraction of that canvas's height. top + height may not exceed 1.",
+    "width": "Width of the rectangle as a fraction of the incoming canvas's width. Must be at least 0.01.",
+    "height": "Height of the rectangle as a fraction of the incoming canvas's height. Must be at least 0.01.",
+    "aspect": "The aspect lock of the app's crop control, stored so the panel can restore it. The server does not enforce it and it changes no pixels. One of: free, original, 1:1, 3:2, 4:3, 5:4, 16:9, custom.",
+    "custom_aspect": "The width divided by height the app's control locks to when aspect is custom. Like aspect it is only remembered for the control; the rectangle itself is what is rendered."
+   }
+  },
+  "perspective": {
+   "about": "Keystone correction: pulls the two corners of one edge inward, by up to a quarter of the canvas at full value, which squares converging lines. The canvas keeps its size. It is not allowed in a branch.",
+   "params": {
+    "vertical": "Positive narrows the top edge, negative narrows the bottom edge (corners move in by up to 25% of the width at 1 or -1).",
+    "horizontal": "Positive narrows the right edge, negative narrows the left edge (corners move in by up to 25% of the height at 1 or -1).",
+    "auto_fill": "When on, the largest centred rectangle of the canvas's shape inside the warped picture is scaled up to fill the canvas, so no empty corners show. When off, the corners are black and a crop should remove them."
+   }
+  },
+  "exposure": {
+   "about": "Brightens or darkens the whole picture in photographic stops, as a gain on linear light, the way a camera's exposure compensation does. Pick it for \"brighter\" or \"darker\" overall; use gamma or levels to move only the midtones, and bright_contrast for a flat offset or a contrast change. Nothing is clipped by this step, so values pushed above white can still be brought back by a later step.",
+   "params": {
+    "ev": "Exposure change in stops: every stop doubles (positive) or halves (negative) the light. 0 is no change. About 0.3 is a slight brightening, 1 is clearly brighter."
+   }
+  },
+  "bright_contrast": {
+   "about": "A simple offset and contrast change made on the encoded (display) values, not on linear light. Pick it for more or less contrast, or for a flat lift that also raises the blacks; pick exposure for a natural change of light and gamma or levels to move midtones while black and white stay put.",
+   "params": {
+    "brightness": "Adds this fraction of the full black to white range to every encoded value, so blacks lift as much as highlights. Positive is brighter, 0 is no change. 0.05 is a slight lift.",
+    "contrast": "Scales tones about encoded mid-grey (0.5) by 1 + contrast. Positive pushes darks darker and lights lighter, negative flattens, and -1 turns the picture into flat mid-grey. 0.1 is a gentle increase."
+   }
+  },
+  "white_balance": {
+   "about": "Removes or adds an overall colour cast with per-channel gains on linear light, scaled so a neutral grey keeps its brightness. Pick it for \"warmer\", \"cooler\" or a green or magenta cast; use color_filter for a tinted filter look and color_grade to colour shadows and highlights differently. This describes params version 2; version 1 used much weaker linear gains per unit (a full temperature of 1 was about what 0.22 is now) and stored version 1 values are converted automatically when read.",
+   "params": {
+    "temperature": "Positive is warmer (more red, less blue, towards yellow and orange); negative is cooler and bluer. 0 is no change. Each 0.25 is one stop up for red and one down for blue, so 0.05 to 0.1 is a slight warming.",
+    "tint": "Positive takes green away, moving the picture towards magenta; negative adds green. 0 is no change. A full 1 halves green before brightness is rebalanced, so 0.1 is a gentle correction."
+   }
+  },
+  "saturation": {
+   "about": "Makes every colour in the picture more or less vivid by scaling its distance from its own grey (linear luminance), keeping brightness. Pick it for an overall change; use hsl to change only one colour family and monochrome for a controlled black and white. It treats all colours alike and does not protect skin tones.",
+   "params": {
+    "amount": "Colour strength is multiplied by 1 + amount: 0 is no change, -1 removes all colour (greyscale), 1 doubles it. 0.1 to 0.2 is a gentle boost."
+   }
+  },
+  "hue": {
+   "about": "Turns every colour in the picture around the colour wheel by the same angle, keeping greys grey. Pick it for a global colour shift or special effect; use hsl to shift only one colour family and white_balance to fix a cast.",
+   "params": {
+    "degrees": "Angle of the turn in degrees; 0 is no change and 180 or -180 gives roughly opposite colours. Positive turns red towards magenta and yellow towards orange; negative turns red towards orange and green towards aqua."
+   }
+  },
+  "monochrome": {
+   "about": "Converts the picture to black and white by a weighted mix of the red, green and blue channels on linear light, with an optional colour tone such as sepia. Pick it over saturation at -1 when the user wants control over how bright each colour becomes in grey (dark skies, light skin) or a toned print. Unlike most tools it changes the picture at its default settings.",
+   "params": {
+    "preset": "The colour filter the conversion imitates. neutral is normal luminance; red, orange and yellow filters darken blue skies; green lightens foliage; blue lightens blues. Only custom uses the red, green and blue weights.",
+    "red": "How much the red channel contributes to the grey. Used only when preset is custom. The three weights are divided by their sum, so only their proportion matters; more red lightens reds and skin and darkens skies.",
+    "green": "How much the green channel contributes to the grey. Used only when preset is custom. The three weights are divided by their sum; more green lightens foliage.",
+    "blue": "How much the blue channel contributes to the grey. Used only when preset is custom. The three weights are divided by their sum; more blue lightens skies and darkens skin.",
+    "tint_hue": "Colour of the tone laid over the grey picture, as an angle on the colour wheel: 0 red, 60 yellow, 120 green, 180 cyan, 240 blue, 300 magenta. About 40 is sepia. Has no effect while tint_amount is 0.",
+    "tint_amount": "Strength of the tone, from 0 (pure grey) to 1 (fully toned with a soft, 35 percent saturated version of tint_hue). Toning also darkens the picture slightly. 0.3 is a light sepia.",
+    "enabled_mono": "Turns the whole tool on or off. When off the step changes nothing: the picture stays in colour and the tint is not applied either."
+   }
+  },
+  "color_filter": {
+   "about": "Tints the whole picture as a coloured glass filter in front of the lens would, by per-channel gains on linear light that keep the brightness of a neutral grey. Pick it for a deliberate colour wash (a warming or cooling filter, a coloured look); use white_balance to correct a cast and color_grade to tint shadows and highlights separately. It does nothing until density is above 0.",
+   "params": {
+    "hue": "Colour of the filter as an angle on the colour wheel: 0 red, 60 yellow, 120 green, 180 cyan, 240 blue, 300 magenta. About 40 is a warming orange and about 210 a cooling blue.",
+    "saturation": "How pure the filter's colour is, from 0 (a clear filter, no tint whatever the density) to 1 (a fully saturated colour).",
+    "density": "How strongly the filter is applied, from 0 (no change) to 1 (full filter). 0.1 to 0.2 is a subtle wash; at high density with a saturated colour the opposite colours go very dark."
+   }
+  },
+  "gamma": {
+   "about": "Brightens or darkens the midtones with a single power curve on the encoded values, leaving pure black and pure white where they are. Pick it for \"lift the midtones\" without changing the end points; use exposure for a change of light, levels when the black and white points must also move, and curves for anything shaped. It clips its input to the 0 to 1 range first.",
+   "params": {
+    "gamma": "Each encoded value is raised to the power 1/gamma. 1 is no change, above 1 brightens midtones and shadows, below 1 darkens them. 1.1 is a gentle lift."
+   }
+  },
+  "vignette": {
+   "about": "Darkens or brightens the picture towards its edges and corners, centred on the middle of the frame, by scaling the light (linear values). Pick it to draw the eye to the centre or to lighten dark corners; the lens tool has its own correction for a lens's measured vignetting. It does nothing while amount is 0.",
+   "params": {
+    "amount": "Share of light removed where the vignette is at full strength. Positive darkens the edges (1 takes them to black), negative brightens them, 0 is no change. 0.2 to 0.3 is a gentle darkening.",
+    "midpoint": "Where the falloff begins, as a fraction of the distance from the centre to the corner: 0 starts at the centre, 0.5 halfway out, and 1 at the corner, which leaves almost nothing affected.",
+    "roundness": "Shape of the vignette. 0 is an ellipse that follows the frame's proportions; 1 is a true circle sized to the shorter side, so on a wide picture the far ends darken more.",
+    "feather": "Width of the transition from untouched to full strength, as a fraction of the centre to corner distance, starting at the midpoint. Larger is softer; near 0 gives a hard edge."
+   }
+  },
+  "levels": {
+   "about": "Sets the black point, white point and midtone brightness, and optionally limits the output range, with one curve applied alike to all three channels of the encoded values. Pick it to stretch a flat picture to full contrast or to fade the blacks; use curves for a free shape and gamma when only the midtones should move. Its input is clipped to the 0 to 1 range.",
+   "params": {
+    "in_black": "Encoded input value (0 is black, 1 is white) that becomes black; everything darker is cut to black. Raising it deepens shadows and adds contrast. It must stay at least 0.01 below in_white.",
+    "in_white": "Encoded input value that becomes white; everything brighter is cut to white. Lowering it brightens the picture and adds contrast. 1 is no change.",
+    "gamma": "Midtone brightness between the two input points, applied as a power of 1/gamma. 1 is no change, above 1 brightens the midtones, below 1 darkens them. 1.1 is a gentle lift.",
+    "out_black": "Encoded value that black is mapped to. 0 is no change; raising it lifts the blacks to grey for a faded, matte look (0.05 is a light fade).",
+    "out_white": "Encoded value that white is mapped to. 1 is no change; lowering it dims the brightest tones. Setting it below out_black inverts the picture."
+   }
+  },
+  "curves": {
+   "about": "Remaps tones through freely shaped curves on the encoded values: a master curve for all channels, then one curve per colour channel. Pick it for shaped contrast (an S-curve), lifting only shadows or holding only highlights, or per-channel colour shifts by tone; levels and gamma cover the simpler cases. Each curve is a list of 2 to 16 [input, output] points with both numbers from 0 (black) to 1 (white), joined smoothly; [[0,0],[1,1]] is no change, and the input is clipped to 0 to 1.",
+   "params": {
+    "rgb": "Master curve applied to all three channels before the per-channel curves. A point above the diagonal brightens that tone and one below darkens it; [[0,0],[0.25,0.2],[0.75,0.8],[1,1]] is a gentle contrast S-curve.",
+    "red": "Curve for the red channel alone, applied after the master curve. Raising it adds red at those tones and lowering it moves them towards cyan. [[0,0],[1,1]] is no change.",
+    "green": "Curve for the green channel alone, applied after the master curve. Raising it adds green at those tones and lowering it moves them towards magenta. [[0,0],[1,1]] is no change.",
+    "blue": "Curve for the blue channel alone, applied after the master curve. Raising it adds blue at those tones and lowering it moves them towards yellow. [[0,0],[1,1]] is no change."
+   }
+  },
+  "hsl": {
+   "about": "Changes the hue, saturation or brightness of one colour family at a time (the Color Mixer), leaving other colours alone: bluer skies, less orange skin, darker greens. A pixel is assigned by its hue to the two nearest of eight bands, centred on the colour wheel at red 0, orange 30, yellow 60, green 120, aqua 180, blue 240, purple 280 and magenta 320 degrees, and shares their settings in proportion. It works on encoded values clipped to 0 to 1, fades out on weakly coloured pixels and does not touch greys; use saturation or hue for a change to all colours at once.",
+   "params": {
+    "*_hue": "Turns the hue of that colour band by this many degrees; 0 is no change. Positive moves up the colour wheel (red to orange, yellow to green, blue to purple); negative moves down (red to magenta, blue to aqua).",
+    "*_sat": "Multiplies the saturation of that colour band by 1 + value: 0 is no change, -1 turns the band grey, 1 doubles its saturation. 0.15 is a gentle boost.",
+    "*_lum": "Brightens or darkens that colour band. 0 is no change; 1 moves it halfway to full brightness and -1 halves its brightness. For example a negative blue_lum darkens a blue sky."
+   }
+  },
+  "channel_mixer": {
+   "about": "Rebuilds each output colour channel as a weighted sum of the red, green and blue input channels: a plain 3 by 3 matrix on linear light, applied exactly as entered. Pick it for channel swaps, strong creative colour shifts or infrared-style looks; for ordinary colour corrections white_balance, hsl or color_grade are easier to set correctly. The identity is 1 for red_r, green_g and blue_b and 0 elsewhere; keep each output's three weights summing to 1 if neutral greys should stay neutral and equally bright.",
+   "params": {
+    "red_r": "Share of the red input in the red output. 1 with red_g and red_b at 0 leaves red unchanged; lower values weaken red, shifting the picture towards cyan.",
+    "red_g": "Share of the green input added to the red output. 0 is no change; positive makes green things redder (towards yellow), negative takes red out of them.",
+    "red_b": "Share of the blue input added to the red output. 0 is no change; positive makes blue things redder (towards magenta), negative takes red out of them.",
+    "green_r": "Share of the red input added to the green output. 0 is no change; positive makes red things greener (towards yellow), negative takes green out of them.",
+    "green_g": "Share of the green input in the green output. 1 with green_r and green_b at 0 leaves green unchanged; lower values weaken green, shifting the picture towards magenta.",
+    "green_b": "Share of the blue input added to the green output. 0 is no change; positive makes blue things greener (towards cyan), negative takes green out of them.",
+    "blue_r": "Share of the red input added to the blue output. 0 is no change; positive makes red things bluer (towards magenta), negative takes blue out of them.",
+    "blue_g": "Share of the green input added to the blue output. 0 is no change; positive makes green things bluer (towards cyan), negative takes blue out of them.",
+    "blue_b": "Share of the blue input in the blue output. 1 with blue_r and blue_g at 0 leaves blue unchanged; lower values weaken blue, shifting the picture towards yellow."
+   }
+  },
+  "color_grade": {
+   "about": "Adds a chosen colour, and a brightness offset, separately to the shadows, midtones and highlights (split toning, for example teal shadows with orange highlights). Pick it for a mood or film look that differs by tone; use white_balance or color_filter when the whole picture should shift the same way. The three ranges overlap broadly and are weighted by each pixel's encoded brightness; a range does nothing while its amount and lum are 0.",
+   "params": {
+    "shadows_hue": "Colour added to the dark tones, as an angle on the colour wheel: 0 red, 60 yellow, 120 green, 180 cyan, 240 blue, 300 magenta. Has no effect while shadows_amount is 0. About 210 gives cool blue shadows.",
+    "shadows_amount": "How strongly the shadows are tinted with shadows_hue, without changing their brightness. 0 is no tint; 0.1 to 0.2 is a subtle grade.",
+    "shadows_lum": "Raises (positive) or lowers (negative) the dark tones by up to a quarter of the black to white range. 0 is no change; a small positive value lifts the shadows, a negative one deepens them.",
+    "midtones_hue": "Colour added to the middle tones, as an angle on the colour wheel: 0 red, 60 yellow, 120 green, 180 cyan, 240 blue, 300 magenta. Has no effect while midtones_amount is 0.",
+    "midtones_amount": "How strongly the midtones are tinted with midtones_hue, without changing their brightness. 0 is no tint; 0.1 is subtle. With a hue near 40 it reads as a general warming.",
+    "midtones_lum": "Raises (positive) or lowers (negative) the middle tones, at most by an eighth of the black to white range at mid-grey, while black and white stay fixed. 0 is no change.",
+    "highlights_hue": "Colour added to the bright tones, as an angle on the colour wheel: 0 red, 60 yellow, 120 green, 180 cyan, 240 blue, 300 magenta. Has no effect while highlights_amount is 0. About 45 gives warm highlights.",
+    "highlights_amount": "How strongly the highlights are tinted with highlights_hue, without changing their brightness. 0 is no tint; 0.1 to 0.2 is a subtle grade.",
+    "highlights_lum": "Raises (positive) or lowers (negative) the bright tones by up to a quarter of the black to white range. 0 is no change; a negative value dims the highlights.",
+    "balance": "Moves the boundary between the ranges. Positive treats more of the picture as highlights, so the highlight settings reach further into darker tones; negative favours the shadow settings. 0 is even."
+   }
+  },
+  "grain": {
+   "about": "Adds seeded film grain: random noise that is stronger in dark areas and about half as strong in the brightest. Pick it for a film look or to break up overly smooth areas; it does not sharpen and it is not removed by this chain's denoise unless denoise comes after it.",
+   "params": {
+    "amount": "Strength of the grain, 0 to 1. 0 means no grain. Around 0.15 to 0.25 is a gentle, visible film grain; 1 is very heavy.",
+    "size": "Size of the grain clumps as a fraction of the picture's shorter side, so the look is the same at every output size. Real 35 mm grain is about 0.0005 to 0.001; larger values give coarser grain.",
+    "color": "0 gives monochrome grain (the same noise on all three channels); 1 gives fully coloured grain with independent noise per channel. Values between mix the two.",
+    "seed": "Chooses the random pattern. The same seed always gives the same grain, so renders repeat exactly; change it only to get a different pattern. It has no effect on strength or size."
+   }
+  },
+  "sharpen": {
+   "about": "A classic unsharp mask on fine detail: it adds back the difference between the picture and a slightly blurred copy, on every colour channel. Pick it for edge crispness at pixel scale; use texture for medium detail such as skin, fabric or foliage (it avoids halos), and clarity for broad midtone punch.",
+   "params": {
+    "amount": "How much of the fine detail is added back. 0 means no sharpening (this tool cannot soften). About 0.3 to 0.5 is gentle, 1 is strong, and above 1 halos and noise become visible.",
+    "radius": "Width of the edges that are sharpened, as a fraction of the picture's shorter side (blur sigma). Small values sharpen the finest detail; larger values give thicker, more visible edge halos.",
+    "threshold": "Differences at or below this size (in 0..1 picture values, per channel) are not sharpened, which protects smooth areas and noise. 0 sharpens everything; about 0.01 to 0.02 spares skin and sky."
+   }
+  },
+  "denoise": {
+   "about": "Removes noise with non-local means, separately for brightness noise and colour noise. Pick it for high-ISO or underexposed pictures; it also smooths real fine detail, so use the lowest values that work. It works on an 8-bit copy clipped to the 0..1 range.",
+   "params": {
+    "luminance": "Strength against brightness (speckle) noise, 0 to 1. Higher values smooth more and lose fine detail. About 0.2 is gentle. If both parameters are 0 the tool does nothing.",
+    "color": "Strength against colour blotches and coloured speckles, 0 to 1. This costs less detail than luminance. Note that as soon as either parameter is above 0, the other still gets a small base strength."
+   }
+  },
+  "clarity": {
+   "about": "Local contrast over broad areas: it adds or removes the difference between brightness and a wide blur of it, mostly in the midtones and little near black or white. Pick it for punch and depth, or negative for a dreamy soft look; use texture for medium detail and sharpen for fine edges.",
+   "params": {
+    "amount": "Positive adds midtone local contrast (more punch); negative reduces it (a soft, glowing look). 0 means no change. About 0.15 to 0.3 is gentle.",
+    "radius": "How wide the neighbourhood is, as a fraction of the picture's shorter side (blur sigma). Larger values act on bigger shapes and can show halos along strong edges; smaller values behave more like sharpening."
+   }
+  },
+  "dehaze": {
+   "about": "Removes atmospheric haze using the dark channel method: it estimates the haze colour from the picture and subtracts it, more where the haze is thicker. Pick it for misty landscapes or flat, washed-out distance; negative values add haze instead. For plain contrast use other tools.",
+   "params": {
+    "amount": "Positive removes haze, deepening contrast and colour in hazy areas. Negative adds haze by mixing the picture towards the estimated haze colour (up to half at -1). 0 means no change; about 0.2 to 0.3 is gentle."
+   }
+  },
+  "blur": {
+   "about": "A Gaussian blur of the whole picture the step receives. It is rarely useful alone on the main chain; it is a building block inside a branch, for example a blurred copy blended back as glow, bloom or mist, or behind a mask to soften a background. To soften skin slightly, prefer negative texture.",
+   "params": {
+    "radius": "Blur width (sigma) as a fraction of the picture's shorter side, so the look is the same at every output size. 0 means no blur. About 0.002 is a slight softening; 0.02 and above is a strong glow-sized blur.",
+    "linear": "On blurs light itself, so bright sources spread and stay bright, as in a real lens. Off blurs the encoded picture values, which gives a softer result with darker, greyer edges around bright areas."
+   }
+  },
+  "luma_key": {
+   "about": "Keeps only the bright (or only the dark) parts of the picture and turns everything else black. On the main chain this just blackens the picture; it is meant as the first step of a branch, followed by blur and an additive or screen blend, to build glows such as halation and bloom. It acts even at its default values.",
+   "params": {
+    "keep": "Which side of the threshold survives: highlights keeps what is brighter than the threshold, shadows keeps what is darker. The rest becomes black.",
+    "key": "How brightness is measured for each pixel: its brightest channel, its luminance, or the red, green or blue channel alone. Red alone suits film halation, which is fed by red light.",
+    "threshold": "The brightness, on the 0..1 scale of what a person sees (encoded values), where the cut is made. At this value a pixel is half kept. Higher values keep only the brightest highlights.",
+    "softness": "Half-width of the smooth transition around the threshold: pixels fade from dropped to fully kept between threshold minus softness and threshold plus softness. 0 is a hard cut.",
+    "size_limit": "0 is off. Above 0 it favours small bright spots (lamps, glints) and drops the inside of large bright areas such as sky. The value is the size scale, as a fraction of the picture's shorter side."
+   }
+  },
+  "local_tone": {
+   "about": "Shadows and highlights recovery that looks at each pixel's surroundings, so detail inside a shadow or a bright sky keeps its contrast, plus whites and blacks end-point adjustments. Pick it to open shadows or hold back skies; use levels or curves for a global remap of the whole tonal range.",
+   "params": {
+    "highlights": "Negative darkens bright areas to recover detail (up to 0.75 stop at -1); positive brightens them. 0 means no change. About -0.3 is a gentle recovery.",
+    "shadows": "Positive lifts dark areas to show detail (up to 1.25 stops at +1); negative deepens them. 0 means no change. About +0.2 to +0.3 is a gentle lift.",
+    "whites": "Positive brightens the brightest tones (up to 25 percent at white, fading quickly towards the midtones); negative dims them. 0 means no change. It does not look at surroundings.",
+    "blacks": "Positive lifts the darkest tones for a faded look; negative pushes them down for deeper blacks. The effect fades quickly towards the midtones. 0 means no change.",
+    "radius": "Size of the surroundings used to decide what counts as a shadow or a highlight, as a fraction of the picture's shorter side. It affects only shadows and highlights. Larger values treat bigger regions as one."
+   }
+  },
+  "texture": {
+   "about": "Strengthens or softens medium-sized detail (skin pores, fabric weave, fur, foliage) in brightness only, while leaving hard edges alone so no halos appear. Pick negative values to soften skin a little, positive to bring out surface detail; use sharpen for fine edges and clarity for broad contrast.",
+   "params": {
+    "amount": "Positive brings out medium detail; negative smooths it (skin softening). 0 means no change. About -0.2 to -0.3 softens skin a little; +0.2 to +0.3 is a gentle enhancement. Positive is 1.5 times stronger.",
+    "radius": "The size of detail affected, as a fraction of the picture's shorter side. The tool acts on detail between a quarter of this size and this size. Smaller values target finer texture."
+   }
+  },
+  "lut": {
+   "about": "Applies a 3D colour lookup table (a look imported from a .cube file) to every pixel, with trilinear interpolation. Pick it for a ready-made colour look the other tools cannot express. The table is read with display (sRGB encoded) values and the input is clipped to the table's range; use the step's strength to show less of the look.",
+   "params": {
+    "lut": "The id of a table already stored in the server's LUT library (a hash of its contents, not a file path or name). Empty means no change. An id that is not in the library also changes nothing, without an error."
+   }
+  },
+  "lens": {
+   "about": "Corrects faults of the lens the picture was taken with: barrel or pincushion distortion, colour fringes at edges, and corner darkening. It is always measured from the centre of the original uncropped picture, so put it first; it is not allowed inside a branch. All ten numbers at 0 means no change.",
+   "params": {
+    "profile": "A label naming the lens profile the numbers came from. It is information only and changes nothing in the picture; the numbers themselves do the work.",
+    "fill": "On rescales the corrected picture so no empty edge appears and as little as possible is lost. Off keeps the scale, which can leave black areas at the edges or push picture content out of the frame.",
+    "distortion": "The main distortion term (grows with the square of distance from the centre). Negative straightens barrel distortion (lines bulging outward); positive straightens pincushion. 0 means no change. Typical values are within 0.1.",
+    "distortion_r3": "A finer distortion term that grows faster towards the corners (cube of distance), for wavy 'moustache' distortion the main term cannot fix. Same sign sense as distortion. Usually 0 unless from a profile.",
+    "distortion_r1": "A distortion term that grows in proportion to distance from the centre. Same sign sense as distortion. Usually 0 unless it comes from a lens profile.",
+    "ca_red": "Rescales the red channel about the centre to remove red or cyan fringes. Positive pulls red inward, negative pushes it outward; 0.001 is a 0.1 percent change. 0 means no change.",
+    "ca_blue": "Rescales the blue channel about the centre to remove blue or yellow fringes. Positive pulls blue inward, negative pushes it outward; 0.001 is a 0.1 percent change. 0 means no change.",
+    "ca_red_edge": "Extra red-channel rescaling that grows towards the corners, for fringes that are worse at the edges than ca_red alone corrects. Same sign sense as ca_red. 0 means no change.",
+    "ca_blue_edge": "Extra blue-channel rescaling that grows towards the corners, for fringes that are worse at the edges than ca_blue alone corrects. Same sign sense as ca_blue. 0 means no change.",
+    "vignetting": "Corrects corner darkening from the lens. Positive brightens towards the corners, negative darkens them; 0 means no change. 0.5 doubles the brightness (one stop) at the extreme corner. Gain is limited to 10 times.",
+    "vignetting_r4": "A second vignetting term that stays near zero in the middle and acts mainly in the outer part of the frame. Positive brightens. Usually 0 unless it comes from a lens profile.",
+    "vignetting_r6": "A third vignetting term that acts almost only in the extreme corners. Positive brightens. Usually 0 unless it comes from a lens profile."
+   }
+  },
+  "recipe": {
+   "about": "A step that runs another stored recipe at this point. It exists only inside a recipe: when the recipe is applied to a photograph it is replaced by the named recipe's own steps, without its crop, rotation or other geometry. It cannot carry a blend, strength, mask, drivers or branches, only 'enabled' and a 'when' condition, which pass on to every step it becomes.",
+   "params": {
+    "name": "The exact name of the recipe to run, looked up in the library when the recipe is applied; it must exist then. A recipe cannot run itself, directly or through others. Nesting is limited to 4 deep and 32 calls.",
+    "values": "An object of parameter id to number that sets the called recipe's own published parameters (its knobs); any not listed stay at their defaults. An id the called recipe does not have is an error. May be omitted."
+   }
+  },
+  "split": {
+   "about": "A structural step with no parameters that holds branches (lanes), each with its own steps, an optional mask, and a merge with a blend mode and strength. Every branch starts from the picture entering the split and is merged back into it in order, only where its mask covers. Use it for local edits and for effects built from a processed copy, such as luma_key then blur added back as glow; geometry tools (crop, rotate, perspective, lens) are not allowed inside a branch.",
+   "params": {}
+  }
+ },
+ "masks": {
+  "full": {
+   "about": "Covers the whole picture. A mask with no components behaves as this.",
+   "params": {}
+  },
+  "linear": {
+   "about": "A straight gradient: full coverage at the start point and everywhere behind it, falling evenly to none at the end point and beyond. Coordinates are fractions of the photograph before any rotate, crop or perspective step, origin top left, so the gradient stays on the same part of the picture.",
+   "params": {
+    "x0": "Start point, horizontal position as a fraction of the original picture's width from its left edge. Coverage is full here.",
+    "y0": "Start point, vertical position as a fraction of the original picture's height from its top edge. Coverage is full here.",
+    "x1": "End point, horizontal position as a fraction of the original picture's width from its left edge. Coverage reaches zero here.",
+    "y1": "End point, vertical position as a fraction of the original picture's height from its top edge. Coverage reaches zero here."
+   }
+  },
+  "radial": {
+   "about": "An ellipse: full coverage inside, none outside, with a soft edge. It is placed on the photograph before any geometry step, so it stays on the same part of the picture.",
+   "params": {
+    "cx": "Centre, horizontal position as a fraction of the original picture's width from its left edge.",
+    "cy": "Centre, vertical position as a fraction of the original picture's height from its top edge.",
+    "rx": "Half-width of the ellipse (along its own horizontal axis) as a fraction of the original picture's shorter side.",
+    "ry": "Half-height of the ellipse (along its own vertical axis) as a fraction of the original picture's shorter side.",
+    "rotation": "Turn of the ellipse about its centre in degrees. Positive is clockwise as seen.",
+    "softness": "Share of the radius over which coverage fades, measured inward from the ellipse's edge. 0 is a hard edge; 1 fades all the way from the centre to the edge."
+   }
+  },
+  "brush": {
+   "about": "Painted strokes, applied in order: an add stroke unites with the coverage so far, an erase stroke cuts out of it. With no strokes the coverage is zero everywhere.",
+   "params": {
+    "strokes": "List of strokes, each {\"r\": radius, \"p\": [[x, y], ...], \"e\": true to erase}. r is a fraction of the original picture's shorter side (0.0005 to 0.5); points are fractions of the original picture, origin top left.",
+    "softness": "How soft the stroke edges are: the strokes are blurred by this share of the brush radius. 0 is a hard edge."
+   }
+  },
+  "luminance": {
+   "about": "Selects pixels by how bright they look. It reads the encoded (as seen) luminance of the picture entering the split, where 0 is black, 0.5 looks half bright and 1 is white.",
+   "params": {
+    "lo": "Darkest brightness that is fully selected, on the 0 to 1 scale as seen.",
+    "hi": "Brightest brightness that is fully selected, on the 0 to 1 scale as seen.",
+    "knee": "Width of the soft fall-off outside the range: coverage fades from lo down to lo minus knee and from hi up to hi plus knee."
+   }
+  },
+  "color_range": {
+   "about": "Selects pixels by colour: hues close to a chosen hue that are saturated enough. It reads the encoded picture entering the split in HSV.",
+   "params": {
+    "hue": "Centre hue in degrees on the HSV wheel: 0 red, 60 yellow, 120 green, 180 cyan, 240 blue, 300 magenta.",
+    "range": "How far a pixel's hue may be from the centre hue, in degrees to either side, before coverage reaches zero.",
+    "sat_min": "HSV saturation (0 to 1) at or above which a pixel fully counts. Coverage fades to zero over the 0.1 below it, so greys are left out.",
+    "softness": "Share of the hue range over which coverage fades. 0 is a hard cut at the range; 1 fades from the centre hue to the range."
+   }
+  },
+  "subject": {
+   "about": "The main subject of the photograph, found by a detector (Apple Vision foreground lifting where the platform has it, otherwise the prompt model asked for \"the main subject\"). If no detector is available, or it is still working, or it finds nothing, the coverage is zero everywhere.",
+   "params": {
+    "refine": "Sharpens the detector's coarse outline with a segmentation model (SAM). Ignored when that model is not installed, and not needed when the platform's own subject detector is used.",
+    "threshold": "The detector confidence (0 to 1) at which a pixel is half covered. Lower includes more of the picture, higher only what the detector is sure of.",
+    "softness": "Half-width of the transition around the threshold: coverage rises from 0 at threshold minus softness to 1 at threshold plus softness. 0 gives a hard edge.",
+    "snap": "When on, the mask's boundary is moved onto nearby edges in the picture (within about 2.5% of the shorter side), so it follows the outline of what was found."
+   }
+  },
+  "sky": {
+   "about": "The sky, found by the prompt model with the fixed prompt \"the sky\". If the model is not installed, is still working, or finds no sky, the coverage is zero everywhere.",
+   "params": {
+    "refine": "Sharpens the detector's coarse outline with a segmentation model (SAM). Ignored when that model is not installed.",
+    "threshold": "The detector confidence (0 to 1) at which a pixel is half covered. Lower includes more of the picture, higher only what the detector is sure of.",
+    "softness": "Half-width of the transition around the threshold: coverage rises from 0 at threshold minus softness to 1 at threshold plus softness. 0 gives a hard edge.",
+    "snap": "When on, the mask's boundary is moved onto nearby edges in the picture (within about 2.5% of the shorter side), so it follows the horizon and outlines."
+   }
+  },
+  "people": {
+   "about": "All people in the photograph, whole bodies, found by a person segmentation model. If the model is not installed, is still working, or finds nobody, the coverage is zero everywhere.",
+   "params": {
+    "refine": "Sharpens the detector's coarse outline with a segmentation model (SAM). Ignored when that model is not installed.",
+    "threshold": "The detector confidence (0 to 1) at which a pixel is half covered. Lower includes more of the picture, higher only what the detector is sure of.",
+    "softness": "Half-width of the transition around the threshold: coverage rises from 0 at threshold minus softness to 1 at threshold plus softness. 0 gives a hard edge.",
+    "snap": "When on, the mask's boundary is moved onto nearby edges in the picture (within about 2.5% of the shorter side), so it follows the outline of the people."
+   }
+  },
+  "faces": {
+   "about": "A soft ellipse over each face the library has recorded for this photograph. It uses the library's stored face boxes, not a model run at render time. If face detection is disabled or the photograph has no recorded faces, the coverage is zero everywhere.",
+   "params": {
+    "person_ids": "Which people's faces to cover: the library's numeric person ids as text separated by commas, for example \"12, 40\". Empty means every face in the photograph.",
+    "grow": "Size of each ellipse relative to the face box: 1 fits the box exactly, larger values take in hair and chin, smaller values only the middle of the face.",
+    "threshold": "The coverage level (0 to 1) of the soft ellipses at which a pixel is half covered. Lower makes the covered area larger, higher smaller.",
+    "softness": "Half-width of the transition around the threshold: coverage rises from 0 at threshold minus softness to 1 at threshold plus softness. 0 gives a hard edge.",
+    "snap": "When on, the mask's boundary is moved onto nearby edges in the picture (within about 2.5% of the shorter side)."
+   }
+  },
+  "prompt": {
+   "about": "Whatever a short text describes, found by a text-prompted segmentation model (CLIPSeg). If the model is not installed, is still working, the text is empty, or nothing matches, the coverage is zero everywhere.",
+   "params": {
+    "text": "A short description of what to select, for example \"the car\". Letter case and extra spaces do not matter. An empty text selects nothing.",
+    "refine": "Sharpens the detector's coarse outline with a segmentation model (SAM). Ignored when that model is not installed.",
+    "threshold": "The detector confidence (0 to 1) at which a pixel is half covered. Lower includes more of the picture, higher only what the detector is sure of.",
+    "softness": "Half-width of the transition around the threshold: coverage rises from 0 at threshold minus softness to 1 at threshold plus softness. 0 gives a hard edge.",
+    "snap": "When on, the mask's boundary is moved onto nearby edges in the picture (within about 2.5% of the shorter side), so it follows the outline of what was found."
+   }
+  }
+ },
+ "mask_fields": {
+  "invert": "When true the combined coverage is reversed (covered becomes uncovered) after all components are combined and before feather. Note that an inverted detector mask whose detector is missing covers the whole picture.",
+  "feather": "Blurs the final coverage to soften its edges. The value is the blur's standard deviation as a fraction of the original picture's shorter side, from 0 (none) to 0.5; the server refuses a larger value.",
+  "op": "How a component combines with the coverage built by the components before it: add (union, the larger of the two), subtract (remove this component's area), intersect (keep only where both cover). Default add. The first component's op is ignored: it simply starts the coverage."
+ },
+ "blend_modes": {
+  "normal": "The branch's picture replaces the picture underneath (through the mask and strength).",
+  "multiply": "Multiplies the two pictures, which always darkens; white in the branch changes nothing.",
+  "screen": "The opposite of multiply, which always lightens; black in the branch changes nothing.",
+  "overlay": "Multiplies where the picture underneath is dark and screens where it is light, raising contrast while keeping its highlights and shadows.",
+  "soft_light": "A gentle version of overlay steered by the branch: a branch lighter than mid-grey lightens softly, a darker one darkens softly.",
+  "hard_light": "Multiplies where the branch is dark and screens where it is light, a strong contrast effect steered by the branch.",
+  "darken": "Keeps, per channel, the darker of the two pictures.",
+  "lighten": "Keeps, per channel, the lighter of the two pictures.",
+  "difference": "The absolute difference of the two pictures per channel; identical areas turn black.",
+  "exclusion": "Like difference but with lower contrast; mid-grey in the branch gives mid-grey.",
+  "color_burn": "Darkens the picture underneath and deepens its colours according to how dark the branch is; white in the branch changes nothing.",
+  "color_dodge": "Brightens the picture underneath according to how light the branch is; black in the branch changes nothing.",
+  "hue": "Takes the hue from the branch and keeps the saturation and brightness of the picture underneath.",
+  "saturation": "Takes the saturation from the branch and keeps the hue and brightness of the picture underneath.",
+  "color": "Takes hue and saturation from the branch and keeps the brightness of the picture underneath.",
+  "luminosity": "Takes the brightness from the branch and keeps the hue and saturation of the picture underneath.",
+  "add": "Adds the two pictures' encoded (as seen) values per channel, a strong brightening.",
+  "linear_add": "Adds the two pictures' linear light values with no clipping, as two exposures of light add up; used for glow and halation."
+ },
+ "merge_strength": "How much of the blended result is kept, from 0 (the branch has no effect) to 1 (full effect; the default). Per pixel the picture becomes: picture + mask coverage x strength x (blend of picture and branch - picture), worked out on linear light values.",
+ "signals": {
+  "scene_brightness": "How bright the scene was, 0 (dark) to 1 (bright). With ISO, shutter and aperture it is the scene's exposure value corrected by the picture's average brightness, where -2 EV gives 0 and 14 EV gives 1; without them it is judged from the picture alone, 0.5 meaning an average of mid-grey. It has no reading only when the picture cannot be read and the exposure data is missing.",
+  "light_colour": "Colour of the light, 0 (cool, blue) to 1 (warm, red), 0.5 neutral, measured from the picture's average red against blue; each 0.25 is one stop of difference. It has no reading when the picture cannot be read.",
+  "noise": "Expected noise, 0 (clean) to 1 (noisy). With an ISO in the metadata it is derived from it (ISO 100 gives 0, ISO 12800 gives 1); otherwise it is measured from the picture's fine grain. It has no reading only when there is no ISO and the picture cannot be read.",
+  "highlights": "Clipped highlights, 0 (none) to 1 (many): the share of pixels with a channel at or above 250 of 255, where 5% or more of the picture gives 1. It has no reading when the picture cannot be read.",
+  "iso": "The ISO the camera recorded, as the plain number (catalogue range 50 to 102400). It has a reading only when the file's metadata holds an ISO above 0.",
+  "shutter": "The exposure time the camera recorded, in seconds (catalogue range 1/8000 to 30; 1/250 s is 0.004). It has a reading only when the metadata holds it.",
+  "aperture": "The f-number the camera recorded (catalogue range 1 to 32; f/2.8 is 2.8). It has a reading only when the metadata holds it.",
+  "exposure_value": "The exposure value at ISO 100 computed from the camera settings, log2(f-number squared / seconds) - log2(ISO / 100), catalogue range -6 to 20; higher means a brighter scene. It has a reading only when ISO, shutter and aperture are all recorded."
+ }
+}
