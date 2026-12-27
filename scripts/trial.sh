@@ -10,6 +10,10 @@
 #   scripts/trial.sh make  [name] [-n photos] [-r raws] [-d duplicates]
 #   scripts/trial.sh start [name]      server and app, window placed
 #   scripts/trial.sh stop  [name]
+#   scripts/trial.sh serve [name]      the server alone (no app, no screen)
+#   scripts/trial.sh call  [name] Service/Method ['{json}']
+#                                      one call to the trial server, paired
+#                                      as the app pairs; needs grpcurl
 #   scripts/trial.sh shot  [name] [file.png]
 #   scripts/trial.sh status [name]
 #   scripts/trial.sh path  [name]      the trial folder
@@ -216,7 +220,48 @@ start)
   say "server pid $(cat "$T/server.pid"), app pid $(app_pid), window at $WIN_X,$WIN_Y ${WIN_W}x$WIN_H"
   ;;
 
+serve)
+  # The server alone: what a session without the screen can still check.
+  [ -f "$CAT/catalogue.json" ] || die "no trial catalogue; run: scripts/trial.sh make $name"
+  mkdir -p "$T/exports_out"
+  if [ -f "$CAT/catalogue.db" ]; then
+    sqlite3 "$CAT/catalogue.db" "update user_settings set value = json_set(value,'\$.folder','$T/exports_out') where key='export.settings'" 2>/dev/null
+  fi
+  server_start
+  say "server pid $(cat "$T/server.pid")"
+  ;;
+
+call)
+  # One call over the server's own socket. The first call pairs (cookie,
+  # and the version and commit the server was configured with) and keeps
+  # a Session stream open, as the app does; `stop` ends it.
+  alive "$T/server.pid" || die "the server is not running; run: scripts/trial.sh serve $name"
+  command -v grpcurl >/dev/null || die "grpcurl is not installed"
+  method="${1:-}"; [ -n "$method" ] || die "usage: scripts/trial.sh call [name] Service/Method ['{json}']"
+  body="${2:-{\}}"
+  inst="$HOME/.vurio/instances/$(cat "$T/server.pid")"
+  sock="unix://$inst/grpc.sock"
+  proto=(-import-path "$REPO/dedup_server/src/api" -proto dedup.proto)
+  if ! alive "$T/session.pid" || [ ! -s "$T/session.token" ]; then
+    for i in {1..120}; do [ -S "$inst/grpc.sock" ] && [ -f "$inst/grpc.cookie" ] && break; sleep 0.5; done
+    [ -S "$inst/grpc.sock" ] || die "the server has no socket at $inst"
+    vi="$REPO/dedup_server/generated/version_info.hpp"
+    ver=$(sed -n 's/.*kVersion = "\(.*\)".*/\1/p' "$vi"); commit=$(sed -n 's/.*kCommit  = "\(.*\)".*/\1/p' "$vi")
+    reply=$(grpcurl -plaintext -unix=true $proto -d "{\"cookie\":\"$(cat "$inst/grpc.cookie")\",\"client_version\":\"$ver\",\"client_commit\":\"$commit\",\"client_branch\":\"trial\"}" "$sock" vurio.dedup.SecurityService/Handshake 2>&1)
+    token=$(print -r -- "$reply" | sed -n 's/.*"sessionToken": *"\(.*\)".*/\1/p')
+    [ -n "$token" ] || die "pairing failed: $reply"
+    print -r -- "$token" > "$T/session.token"
+    grpcurl -plaintext -unix=true $proto -H "x-vurio-token: $token" -d '{"client_description":"trial.sh call"}' "$sock" vurio.dedup.SecurityService/Session >/dev/null 2>&1 &
+    echo $! > "$T/session.pid"
+    sleep 0.5
+  fi
+  [[ "$method" == *.*/* ]] || method="vurio.dedup.$method"
+  grpcurl -plaintext -unix=true $proto -max-time "${VURIO_TRIAL_CALL_SECONDS:-600}" -H "x-vurio-token: $(cat "$T/session.token")" -d "$body" "$sock" "$method"
+  ;;
+
 stop)
+  if alive "$T/session.pid"; then kill "$(cat "$T/session.pid")" 2>/dev/null; fi
+  rm -f "$T/session.pid" "$T/session.token"
   if alive "$T/app.pid"; then
     kill "$(app_pid)" 2>/dev/null
     for i in {1..10}; do alive "$T/app.pid" || break; sleep 0.5; done

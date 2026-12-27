@@ -1,9 +1,10 @@
 import SwiftUI
 
 extension Notification.Name {
-    /// EJECT-FOLD-1: which ejected photos are folded changed (the setting,
-    /// or a day's folded photos were restored from the viewer). Views that
-    /// show day reels take the server's rows again.
+    /// EJECT-FOLD-1/2: which ejected photos are folded changed (the setting,
+    /// a day's folded photos restored from the viewer, a day folded or
+    /// unfolded by hand). Views that show day reels take the server's rows
+    /// again; `object` is the sender, which has them already.
     static let ejectFoldChanged = Notification.Name("EjectFoldChanged")
 }
 

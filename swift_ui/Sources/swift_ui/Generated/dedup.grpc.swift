@@ -1057,6 +1057,11 @@ internal protocol Vurio_Dedup_DuplicatesServiceClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> UnaryCall<Vurio_Dedup_RestoreDayEjectedRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>
 
+  func setDayEjectFold(
+    _ request: Vurio_Dedup_SetDayEjectFoldRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_SetDayEjectFoldRequest, Vurio_Dedup_SetDayEjectFoldResponse>
+
   func getEjectSettings(
     _ request: Vurio_Dedup_Empty,
     callOptions: CallOptions?
@@ -1350,6 +1355,26 @@ extension Vurio_Dedup_DuplicatesServiceClientProtocol {
     )
   }
 
+  /// EJECT-FOLD-2: folds every ejected photo of one day into the day's
+  /// tile, or unfolds them so each is shown on its own again. Moves no file
+  /// and is not written to the audit trail.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to SetDayEjectFold.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func setDayEjectFold(
+    _ request: Vurio_Dedup_SetDayEjectFoldRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_SetDayEjectFoldRequest, Vurio_Dedup_SetDayEjectFoldResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.setDayEjectFold.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetDayEjectFoldInterceptors() ?? []
+    )
+  }
+
   /// EJECT-FOLD-1: when an ejected photo stops being shown on its own.
   ///
   /// - Parameters:
@@ -1600,6 +1625,11 @@ internal protocol Vurio_Dedup_DuplicatesServiceAsyncClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> GRPCAsyncUnaryCall<Vurio_Dedup_RestoreDayEjectedRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>
 
+  func makeSetDayEjectFoldCall(
+    _ request: Vurio_Dedup_SetDayEjectFoldRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_SetDayEjectFoldRequest, Vurio_Dedup_SetDayEjectFoldResponse>
+
   func makeGetEjectSettingsCall(
     _ request: Vurio_Dedup_Empty,
     callOptions: CallOptions?
@@ -1806,6 +1836,18 @@ extension Vurio_Dedup_DuplicatesServiceAsyncClientProtocol {
       request: request,
       callOptions: callOptions ?? self.defaultCallOptions,
       interceptors: self.interceptors?.makeRestoreDayEjectedInterceptors() ?? []
+    )
+  }
+
+  internal func makeSetDayEjectFoldCall(
+    _ request: Vurio_Dedup_SetDayEjectFoldRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_SetDayEjectFoldRequest, Vurio_Dedup_SetDayEjectFoldResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.setDayEjectFold.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetDayEjectFoldInterceptors() ?? []
     )
   }
 
@@ -2052,6 +2094,18 @@ extension Vurio_Dedup_DuplicatesServiceAsyncClientProtocol {
     )
   }
 
+  internal func setDayEjectFold(
+    _ request: Vurio_Dedup_SetDayEjectFoldRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_SetDayEjectFoldResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.setDayEjectFold.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeSetDayEjectFoldInterceptors() ?? []
+    )
+  }
+
   internal func getEjectSettings(
     _ request: Vurio_Dedup_Empty,
     callOptions: CallOptions? = nil
@@ -2186,6 +2240,9 @@ internal protocol Vurio_Dedup_DuplicatesServiceClientInterceptorFactoryProtocol:
   /// - Returns: Interceptors to use when invoking 'restoreDayEjected'.
   func makeRestoreDayEjectedInterceptors() -> [ClientInterceptor<Vurio_Dedup_RestoreDayEjectedRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>]
 
+  /// - Returns: Interceptors to use when invoking 'setDayEjectFold'.
+  func makeSetDayEjectFoldInterceptors() -> [ClientInterceptor<Vurio_Dedup_SetDayEjectFoldRequest, Vurio_Dedup_SetDayEjectFoldResponse>]
+
   /// - Returns: Interceptors to use when invoking 'getEjectSettings'.
   func makeGetEjectSettingsInterceptors() -> [ClientInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_EjectSettings>]
 
@@ -2224,6 +2281,7 @@ internal enum Vurio_Dedup_DuplicatesServiceClientMetadata {
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.ejectDuplicates,
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.undoEjectDuplicates,
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.restoreDayEjected,
+      Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.setDayEjectFold,
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.getEjectSettings,
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.setEjectSettings,
       Vurio_Dedup_DuplicatesServiceClientMetadata.Methods.getEligibleDuplicatePaths,
@@ -2315,6 +2373,12 @@ internal enum Vurio_Dedup_DuplicatesServiceClientMetadata {
     internal static let restoreDayEjected = GRPCMethodDescriptor(
       name: "RestoreDayEjected",
       path: "/vurio.dedup.DuplicatesService/RestoreDayEjected",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setDayEjectFold = GRPCMethodDescriptor(
+      name: "SetDayEjectFold",
+      path: "/vurio.dedup.DuplicatesService/SetDayEjectFold",
       type: GRPCCallType.unary
     )
 
@@ -4984,8 +5048,17 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
     )
   }
 
-  /// Measures the photograph as it looks now and saves the tools that
-  /// correct it, as one group named "Auto" that replaces the previous one.
+  /// Measures the photograph and saves the tools that correct it, as one
+  /// group named "Auto". A new group goes at the end of the chain and
+  /// corrects the photograph as it looks now. One that is already there is
+  /// replaced in place and corrects the photograph as it reaches that
+  /// place; steps after it are kept. A tool is left out when the photograph
+  /// does not need it, and when a step before the group already sets what
+  /// it would correct (colour, tone, saturation, noise or sharpness). A RAW
+  /// file is developed first.
+  /// INVALID_ARGUMENT: nothing to add; the message says whether the
+  /// photograph needs nothing or the chain already sets it all.
+  /// NOT_FOUND: the photograph could not be read.
   ///
   /// - Parameters:
   ///   - request: Request to send to AutoEnhance.
@@ -7504,6 +7577,11 @@ internal protocol Vurio_Dedup_DuplicatesServiceProvider: CallHandlerProvider {
   /// day view (DayGroup.folded_ejected of them).
   func restoreDayEjected(request: Vurio_Dedup_RestoreDayEjectedRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_UndoEjectDuplicatesResponse>
 
+  /// EJECT-FOLD-2: folds every ejected photo of one day into the day's
+  /// tile, or unfolds them so each is shown on its own again. Moves no file
+  /// and is not written to the audit trail.
+  func setDayEjectFold(request: Vurio_Dedup_SetDayEjectFoldRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetDayEjectFoldResponse>
+
   /// EJECT-FOLD-1: when an ejected photo stops being shown on its own.
   func getEjectSettings(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_EjectSettings>
 
@@ -7661,6 +7739,15 @@ extension Vurio_Dedup_DuplicatesServiceProvider {
         userFunction: self.restoreDayEjected(request:context:)
       )
 
+    case "SetDayEjectFold":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_SetDayEjectFoldRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_SetDayEjectFoldResponse>(),
+        interceptors: self.interceptors?.makeSetDayEjectFoldInterceptors() ?? [],
+        userFunction: self.setDayEjectFold(request:context:)
+      )
+
     case "GetEjectSettings":
       return UnaryServerHandler(
         context: context,
@@ -7808,6 +7895,14 @@ internal protocol Vurio_Dedup_DuplicatesServiceAsyncProvider: CallHandlerProvide
     request: Vurio_Dedup_RestoreDayEjectedRequest,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_UndoEjectDuplicatesResponse
+
+  /// EJECT-FOLD-2: folds every ejected photo of one day into the day's
+  /// tile, or unfolds them so each is shown on its own again. Moves no file
+  /// and is not written to the audit trail.
+  func setDayEjectFold(
+    request: Vurio_Dedup_SetDayEjectFoldRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_SetDayEjectFoldResponse
 
   /// EJECT-FOLD-1: when an ejected photo stops being shown on its own.
   func getEjectSettings(
@@ -7992,6 +8087,15 @@ extension Vurio_Dedup_DuplicatesServiceAsyncProvider {
         wrapping: { try await self.restoreDayEjected(request: $0, context: $1) }
       )
 
+    case "SetDayEjectFold":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_SetDayEjectFoldRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_SetDayEjectFoldResponse>(),
+        interceptors: self.interceptors?.makeSetDayEjectFoldInterceptors() ?? [],
+        wrapping: { try await self.setDayEjectFold(request: $0, context: $1) }
+      )
+
     case "GetEjectSettings":
       return GRPCAsyncServerHandler(
         context: context,
@@ -8110,6 +8214,10 @@ internal protocol Vurio_Dedup_DuplicatesServiceServerInterceptorFactoryProtocol:
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeRestoreDayEjectedInterceptors() -> [ServerInterceptor<Vurio_Dedup_RestoreDayEjectedRequest, Vurio_Dedup_UndoEjectDuplicatesResponse>]
 
+  /// - Returns: Interceptors to use when handling 'setDayEjectFold'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeSetDayEjectFoldInterceptors() -> [ServerInterceptor<Vurio_Dedup_SetDayEjectFoldRequest, Vurio_Dedup_SetDayEjectFoldResponse>]
+
   /// - Returns: Interceptors to use when handling 'getEjectSettings'.
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeGetEjectSettingsInterceptors() -> [ServerInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_EjectSettings>]
@@ -8154,6 +8262,7 @@ internal enum Vurio_Dedup_DuplicatesServiceServerMetadata {
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.ejectDuplicates,
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.undoEjectDuplicates,
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.restoreDayEjected,
+      Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.setDayEjectFold,
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.getEjectSettings,
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.setEjectSettings,
       Vurio_Dedup_DuplicatesServiceServerMetadata.Methods.getEligibleDuplicatePaths,
@@ -8245,6 +8354,12 @@ internal enum Vurio_Dedup_DuplicatesServiceServerMetadata {
     internal static let restoreDayEjected = GRPCMethodDescriptor(
       name: "RestoreDayEjected",
       path: "/vurio.dedup.DuplicatesService/RestoreDayEjected",
+      type: GRPCCallType.unary
+    )
+
+    internal static let setDayEjectFold = GRPCMethodDescriptor(
+      name: "SetDayEjectFold",
+      path: "/vurio.dedup.DuplicatesService/SetDayEjectFold",
       type: GRPCCallType.unary
     )
 
@@ -9797,8 +9912,17 @@ internal protocol Vurio_Dedup_RecipesServiceProvider: CallHandlerProvider {
   /// photograph first.
   func applyRecipe(request: Vurio_Dedup_ApplyRecipeRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetAdjustmentsResponse>
 
-  /// Measures the photograph as it looks now and saves the tools that
-  /// correct it, as one group named "Auto" that replaces the previous one.
+  /// Measures the photograph and saves the tools that correct it, as one
+  /// group named "Auto". A new group goes at the end of the chain and
+  /// corrects the photograph as it looks now. One that is already there is
+  /// replaced in place and corrects the photograph as it reaches that
+  /// place; steps after it are kept. A tool is left out when the photograph
+  /// does not need it, and when a step before the group already sets what
+  /// it would correct (colour, tone, saturation, noise or sharpness). A RAW
+  /// file is developed first.
+  /// INVALID_ARGUMENT: nothing to add; the message says whether the
+  /// photograph needs nothing or the chain already sets it all.
+  /// NOT_FOUND: the photograph could not be read.
   func autoEnhance(request: Vurio_Dedup_AdjustmentsFileRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetAdjustmentsResponse>
 
   /// Checks a condition and, when a file is given, answers it for that
@@ -10040,8 +10164,17 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncProvider: CallHandlerProvider, 
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_SetAdjustmentsResponse
 
-  /// Measures the photograph as it looks now and saves the tools that
-  /// correct it, as one group named "Auto" that replaces the previous one.
+  /// Measures the photograph and saves the tools that correct it, as one
+  /// group named "Auto". A new group goes at the end of the chain and
+  /// corrects the photograph as it looks now. One that is already there is
+  /// replaced in place and corrects the photograph as it reaches that
+  /// place; steps after it are kept. A tool is left out when the photograph
+  /// does not need it, and when a step before the group already sets what
+  /// it would correct (colour, tone, saturation, noise or sharpness). A RAW
+  /// file is developed first.
+  /// INVALID_ARGUMENT: nothing to add; the message says whether the
+  /// photograph needs nothing or the chain already sets it all.
+  /// NOT_FOUND: the photograph could not be read.
   func autoEnhance(
     request: Vurio_Dedup_AdjustmentsFileRequest,
     context: GRPCAsyncServerCallContext

@@ -395,6 +395,7 @@ class AllDaysViewModel: ObservableObject {
             current.files.append(contentsOf: response.files.filter { !seen.contains($0.id) })
             current.totalFiles = response.totalFiles
             current.foldedEjected = response.foldedEjected
+            current.unfoldedEjected = response.unfoldedEjected
             days[di].day = current
         } catch {
             guard !isGrpcCancellation(error) else { return }
