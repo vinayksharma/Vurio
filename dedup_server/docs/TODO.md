@@ -197,7 +197,7 @@ One row per container; the agent keeps it current (rule 3).
 | 9 | `auto-tune` | parked | #111 | Parked 2026-12-27, waiting for the owner's screen (as rows 2 and 4): only the app check is left. Auto was run over the 119 exported photographs and the 88 RAW files on a trial server and every one looked at before and after. Changed: white balance (lawns went brown: dull green was read as a cast), the midtone (hazy and airy pictures were darkened), saturation (nine in ten got more), black frames, black borders and toned black-and-white pictures left alone, lighter denoise. Fixed: a RAW not open in the viewer was measured on its embedded JPEG (wrong for 8 of 88). Decided by the agent: Auto leaves out a step of a kind the chain already sets before it, and a replaced Auto row is measured at its own place. 962 unit tests pass (8 new), the app builds, 117 of its 118 tests pass (`printServerStatus` needs a server). The multi-photo path was run through the server's calls, not in the app. App check to do, from a session where `scripts/trial.sh locked` exits 0, with server and app rebuilt at the same commit: the steps are in #111; then merge, or fix what is seen. One question for the owner under "Needs the owner" (Auto and a look). Worktree `../vurio-worktrees/auto-tune` (server and app built); trial catalogue `auto` (207 files) with the sheets in `~/.vurio-trial/auto/auto-report/sheets`. Rows 10 to 14 do not depend on this row. |
 | 10 | `cap-language` | parked | #112 | Parked 2026-12-27, waiting for the owner's screen (as rows 2, 4 and 9): only the app check is left. Built: a condition reads a recipe parameter (`params.<id>`), choose-one branches (`"choose": "first"`), a recipe runs another by name (the tool `recipe`), and in the app the knob mark on a slider, the knobs in the condition editor and the import result that says which recipes need a newer Vurio. Tried on a trial server with ten copied photographs: all as expected. Not seen on the screen: every app part. Not built: an app control for choose-one or for adding a call. |
 | 11 | `cap-conditions` | to do | | after 10 |
-| 12 | `local-tone` | in progress | #113 | Started 2026-12-27 (row 11 waits for row 10, which is parked). Built so far: the two tools `local_tone` and `texture` with their formulas, tests and render vectors. |
+| 12 | `local-tone` | parked | #113 | Parked 2026-12-27, waiting for the owner's screen (as rows 2, 4, 9 and 10): only the app check is left. Built: two chain tools, `local_tone` (Shadows & Highlights: shadows, highlights, whites, blacks) and `texture`, with formulas in the rendering specification, 4 unit tests and 4 render vectors (none changed). Tried on a trial server with 18 copied photographs, looked at before and after: no halos, texture does not ring. Not seen on the screen: the tools' sliders in the app (they are drawn from the descriptors like every tool). |
 | 13 | `lut-and-icc` | to do | | after 12 |
 | 14 | `lens-corrections` | to do | | after 13 |
 
@@ -964,8 +964,9 @@ One row per container; the agent keeps it current (rule 3).
     in one source, a mask taken from another branch's result. LAYER-1 is
     the large version of this.*
   - *CAP-1d, tools:*
-    - *Local tone: shadows/highlights, tone mapping, local contrast. The
-      usual "if the scene is contrasty" branch has no proper tool today.*
+    - *Local tone: shadows/highlights and texture built 2026-12-27 (see
+      CATCHUP-1 below). Not built: tone mapping as one tool; local
+      contrast is the existing Clarity.*
     - *Lens: distortion, chromatic aberration, lens vignetting removal;
       naturally conditional on camera and lens.*
     - *Colour: 3D LUT (a recipe can carry a look the tools cannot express),
@@ -1191,7 +1192,31 @@ built. Most important first; 1 to 4 close most of the everyday gap.*
 
 - **CATCHUP-1 — local tone.** Shadows, highlights, whites and blacks
   that recover detail locally, and texture. *Same item as CAP-1d "local
-  tone".*
+  tone". Built 2026-12-27 as two chain tools (formulas in
+  `spec/pipeline/v1/rendering.md` §6; design in pull request #113), not
+  run on the screen:*
+  - *`local_tone`, "Shadows & Highlights": shadows and highlights are a
+    gain decided by a pixel's surroundings (an edge-preserving base of
+    the picture, the guided filter), so the detail in a shadow or a sky
+    keeps its contrast and nothing rings at an edge; whites and blacks
+    move the two ends by the pixel's own brightness. Nothing is clipped,
+    so highlights held back bring values above white back under it.*
+  - *`texture`: a band of detail between the finest and the coarse,
+    with strong edges counted for less. Negative smooths.*
+  - *Both work on encoded values and are the same at every working
+    size. The app shows them from their descriptors like any tool.*
+  - *Tried on a trial server with 18 copies of the owner's exported
+    photographs (14 JPEG, 4 RAW), each rendered plain and at five
+    settings and looked at: shadows lift without a halo at roof against
+    sky, highlights come down evenly, texture brings out bark and fur
+    and does not ring. Seen and left: a strong shadow lift (+0.7) leaves
+    the lifted area a little flat. A full-size export (11 megapixels)
+    takes about 0.1 s more with either tool, as Clarity does. Sheets
+    kept in `~/.vurio-trial/tone/tone-report/`.*
+  - *Not built: the constants (1.25 and 0.75 encoded stops at full,
+    whites 25 %, blacks 12 %) are a first choice judged on those
+    photographs, not compared side by side with Lightroom; Auto does
+    not use the tools; no packaged recipe uses them.*
 - **CATCHUP-2 — hand-drawn masks.** Brush, linear gradient and radial
   gradient, with add, subtract and intersect. *Corrected 2026-12-26: the
   engine already has linear, radial and brush mask sources with add,
