@@ -200,6 +200,12 @@ actor ServerImageLoader {
 
     // MARK: - Media-ready subscription
 
+    /// OFFLINE-1: opens the stream at launch. It used to open with the
+    /// first image that had to wait, so a session that only showed cached
+    /// thumbnails never heard that a drive came back or that an edit
+    /// changed elsewhere.
+    func start() { ensureMediaReadySubscription() }
+
     /// Lazily opens (and keeps re-opening) the SubscribeToMediaReady stream.
     /// Requests that raced ahead of the stream are covered by the short poll
     /// fallback in the retry loops.
