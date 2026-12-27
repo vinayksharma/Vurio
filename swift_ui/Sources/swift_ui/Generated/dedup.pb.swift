@@ -2498,11 +2498,37 @@ struct Vurio_Dedup_PreviewFrame: Sendable {
   /// Clears the value of `shared`. Subsequent reads from it will return its default value.
   mutating func clearShared() {self._shared = nil}
 
+  /// PIPE-OPT-1: where `render_ms` went, in the order the stages ran.
+  var stages: [Vurio_Dedup_PreviewStage] = []
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
 
   fileprivate var _shared: Vurio_Dedup_SharedFrame? = nil
+}
+
+/// One timed stage of a preview render.
+struct Vurio_Dedup_PreviewStage: Sendable {
+  // SwiftProtobuf.Message conformance is added in an extension below. See the
+  // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
+  // methods supported on all messages.
+
+  /// "base", "resume@<from>/<nodes>", a tool's id, "split", "colour run
+  /// x<n>", "store", "fit", "pack" or "encode"; inside a split "fork",
+  /// "lane steps", "lane mask", "lane box", "lane merge".
+  var name: String = String()
+
+  /// Milliseconds.
+  var ms: Float = 0
+
+  /// 0 for a stage of the render itself; 1 and deeper for the parts of a
+  /// split, which are already counted in the split's own stage.
+  var depth: Int32 = 0
+
+  var unknownFields = SwiftProtobuf.UnknownStorage()
+
+  init() {}
 }
 
 /// PIPE-OPT-1: a frame as raw pixels in a POSIX shared memory object, for
@@ -7901,7 +7927,7 @@ extension Vurio_Dedup_RenderPreviewRequest: SwiftProtobuf.Message, SwiftProtobuf
 
 extension Vurio_Dedup_PreviewFrame: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".PreviewFrame"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}jpeg\0\u{1}width\0\u{1}height\0\u{1}seq\0\u{3}render_ms\0\u{3}base_width\0\u{3}base_height\0\u{3}display_width\0\u{3}display_height\0\u{3}base_to_canvas\0\u{3}pending_lane_ids\0\u{1}shared\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}jpeg\0\u{1}width\0\u{1}height\0\u{1}seq\0\u{3}render_ms\0\u{3}base_width\0\u{3}base_height\0\u{3}display_width\0\u{3}display_height\0\u{3}base_to_canvas\0\u{3}pending_lane_ids\0\u{1}shared\0\u{1}stages\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -7921,6 +7947,7 @@ extension Vurio_Dedup_PreviewFrame: SwiftProtobuf.Message, SwiftProtobuf._Messag
       case 10: try { try decoder.decodeRepeatedDoubleField(value: &self.baseToCanvas) }()
       case 11: try { try decoder.decodeRepeatedStringField(value: &self.pendingLaneIds) }()
       case 12: try { try decoder.decodeSingularMessageField(value: &self._shared) }()
+      case 13: try { try decoder.decodeRepeatedMessageField(value: &self.stages) }()
       default: break
       }
     }
@@ -7967,6 +7994,9 @@ extension Vurio_Dedup_PreviewFrame: SwiftProtobuf.Message, SwiftProtobuf._Messag
     try { if let v = self._shared {
       try visitor.visitSingularMessageField(value: v, fieldNumber: 12)
     } }()
+    if !self.stages.isEmpty {
+      try visitor.visitRepeatedMessageField(value: self.stages, fieldNumber: 13)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -7983,6 +8013,47 @@ extension Vurio_Dedup_PreviewFrame: SwiftProtobuf.Message, SwiftProtobuf._Messag
     if lhs.baseToCanvas != rhs.baseToCanvas {return false}
     if lhs.pendingLaneIds != rhs.pendingLaneIds {return false}
     if lhs._shared != rhs._shared {return false}
+    if lhs.stages != rhs.stages {return false}
+    if lhs.unknownFields != rhs.unknownFields {return false}
+    return true
+  }
+}
+
+extension Vurio_Dedup_PreviewStage: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
+  static let protoMessageName: String = _protobuf_package + ".PreviewStage"
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}name\0\u{1}ms\0\u{1}depth\0")
+
+  mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
+    while let fieldNumber = try decoder.nextFieldNumber() {
+      // The use of inline closures is to circumvent an issue where the compiler
+      // allocates stack space for every case branch when no optimizations are
+      // enabled. https://github.com/apple/swift-protobuf/issues/1034
+      switch fieldNumber {
+      case 1: try { try decoder.decodeSingularStringField(value: &self.name) }()
+      case 2: try { try decoder.decodeSingularFloatField(value: &self.ms) }()
+      case 3: try { try decoder.decodeSingularInt32Field(value: &self.depth) }()
+      default: break
+      }
+    }
+  }
+
+  func traverse<V: SwiftProtobuf.Visitor>(visitor: inout V) throws {
+    if !self.name.isEmpty {
+      try visitor.visitSingularStringField(value: self.name, fieldNumber: 1)
+    }
+    if self.ms.bitPattern != 0 {
+      try visitor.visitSingularFloatField(value: self.ms, fieldNumber: 2)
+    }
+    if self.depth != 0 {
+      try visitor.visitSingularInt32Field(value: self.depth, fieldNumber: 3)
+    }
+    try unknownFields.traverse(visitor: &visitor)
+  }
+
+  static func ==(lhs: Vurio_Dedup_PreviewStage, rhs: Vurio_Dedup_PreviewStage) -> Bool {
+    if lhs.name != rhs.name {return false}
+    if lhs.ms != rhs.ms {return false}
+    if lhs.depth != rhs.depth {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
