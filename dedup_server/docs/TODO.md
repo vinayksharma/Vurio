@@ -182,6 +182,13 @@ Each with what has to be said before it can be built.
 
 One row per container; the agent keeps it current (rule 3).
 
+**2026-12-27: no row can be started.** Rows 2, 4, 9, 10 and 12 are
+parked with only the app check left; each needs the screen, which the
+run's sessions may not picture or script. Every row still "to do" waits
+for one of them: 3 for 2, 6 for 3, 11 for 10, 13 for 12, 14 for 13. A
+session that finds the log like this has nothing to do and ends. The run
+goes on when a parked row is checked on the screen and merged.
+
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
 | 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
