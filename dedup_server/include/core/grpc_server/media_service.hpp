@@ -434,6 +434,7 @@ public:
             proto_event.set_render_revision(event.render_revision);   // ADJ-1
             proto_event.set_display_width(event.display_width);
             proto_event.set_display_height(event.display_height);
+            proto_event.set_relink_to(event.relink_to);
 
             if (!writer->Write(proto_event)) {
                 break; // Connection closed

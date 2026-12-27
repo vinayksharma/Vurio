@@ -11,6 +11,10 @@ extension Notification.Name {
     /// Posted after a media location is deregistered; the duplicates
     /// coordinator resets both tabs' data.
     static let mediaLocationDeregistered = Notification.Name("MediaLocationDeregistered")
+    /// OFFLINE-1: a volume came or went (userInfo: "volumeRoot", "mounted").
+    static let mediaAvailabilityChanged = Notification.Name("MediaAvailabilityChanged")
+    /// OFFLINE-1: the server offers to relink a location (userInfo: "oldPath", "newPath").
+    static let relinkOffered = Notification.Name("RelinkOffered")
 }
 
 @MainActor

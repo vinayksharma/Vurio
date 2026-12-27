@@ -708,7 +708,7 @@ message MediaPathResponse {
 
 message MediaReadyEvent {
   string file_path = 1;
-  string media_type = 2; // "thumbnail" | "preview" | "preview_full" | "adjustments" | "mask" (CHAIN-5: a detected mask finished) | "export" (CHAIN-6: an export finished; success says how)
+  string media_type = 2; // "thumbnail" | "preview" | "preview_full" | "adjustments" | "mask" (CHAIN-5: a detected mask finished) | "export" (CHAIN-6: an export finished; success says how) | "availability" (OFFLINE-1: a volume came or went; file_path is its root, e.g. "/Volumes/USB", success says whether it is mounted now) | "relink_offer" (OFFLINE-1: see relink_to)
   bool success = 3;
   string error_message = 4; // set when success == false
   // STRIP-2: pixel bucket of a finished thumbnail; 0 for previews and for
@@ -720,6 +720,12 @@ message MediaReadyEvent {
   int32 render_revision = 6;
   int32 display_width = 7;
   int32 display_height = 8;
+  // OFFLINE-1: media_type "relink_offer": a volume that was just mounted
+  // holds the files of a disconnected location under another path.
+  // file_path is the location's registered path, relink_to the path it
+  // seems to have now; ChangePath(old_path, new_path) with the two relinks
+  // it. Sent once per mount; nothing is changed until the client asks.
+  string relink_to = 9;
 }
 
 // =========================================================

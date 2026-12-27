@@ -37,6 +37,7 @@ struct VurioApp: App {
                 .environmentObject(MessageCenter.shared)
                 .preferredColorScheme(.dark)
                 .modifier(CatalogueDropTarget()) // CAT-5
+                .modifier(RelinkOfferPrompt()) // OFFLINE-1
                 .onReceive(NotificationCenter.default.publisher(for: .catalogueContentsChanged)) { _ in
                     Task { await appState.fetchStatus() }
                 }

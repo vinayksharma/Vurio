@@ -1,6 +1,8 @@
 #include "filesmanager/media_availability.hpp"
 
 #include <algorithm>
+#include <filesystem>
+#include <system_error>
 
 #ifdef __APPLE__
 #include <sys/param.h>
@@ -134,5 +136,147 @@ namespace MediaDedup
                 return true;
         }
         return false;
+    }
+
+    // ---- OFFLINE-1, part 2: the relink probe
+
+    MediaAvailability::RelinkProbe MediaAvailability::probeRelink(const std::string &location_path,
+                                                                  const std::string &new_volume_root,
+                                                                  const std::vector<RelinkSample> &samples)
+    {
+        RelinkProbe probe;
+        probe.old_path = normalize(location_path);
+        const std::string old_root = deriveVolumeRoot(probe.old_path);
+        const std::string new_root = normalize(new_volume_root);
+        if (old_root == "/" || new_root == "/" || new_root.empty() || old_root == new_root)
+            return probe;
+        probe.new_path = new_root + probe.old_path.substr(old_root.size());
+        for (const auto &sample : samples)
+        {
+            const std::string stored = normalize(sample.file_path);
+            if (stored.size() <= probe.old_path.size() || stored.compare(0, probe.old_path.size(), probe.old_path) != 0 ||
+                stored[probe.old_path.size()] != '/')
+                continue; // not under this location
+            ++probe.sampled;
+            std::error_code ec;
+            const std::filesystem::path candidate = probe.new_path + stored.substr(probe.old_path.size());
+            if (!std::filesystem::is_regular_file(candidate, ec) || ec)
+                continue;
+            if (sample.size > 0)
+            {
+                const auto size = std::filesystem::file_size(candidate, ec);
+                if (ec || size != sample.size)
+                    continue;
+            }
+            ++probe.matched;
+        }
+        return probe;
+    }
+
+    // ---- OFFLINE-1, part 1: the volume watcher
+
+    namespace
+    {
+        std::vector<std::string> removableRoots(const std::vector<std::string> &mounts)
+        {
+            std::vector<std::string> roots;
+            for (const auto &m : mounts)
+            {
+                const std::string n = normalize(m);
+                if (n != "/" && MediaAvailability::deriveVolumeRoot(n) == n)
+                    roots.push_back(n);
+            }
+            std::sort(roots.begin(), roots.end());
+            roots.erase(std::unique(roots.begin(), roots.end()), roots.end());
+            return roots;
+        }
+    }
+
+    VolumeWatcher &VolumeWatcher::instance()
+    {
+        static VolumeWatcher watcher;
+        return watcher;
+    }
+
+    std::vector<VolumeWatcher::Change> VolumeWatcher::diff(const std::vector<std::string> &before,
+                                                           const std::vector<std::string> &after)
+    {
+        const auto was = removableRoots(before), is = removableRoots(after);
+        std::vector<Change> changes;
+        for (const auto &root : was)
+            if (!std::binary_search(is.begin(), is.end(), root))
+                changes.push_back({root, false});
+        for (const auto &root : is)
+            if (!std::binary_search(was.begin(), was.end(), root))
+                changes.push_back({root, true});
+        std::sort(changes.begin(), changes.end(),
+                  [](const Change &a, const Change &b) { return a.volume_root < b.volume_root; });
+        return changes;
+    }
+
+    std::vector<VolumeWatcher::Change> VolumeWatcher::poll(const std::vector<std::string> &now)
+    {
+        const auto roots = removableRoots(now);
+        if (!primed_)
+        {
+            // What is mounted when the watcher starts is not news.
+            primed_ = true;
+            reported_ = roots;
+            pending_ = roots;
+            return {};
+        }
+        std::vector<Change> settled;
+        if (roots == pending_ && roots != reported_)
+        {
+            settled = diff(reported_, roots);
+            reported_ = roots;
+        }
+        pending_ = roots;
+        return settled;
+    }
+
+    void VolumeWatcher::start(Listener listener, std::chrono::milliseconds interval, MountReader reader)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (running_)
+            return;
+        running_ = true;
+        primed_ = false;
+        if (!reader)
+            reader = [] { return MediaAvailability::mountedFilesystems(); };
+        thread_ = std::thread([this, listener = std::move(listener), interval, reader = std::move(reader)] {
+            std::unique_lock<std::mutex> lock(mutex_);
+            while (running_)
+            {
+                lock.unlock();
+                std::vector<Change> changes;
+                try
+                {
+                    changes = poll(reader());
+                    for (const auto &change : changes)
+                        if (listener)
+                            listener(change);
+                }
+                catch (...)
+                {
+                    // A listener or a reader that throws must not end the watch.
+                }
+                lock.lock();
+                cv_.wait_for(lock, interval, [this] { return !running_; });
+            }
+        });
+    }
+
+    void VolumeWatcher::stop()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!running_)
+                return;
+            running_ = false;
+        }
+        cv_.notify_all();
+        if (thread_.joinable())
+            thread_.join();
     }
 }

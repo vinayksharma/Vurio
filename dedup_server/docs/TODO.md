@@ -159,7 +159,7 @@ One row per container; the agent keeps it current (rule 3).
 | 2 | `eject-fold-manual` | to do | | |
 | 3 | `audit-trail` | to do | | |
 | 4 | `strip-fill-width` | to do | | |
-| 5 | `offline-watcher` | to do | | |
+| 5 | `offline-watcher` | parked | #106 | Built and pushed 2026-12-27: the watcher (checked with a disk image), the relink probe and offer, the app's prompt; 913 unit tests. Waits for its app check (screen locked): the prompt, and a tile changing state when a drive goes. |
 | 6 | `api-spec-services` | to do | | |
 | 7 | `pipe-fix-nested-lanes` | merged | #103 | Merged 2026-12-27. Checked in the trial app on a RAW sunset: a sky lane, a split inside it, a linear-gradient lane, exposure +2.35. The picture brightens only the gradient inside the sky; solo shows grey outside the sky; the overlay tints only that part; the inner lane's thumbnail is bright only there. |
 | 8 | `processing-pipe-optimization` | parked | #105 | Built and pushed 2026-12-27: export timings, preview stages to the app, the no-copy cache, the adaptive drag size; 902 unit tests. Not done: visible-region rendering, showing the stages in the app. Main merged in 2026-12-27 (910 unit tests). Waits for its app check (the screen locked again before it could run): drag a slider on a long and a short chain. |
@@ -1029,7 +1029,20 @@ One row per container; the agent keeps it current (rule 3).
   (`MediaAvailability`), `is_available` on the group and day APIs, the
   etched "Locate" mask on unavailable tiles, `LocateMissingFile`, eject and
   restore skipping disconnected files (`skipped_unavailable`), remap
-  carrying `ejected_files_history`. Not built: (1) the mount-table
+  carrying `ejected_files_history`. Built 2026-12-27 on
+  `offline-watcher` (#106), not yet seen in the app: (1) `VolumeWatcher`
+  reads the mount table every 3 s and pushes a volume that came or went
+  once two polls agree ("availability" on the media-ready stream);
+  checked with a disk image beside a trial server. The app already
+  refreshed on this Mac's own mount notifications, so it uses the
+  server's event only when the server is on another machine. (2) On a
+  mount, each disconnected location is probed on the new volume (20
+  sampled files, name and stored size) and at four in five the server
+  sends "relink_offer"; the app asks once and calls `ChangePath`. Open:
+  the probe runs on the watcher's thread, so a volume that hangs on a
+  file check would hold the watcher; the offer was tested by unit tests
+  only, not with a renamed drive; the prompt has not been seen on
+  screen. The entry as written: Not built: (1) the mount-table
   poll-and-diff watcher (every 3–5 s, debounced) pushing changes to the app,
   so today a tile's state changes only on the next fetch; (2) on a new
   volume, probe it against disconnected locations and offer to relink when

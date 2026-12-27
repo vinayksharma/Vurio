@@ -224,6 +224,23 @@ actor ServerImageLoader {
     }
 
     private func handleMediaReady(_ event: Vurio_Dedup_MediaReadyEvent) {
+        // OFFLINE-1: a volume came or went; the lists fetch again so tiles
+        // on it gain or lose their Locate mask without waiting for a reload.
+        if event.mediaType == "availability" {
+            let info: [String: Any] = ["volumeRoot": event.filePath, "mounted": event.success]
+            Task { @MainActor in
+                NotificationCenter.default.post(name: .mediaAvailabilityChanged, object: nil, userInfo: info)
+            }
+            return
+        }
+        // OFFLINE-1: a disconnected location's drive is back under another path.
+        if event.mediaType == "relink_offer" {
+            let info: [String: Any] = ["oldPath": event.filePath, "newPath": event.relinkTo]
+            Task { @MainActor in
+                NotificationCenter.default.post(name: .relinkOffered, object: nil, userInfo: info)
+            }
+            return
+        }
         // CHAIN-5: a detected mask finished; the open viewer re-renders.
         if event.mediaType == "mask" {
             let info: [String: Any] = ["filePath": event.filePath]
