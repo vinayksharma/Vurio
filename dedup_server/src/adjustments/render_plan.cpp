@@ -268,30 +268,19 @@ namespace MediaDedup::Adjustments
             fork.pixels = frame.pixels.clone();
             fork.base_to_canvas = frame.base_to_canvas;
         }
-        cv::Mat focus; // the focused lane's coverage, when it is one of these
+        // PIPE-FIX-1: this split is the outermost when nothing above it
+        // started a view; the views of an inner lane are finished here.
+        const bool outermost = !options.lane_view;
+        std::shared_ptr<RenderOptions::LaneView> view =
+            options.lane_view ? options.lane_view : std::make_shared<RenderOptions::LaneView>();
+        lane_options.lane_view = view;
+        // A view changes what a lane's steps render to (a soloed or tinted
+        // lane inside them), so the kept pictures are neither read nor
+        // written while one is on.
+        LaneCache *steps_cache = options.any() ? nullptr : cache;
         for (const Lane &lane : node.lanes)
         {
-            Frame laneOut;
-            laneOut.base_to_canvas = fork.base_to_canvas;
-            const bool has_steps = lane.steps && !lane.steps->nodes().empty();
-            const std::string steps_key = cache && has_steps && !lane.steps_hash.empty() ? scope + "|s" + lane.steps_hash : std::string();
-            if (!has_steps)
-            {
-                // Nothing changes the fork: read it where it is.
-                laneOut.pixels = fork.pixels;
-            }
-            else if (steps_key.empty() || !cache->get(steps_key, laneOut.pixels))
-            {
-                StageTimer timer(timings, "lane steps", inner);
-                const size_t pending_before = options.pending_lanes ? options.pending_lanes->size() : 0;
-                laneOut.pixels = fork.pixels.clone();
-                lane.steps->render(laneOut, 0, nullptr, lane_options);
-                // A lane inside still waiting for its mask rendered as a
-                // no-op: that is not the result to keep.
-                const bool settled = !options.pending_lanes || options.pending_lanes->size() == pending_before;
-                if (!steps_key.empty() && settled)
-                    cache->put(steps_key, laneOut.pixels);
-            }
+            // The mask first: the lanes inside this one are held to it.
             cv::Mat coverage;
             MaskContext ctx;
             ctx.file_path = options.file_path;
@@ -304,16 +293,53 @@ namespace MediaDedup::Adjustments
                 if (!mask_key.empty() && !ctx.pending)
                     cache->put(mask_key, coverage);
             }
+            // Where this lane can reach at all: its own coverage inside
+            // every lane that holds it.
+            cv::Mat effective = options.parent_coverage ? cv::Mat(coverage.mul(*options.parent_coverage)) : coverage;
+            RenderOptions steps_options = lane_options;
+            steps_options.parent_coverage = &effective;
+
+            Frame laneOut;
+            laneOut.base_to_canvas = fork.base_to_canvas;
+            const bool has_steps = lane.steps && !lane.steps->nodes().empty();
+            const std::string steps_key =
+                steps_cache && has_steps && !lane.steps_hash.empty() ? scope + "|s" + lane.steps_hash : std::string();
+            if (!has_steps)
+            {
+                // Nothing changes the fork: read it where it is.
+                laneOut.pixels = fork.pixels;
+            }
+            else if (steps_key.empty() || !steps_cache->get(steps_key, laneOut.pixels))
+            {
+                StageTimer timer(timings, "lane steps", inner);
+                const size_t pending_before = options.pending_lanes ? options.pending_lanes->size() : 0;
+                laneOut.pixels = fork.pixels.clone();
+                lane.steps->render(laneOut, 0, nullptr, steps_options);
+                // A lane inside still waiting for its mask rendered as a
+                // no-op: that is not the result to keep.
+                const bool settled = !options.pending_lanes || options.pending_lanes->size() == pending_before;
+                if (!steps_key.empty() && settled)
+                    steps_cache->put(steps_key, laneOut.pixels);
+            }
             if (ctx.pending && options.pending_lanes)
                 options.pending_lanes->push_back(lane.id);
+            if (view->solo_done)
+            {
+                // A lane inside this one is being shown alone: what came
+                // up is the finished view, not something to merge.
+                frame.pixels = laneOut.pixels;
+                return;
+            }
             StageTimer merge_timer(timings, "lane merge", inner);
 
             if (lane.id == options.solo_lane_id && !options.solo_lane_id.empty())
             {
-                // The lane alone over mid-grey, where its mask reaches.
+                // The lane alone over mid-grey, where it reaches: its own
+                // mask inside its parents'.
                 cv::Mat grey(frame.pixels.size(), CV_32FC3, cv::Scalar(0.5f, 0.5f, 0.5f));
-                mixMasked(grey, laneOut.pixels, 1.0, coverage);
+                mixMasked(grey, laneOut.pixels, 1.0, effective);
                 frame.pixels = grey;
+                view->solo_done = true;
                 return;
             }
             // A no-op lane merges nothing (mixing its untouched fork back
@@ -331,17 +357,22 @@ namespace MediaDedup::Adjustments
             if (lane.id == options.overlay_lane_id && !options.overlay_lane_id.empty())
             {
                 // Lightroom's convention: the coverage as a 50 % red tint.
+                // Inside a lane this is merged through the parents' masks
+                // with the lane's picture, so it marks the effective reach.
                 cv::Mat red(frame.pixels.size(), CV_32FC3, cv::Scalar(0.1f, 0.1f, 1.0f));
                 mixMasked(frame.pixels, red, 0.5, coverage);
             }
             if (lane.id == options.focus_lane_id && !options.focus_lane_id.empty())
-                focus = coverage.clone();
+                view->focus = effective.clone();
         }
-        if (!focus.empty())
+        // The thumbnail's dimming is done once, by the outermost split, on
+        // the merged picture: done by an inner split it would itself be
+        // merged through the parents' masks and leave the rest undimmed.
+        if (outermost && !view->focus.empty())
         {
             // The picture as it is where the lane reaches; a dark grey
             // version of itself everywhere else.
-            cv::Mat grey, dim, outside = 1.0f - focus;
+            cv::Mat grey, dim, outside = 1.0f - view->focus;
             cv::transform(frame.pixels, grey, cv::Matx13f(0.0722f, 0.7152f, 0.2126f));
             grey *= 0.3f;
             cv::merge(std::vector<cv::Mat>{grey, grey, grey}, dim);

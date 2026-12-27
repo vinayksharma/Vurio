@@ -7,6 +7,7 @@
 #include <thread>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
+#include <set>
 #include <string>
 
 #include "adjustments/adjustment_document.hpp"
@@ -775,4 +776,144 @@ TEST(RenderPlanFuse, TheNodeBeingDraggedIsRedoneAloneWithinAFusedRun)
     ASSERT_TRUE(fresh.render(chain(1.20), 800, 100, expect, error)) << error;
     ASSERT_TRUE(session.render(chain(1.20), 800, 100, out, error)) << error;
     EXPECT_EQ(maxDiff(decode(out), decode(expect)), 0.0);
+}
+
+// PIPE-FIX-1: a lane of a split inside a lane reaches no further than the
+// lane that holds it. The outer lane covers an ellipse on the left; the
+// inner lane's own mask (a gradient across the whole width) also covers
+// the right, where the outer lane does not reach.
+namespace
+{
+    // Hard-edged, no feather, so "outside" is exactly 0.
+    json hardLane(const char *id, const char *source, json mask_params, json steps)
+    {
+        json l = lane(id, source, std::move(mask_params), std::move(steps));
+        l["mask"]["feather"] = 0.0;
+        return l;
+    }
+
+    json nestedChain(int levels)
+    {
+        // Innermost: a gradient from 1 at the left edge to 0 at the right.
+        json inner = hardLane("innerln", "linear", {{"x0", 0.0}, {"y0", 0.5}, {"x1", 1.0}, {"y1", 0.5}},
+                              json::array({tool("n1", "exposure", {{"ev", 1.0}})}));
+        json steps = json::array({{{"id", "insplit"}, {"tool", "split"}, {"lanes", json::array({inner})}}});
+        if (levels == 3)
+        {
+            // A middle lane: the top half of the picture.
+            json middle = hardLane("middleln", "linear", {{"x0", 0.5}, {"y0", 0.49}, {"x1", 0.5}, {"y1", 0.51}}, steps);
+            steps = json::array({{{"id", "midsplit"}, {"tool", "split"}, {"lanes", json::array({middle})}}});
+        }
+        json outer = hardLane("outerln", "radial", {{"cx", 0.25}, {"cy", 0.5}, {"rx", 0.2}, {"ry", 0.4}, {"softness", 0.0}}, steps);
+        return json::array({{{"id", "outsplit"}, {"tool", "split"}, {"lanes", json::array({outer})}}});
+    }
+
+    // A picture with something everywhere: a diagonal ramp in three colours.
+    cv::Mat rampBase(int w = 400, int h = 300)
+    {
+        cv::Mat img(h, w, CV_8UC3);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                img.at<cv::Vec3b>(y, x) = cv::Vec3b(static_cast<uchar>(40 + 100 * x / w), static_cast<uchar>(60 + 100 * y / h),
+                                                    static_cast<uchar>(50 + 60 * (x + y) / (w + h)));
+        return img;
+    }
+
+    struct Regions
+    {
+        double outside_change; // largest change where the outer lane does not reach (the right third)
+        double inside_change;  // largest change inside the outer lane
+    };
+
+    Regions changeAgainst(const cv::Mat &rendered, const cv::Mat &reference)
+    {
+        cv::Mat diff;
+        cv::absdiff(rendered, reference, diff);
+        const int w = diff.cols, h = diff.rows;
+        Regions r;
+        r.outside_change = cv::norm(diff(cv::Rect(2 * w / 3, 0, w - 2 * w / 3, h)), cv::NORM_INF);
+        r.inside_change = cv::norm(diff(cv::Rect(w / 8, h / 3, w / 4, h / 3)), cv::NORM_INF);
+        return r;
+    }
+
+    Frame renderNested(int levels, const RenderPlan::RenderOptions &options, const std::set<std::string> &viewed = {})
+    {
+        AdjustmentDocument doc;
+        std::string error;
+        EXPECT_TRUE(AdjustmentDocument::parse(docText(nestedChain(levels)), doc, error)) << error;
+        RenderPlan plan;
+        EXPECT_TRUE(doc.compile(ToolRegistry::instance(), plan, error, viewed)) << error;
+        Frame f = ChainEngine::fromBgr8(rampBase());
+        f.resetAffine();
+        plan.render(f, 0, nullptr, options);
+        return f;
+    }
+}
+
+TEST(NestedLanes, TheFinalPictureChangesOnlyInsideTheParentLane)
+{
+    Frame original = ChainEngine::fromBgr8(rampBase());
+    for (int levels : {2, 3})
+    {
+        Frame out = renderNested(levels, RenderPlan::RenderOptions());
+        Regions r = changeAgainst(out.pixels, original.pixels);
+        EXPECT_EQ(r.outside_change, 0.0) << levels << " levels: the inner lane changed pixels its parent does not cover";
+        EXPECT_GT(r.inside_change, 0.02) << levels << " levels: the inner lane did nothing inside its parent";
+    }
+}
+
+TEST(NestedLanes, ThreeLevelsReachOnlyWhereEveryParentDoes)
+{
+    // The middle lane is the top half: inside the ellipse but in the
+    // bottom half nothing may change.
+    Frame original = ChainEngine::fromBgr8(rampBase());
+    Frame out = renderNested(3, RenderPlan::RenderOptions());
+    cv::Mat diff;
+    cv::absdiff(out.pixels, original.pixels, diff);
+    const int w = diff.cols, h = diff.rows;
+    EXPECT_EQ(cv::norm(diff(cv::Rect(w / 8, 2 * h / 3, w / 4, h / 6)), cv::NORM_INF), 0.0) << "below the middle lane";
+    EXPECT_GT(cv::norm(diff(cv::Rect(w / 8, h / 4, w / 4, h / 6)), cv::NORM_INF), 0.02) << "inside all three";
+}
+
+TEST(NestedLanes, SoloOfAnInnerLaneShowsGreyWhereItsParentDoesNotReach)
+{
+    RenderPlan::RenderOptions solo;
+    solo.solo_lane_id = "innerln";
+    Frame out = renderNested(2, solo, {"innerln"});
+    const int w = out.pixels.cols, h = out.pixels.rows;
+    cv::Mat right = out.pixels(cv::Rect(2 * w / 3, 0, w - 2 * w / 3, h));
+    cv::Mat grey(right.size(), CV_32FC3, cv::Scalar(0.5f, 0.5f, 0.5f));
+    EXPECT_LE(cv::norm(right, grey, cv::NORM_INF), 1e-5) << "solo shows the lane alone over grey: outside its parent there is no lane";
+    // Inside the parent the lane's own picture shows through.
+    cv::Mat left = out.pixels(cv::Rect(w / 8, h / 3, w / 4, h / 3));
+    cv::Mat grey_left(left.size(), CV_32FC3, cv::Scalar(0.5f, 0.5f, 0.5f));
+    EXPECT_GT(cv::norm(left, grey_left, cv::NORM_INF), 0.02);
+}
+
+TEST(NestedLanes, OverlayOfAnInnerLaneTintsOnlyInsideItsParent)
+{
+    RenderPlan::RenderOptions plain, overlay;
+    overlay.overlay_lane_id = "innerln";
+    Frame without = renderNested(2, plain);
+    Frame with = renderNested(2, overlay, {"innerln"});
+    Regions r = changeAgainst(with.pixels, without.pixels);
+    EXPECT_EQ(r.outside_change, 0.0) << "the tint marks where the lane acts; it does not act outside its parent";
+    EXPECT_GT(r.inside_change, 0.02);
+}
+
+TEST(NestedLanes, TheThumbnailOfAnInnerLaneDimsWhatItsParentDoesNotCover)
+{
+    Frame original = ChainEngine::fromBgr8(rampBase());
+    RenderPlan::RenderOptions focus;
+    focus.focus_lane_id = "innerln";
+    Frame out = renderNested(2, focus, {"innerln"});
+    const int w = out.pixels.cols, h = out.pixels.rows;
+    cv::Rect right(2 * w / 3, 0, w - 2 * w / 3, h);
+    // Outside the lane's reach the thumbnail shows a dark grey version:
+    // every pixel there is grey and much darker than the picture.
+    std::vector<cv::Mat> ch;
+    cv::split(out.pixels(right), ch);
+    EXPECT_LE(cv::norm(ch[0], ch[1], cv::NORM_INF), 1e-5) << "not grey outside the parent";
+    EXPECT_LE(cv::norm(ch[1], ch[2], cv::NORM_INF), 1e-5) << "not grey outside the parent";
+    EXPECT_LT(cv::mean(out.pixels(right))[1], 0.6 * cv::mean(original.pixels(right))[1]) << "not dimmed outside the parent";
 }

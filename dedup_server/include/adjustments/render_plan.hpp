@@ -150,6 +150,19 @@ namespace MediaDedup::Adjustments
             size_t fuse_break_before = static_cast<size_t>(-1);
             RenderOptions() : inline_masks(true) {}
             bool any() const { return !solo_lane_id.empty() || !overlay_lane_id.empty() || !focus_lane_id.empty(); }
+
+            // PIPE-FIX-1: a lane inside a lane reaches no further than its
+            // parents. Set by the engine while it renders a lane's steps:
+            // the product of the enclosing lanes' coverages (null on the
+            // trunk), and what a view of an inner lane has to tell the
+            // splits around it.
+            struct LaneView
+            {
+                bool solo_done = false; // an inner lane was soloed: the picture handed up is the result
+                cv::Mat focus;          // the focused lane's effective coverage
+            };
+            const cv::Mat *parent_coverage = nullptr;
+            std::shared_ptr<LaneView> lane_view;
         };
 
         RenderPlan() = default;
