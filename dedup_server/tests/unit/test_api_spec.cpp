@@ -1,7 +1,8 @@
-// SPEC-2 (spec/api/v1): the published specification of the pipeline
-// services. src/api/dedup.proto is the definition; these tests keep what
+// SPEC-2 (spec/api/v1): the published specification of the API, every
+// service. src/api/dedup.proto is the definition; these tests keep what
 // is published in step with it:
-//   - every call, message and field of the covered services is described;
+//   - every service, call, message, field, enum and enum value is
+//     described;
 //   - a field that carries JSON or a CEL expression says which schema or
 //     environment of the pipeline specification it follows;
 //   - spec/api/v1/reference.md is what the definition generates;
@@ -18,6 +19,7 @@
 #include "adjustments/recipe_store.hpp"
 #include "adjustments/tool_registry.hpp"
 #include "mini_json_schema.hpp"
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -37,7 +39,11 @@ namespace gpb = google::protobuf;
 
 namespace
 {
-    const std::vector<std::string> kServices = {"AdjustmentsService", "RecipesService", "PreviewService"};
+    // Every service of the definition, in its order.
+    const std::vector<std::string> kServices = {"SecurityService",    "ConfigService",           "MediaLocationsService",
+                                                "DuplicatesService",  "AdvancedSettingsService", "MediaService",
+                                                "AdjustmentsService", "RecipesService",          "PreviewService",
+                                                "CatalogueService"};
     const char *kPipelineSchemaLink = "../../pipeline/v1/pipeline.schema.json";
     const char *kEnvironmentLink = "../../pipeline/v1/environment.yaml";
 
@@ -82,6 +88,7 @@ namespace
         std::string text;                   // without the tag lines
         std::vector<std::string> json_refs; // "@json <ref>", in order
         bool json_none = false;             // "@json none": JSON with no published schema
+        bool plain_text = false;            // "@text": named *_json, but plain text
         std::string cel;                    // "@cel <environment>"
     };
 
@@ -111,6 +118,8 @@ namespace
             }
             else if (line.rfind("@cel ", 0) == 0)
                 doc.cel = line.substr(5);
+            else if (line == "@text")
+                doc.plain_text = true;
             else
                 kept.push_back(line);
         }
@@ -121,6 +130,12 @@ namespace
         return doc;
     }
 
+    // "DuplicateGroupUpdate.UpdateType" for an enum declared in a message.
+    std::string enumName(const gpb::EnumDescriptor *e)
+    {
+        return (e->containing_type() ? str(e->containing_type()->name()) + "." : std::string()) + str(e->name());
+    }
+
     std::string typeName(const gpb::FieldDescriptor *field)
     {
         if (field->is_map())
@@ -129,7 +144,7 @@ namespace
         if (field->message_type())
             return str(field->message_type()->name());
         if (field->enum_type())
-            return str(field->enum_type()->name());
+            return enumName(field->enum_type());
         return str(field->type_name());
     }
 
@@ -178,6 +193,18 @@ namespace
         return out;
     }
 
+    // The enums the covered messages use, in the order met.
+    std::vector<const gpb::EnumDescriptor *> enums()
+    {
+        std::vector<const gpb::EnumDescriptor *> out;
+        for (const auto *message : messages())
+            for (int i = 0; i < message->field_count(); ++i)
+                if (const gpb::EnumDescriptor *e = message->field(i)->enum_type())
+                    if (std::find(out.begin(), out.end(), e) == out.end())
+                        out.push_back(e);
+        return out;
+    }
+
     bool carriesJson(const gpb::FieldDescriptor *field)
     {
         const std::string name = str(field->name());
@@ -223,7 +250,8 @@ namespace
     {
         std::string out;
         for (char c : name)
-            out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (c != '.')
+                out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return out;
     }
 
@@ -258,14 +286,16 @@ namespace
         std::set<std::string> known;
         for (const auto *m : all)
             known.insert(str(m->name()));
+        for (const auto *e : enums())
+            known.insert(enumName(e));
 
         std::ostringstream md;
-        md << "# Vurio API, version 1: the pipeline services\n\n"
+        md << "# Vurio API, version 1\n\n"
            << "Generated from `src/api/dedup.proto` by the unit test `ApiSpecTest`; do not edit.\n"
            << "Change the descriptions in the definition and run the test with `VURIO_UPDATE_SPEC=1`.\n\n"
            << "The API is gRPC. The definition is protocol buffers version 3, package `"
            << str(definition().file->package()) << "`; a client in any\n"
-           << "language is generated from it. This page covers the services that carry pipelines.\n\n"
+           << "language is generated from it. This page covers every service.\n\n"
            << "Text fields that carry structured content say what they follow:\n\n"
            << "- **JSON** fields conform to a definition in the pipeline schema,\n"
            << "  [pipeline.schema.json](" << kPipelineSchemaLink << ") (`" << schema.value("$id", std::string())
@@ -310,6 +340,18 @@ namespace
             }
             md << "\n";
         }
+
+        if (!enums().empty())
+            md << "## Enums\n\n";
+        for (const auto *e : enums())
+        {
+            md << "### " << enumName(e) << "\n\n" << docOf(e).text << "\n\n";
+            md << "| # | Value | Meaning |\n|---|---|---|\n";
+            for (int i = 0; i < e->value_count(); ++i)
+                md << "| " << e->value(i)->number() << " | `" << str(e->value(i)->name()) << "` | "
+                   << cell(docOf(e->value(i)).text) << " |\n";
+            md << "\n";
+        }
         return md.str();
     }
 
@@ -351,6 +393,15 @@ namespace
             msgs[str(message->name())] = fields;
         }
         lock["messages"] = msgs;
+        ojson ens = ojson::object();
+        for (const auto *e : enums())
+        {
+            ojson values = ojson::object();
+            for (int i = 0; i < e->value_count(); ++i)
+                values[std::to_string(e->value(i)->number())] = str(e->value(i)->name());
+            ens[enumName(e)] = values;
+        }
+        lock["enums"] = ens;
         return lock;
     }
 
@@ -391,6 +442,23 @@ namespace
                     out.push_back(name + " changed its name, type or number");
             }
         }
+        if (was.contains("enums"))
+            for (const auto &[en, values] : was["enums"].items())
+            {
+                if (!now["enums"].contains(en))
+                {
+                    out.push_back("enum " + en + " was removed");
+                    continue;
+                }
+                for (const auto &[number, value] : values.items())
+                {
+                    const std::string name = en + " value " + number + " (" + value.get<std::string>() + ")";
+                    if (!now["enums"][en].contains(number))
+                        out.push_back(name + " was removed");
+                    else if (now["enums"][en][number] != value)
+                        out.push_back(name + " was renamed");
+                }
+            }
         return out;
     }
 
@@ -424,7 +492,7 @@ TEST(ApiSpecTest, TheDefinitionIsReadWithItsComments)
 {
     ASSERT_NE(definition().file, nullptr) << definition().errors.text;
     ASSERT_EQ(services().size(), kServices.size());
-    EXPECT_GT(messages().size(), 40u);
+    EXPECT_GT(messages().size(), 120u);
     EXPECT_FALSE(docOf(services()[0]).text.empty());
 }
 
@@ -449,11 +517,15 @@ TEST(ApiSpecTest, EveryCallMessageAndFieldIsDescribed)
             const gpb::FieldDescriptor *field = message->field(i);
             if (docOf(field).text.empty())
                 missing.push_back(str(message->name()) + "." + str(field->name()));
-            // The reference page writes an enum as its name only.
-            EXPECT_EQ(field->enum_type(), nullptr)
-                << str(message->name()) << "." << str(field->name())
-                << ": the reference page does not list enum values yet; extend referencePage()";
         }
+    }
+    for (const auto *e : enums())
+    {
+        if (docOf(e).text.empty())
+            missing.push_back(enumName(e));
+        for (int i = 0; i < e->value_count(); ++i)
+            if (docOf(e->value(i)).text.empty())
+                missing.push_back(enumName(e) + "." + str(e->value(i)->name()));
     }
     std::string list;
     for (const auto &m : missing)
@@ -474,7 +546,7 @@ TEST(ApiSpecTest, JsonAndCelFieldsPointAtThePipelineSpecification)
             const std::string name = str(message->name()) + "." + str(field->name());
             const Doc doc = docOf(field);
             const bool tagged = !doc.json_refs.empty() || doc.json_none;
-            if (carriesJson(field))
+            if (carriesJson(field) && !doc.plain_text)
             {
                 ++json_fields;
                 EXPECT_TRUE(tagged) << name << " carries JSON: say which schema with '@json <ref>' (or '@json none')";
@@ -546,6 +618,14 @@ TEST(ApiSpecTest, AChangeThatBreaksAClientIsRefused)
     retyped["messages"]["Recipe"]["2"] = "title: string";
     retyped["services"]["PreviewService"]["RenderPreview"] = "RenderPreviewRequest -> stream of PreviewFrame";
     EXPECT_EQ(breaks(now, retyped).size(), 3u);
+    // Enum values: one added passes; one removed or renamed is a break.
+    ASSERT_TRUE(now["enums"].contains("DuplicateGroupUpdate.UpdateType"));
+    ojson enums = now;
+    enums["enums"]["DuplicateGroupUpdate.UpdateType"]["99"] = "NEW";
+    EXPECT_TRUE(breaks(now, enums).empty());
+    enums["enums"]["DuplicateGroupUpdate.UpdateType"]["0"] = "RENAMED";
+    enums["enums"]["DuplicateGroupUpdate.UpdateType"].erase("1");
+    EXPECT_EQ(breaks(now, enums).size(), 2u);
 }
 
 // What the API points at is what the server reads and writes.
