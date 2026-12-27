@@ -14,6 +14,8 @@
 #   scripts/trial.sh status [name]
 #   scripts/trial.sh path  [name]      the trial folder
 #   scripts/trial.sh coverage          what the exports set holds, as markdown
+#   scripts/trial.sh click [name] x y [double]   a click at a window point
+#   scripts/trial.sh tools             builds the drag and scroll helpers
 #
 # The build used is this checkout's (dedup_server/build, swift_ui/.build).
 set -u
@@ -29,7 +31,8 @@ WIN_W=${VURIO_TRIAL_W:-1500}; WIN_H=${VURIO_TRIAL_H:-1000}
 
 cmd="${1:-}"; [ $# -gt 0 ] && shift
 name="run"
-if [ $# -gt 0 ] && [[ "$1" != -* ]] && [ "$cmd" != "coverage" ]; then name="$1"; shift; fi
+# A first argument that is not an option or a number is the trial's name.
+if [ $# -gt 0 ] && [[ "$1" != -* ]] && [[ "$1" != <-> ]] && [[ "$1" != *.png ]] && [ "$cmd" != "coverage" ] && [ "$cmd" != "tools" ]; then name="$1"; shift; fi
 T="$ROOT/$name"                 # the trial folder
 HOME_DIR="$T/home"              # VURIO_APP_HOME
 CAT="$HOME_DIR/catalogues/default"
@@ -185,6 +188,26 @@ path)
   print -r -- "$T"
   ;;
 
+tools)
+  # The pointer helpers, compiled into the trial root: drag, scroll.
+  mkdir -p "$ROOT/bin"
+  for t in drag scroll; do
+    swiftc -O "$REPO/scripts/trial_tools/$t.swift" -o "$ROOT/bin/$t" || die "could not build $t"
+  done
+  print -r -- "$ROOT/bin"
+  ;;
+
+click)
+  # click <x> <y> [double]: a click at a point of the WINDOW (points from
+  # its top left), so a script does not depend on where the window is.
+  alive "$T/app.pid" || die "not running"
+  pos=$(window 'get position of window 1'); [ -n "$pos" ] || die "the app has no window"
+  wx=${pos%%,*}; wy=${pos##*, }
+  x=$(( wx + ${1:?x} )); y=$(( wy + ${2:?y} ))
+  window "set frontmost to true" >/dev/null
+  if [ "${3:-}" = double ]; then cliclick "dc:$x,$y"; else cliclick "c:$x,$y"; fi
+  ;;
+
 coverage)
   # What the set holds, from Spotlight's metadata (no EXIF tool needed).
   python3 - "$SOURCE" <<'PY'
@@ -241,7 +264,7 @@ PY
   ;;
 
 *)
-  sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
   ;;
 esac
