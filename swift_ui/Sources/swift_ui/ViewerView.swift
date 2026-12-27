@@ -153,6 +153,12 @@ struct ViewerView: View {
     @ObservedObject private var strip = StripLayout.shared
     private var stripTileHeight: CGFloat { strip.tileHeight(for: .viewer) }
 
+    /// The text field being typed in, if any: its field editor is the
+    /// window's first responder.
+    private static var textBeingEdited: NSTextView? {
+        NSApp.keyWindow?.firstResponder as? NSTextView
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             // HIST-1: in the navigation pane's place while a photo is open.
@@ -1146,17 +1152,26 @@ struct ViewerView: View {
                     .keyboardShortcut(.escape, modifiers: [])
                     .hidden()
                 // CHAIN-7d: select every tile in the strip.
-                Button("") { model.selectAll() }
+                // A text field being typed in keeps its own ⌘A, ⌘Z and ⇧⌘Z
+                // (seen in the trial app 2026-12-27: ⌘A in a condition
+                // field selected every photo in the strip).
+                Button("") {
+                    if let editor = Self.textBeingEdited { editor.selectAll(nil) } else { model.selectAll() }
+                }
                     .keyboardShortcut("a", modifiers: [.command])
                     .hidden()
                 Button("") { adjustments.isCollapsed.toggle() }
                     .keyboardShortcut("a", modifiers: [.command, .option])
                     .hidden()
                 // CHAIN-1 (docs §9.2): history and node shortcuts.
-                Button("") { adjustments.undo() }
+                Button("") {
+                    if let editor = Self.textBeingEdited { editor.undoManager?.undo() } else { adjustments.undo() }
+                }
                     .keyboardShortcut("z", modifiers: [.command])
                     .hidden()
-                Button("") { adjustments.redo() }
+                Button("") {
+                    if let editor = Self.textBeingEdited { editor.undoManager?.redo() } else { adjustments.redo() }
+                }
                     .keyboardShortcut("z", modifiers: [.command, .shift])
                     .hidden()
                 if currentImage != nil && !isPlaceholderImage && adjustments.isAvailable {

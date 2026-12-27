@@ -165,6 +165,40 @@ TEST_F(CatalogueTest, AMissingFolderLeavesTheServerOnAStandIn)
     EXPECT_FALSE(fs::exists(paths.root)) << "the stand-in goes with the server";
 }
 
+TEST_F(CatalogueTest, ADamagedDatabaseLeavesTheServerOnAStandIn)
+{
+    // Found in the trial app 2026-12-27: a catalogue whose database file
+    // was not a database took the server down as it started.
+    Status first = launch();
+    ASSERT_TRUE(first.open);
+    quit();
+    const fs::path database = Paths{fs::path(first.catalogue.path)}.database();
+    {
+        std::ofstream noise(database, std::ios::binary | std::ios::trunc);
+        for (int i = 0; i < 4096; ++i)
+            noise.put(static_cast<char>((i * 131 + 7) % 251));
+    }
+    fs::remove(database.string() + "-wal");
+    fs::remove(database.string() + "-shm");
+
+    openAppDb();
+    Status st = launch();
+    EXPECT_FALSE(st.open);
+    EXPECT_EQ(st.problem, Problem::Unusable);
+    EXPECT_EQ(st.catalogue.id, first.catalogue.id);
+    EXPECT_NE(st.detail.find("damaged"), std::string::npos) << st.detail;
+    EXPECT_EQ(Manager::instance().paths().root, AppHome::scratchRoot() / std::to_string(::getpid()));
+    quit();
+
+    // An empty file is a catalogue not used yet, not a damaged one.
+    {
+        std::ofstream empty(database, std::ios::binary | std::ios::trunc);
+    }
+    openAppDb();
+    EXPECT_TRUE(launch().open);
+    quit();
+}
+
 TEST_F(CatalogueTest, AFolderThatIsNotTheCatalogueIsRefused)
 {
     Status first = launch();
