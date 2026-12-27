@@ -54,6 +54,14 @@ namespace MediaDedup::Orchestration
                 to_join.push_back(std::move(kv.second));
             jobs_.clear();
         }
+        // The flags the workers wait on are set without wakeMutex_. Taking
+        // it here closes the gap between a worker testing them and going
+        // to sleep, in which this wake-up was lost and stop() then joined
+        // a worker that slept out its whole interval (seen as a hung
+        // StopIsPromptWithLongIntervalsAndWhilePaused, 2026-12-26).
+        {
+            std::lock_guard<std::mutex> wake(wakeMutex_);
+        }
         wakeCv_.notify_all();
         for (auto &job : to_join)
         {
@@ -93,6 +101,14 @@ namespace MediaDedup::Orchestration
         paused_.store(false, std::memory_order_relaxed);
         if (tpm_) {
             tpm_->resume();
+        }
+        // The flags the workers wait on are set without wakeMutex_. Taking
+        // it here closes the gap between a worker testing them and going
+        // to sleep, in which this wake-up was lost and stop() then joined
+        // a worker that slept out its whole interval (seen as a hung
+        // StopIsPromptWithLongIntervalsAndWhilePaused, 2026-12-26).
+        {
+            std::lock_guard<std::mutex> wake(wakeMutex_);
         }
         wakeCv_.notify_all();
     }
@@ -215,6 +231,14 @@ namespace MediaDedup::Orchestration
             it->second->stopFlag.store(true, std::memory_order_relaxed);
             to_join = std::move(it->second);
             jobs_.erase(it);
+        }
+        // The flags the workers wait on are set without wakeMutex_. Taking
+        // it here closes the gap between a worker testing them and going
+        // to sleep, in which this wake-up was lost and stop() then joined
+        // a worker that slept out its whole interval (seen as a hung
+        // StopIsPromptWithLongIntervalsAndWhilePaused, 2026-12-26).
+        {
+            std::lock_guard<std::mutex> wake(wakeMutex_);
         }
         wakeCv_.notify_all();
         if (to_join && to_join->worker.joinable())
