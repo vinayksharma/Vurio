@@ -1,4 +1,5 @@
 #include "adjustments/render_plan.hpp"
+#include <opencv2/core/utility.hpp>
 #include <cstdio>
 #include "adjustments/blend.hpp"
 #include "adjustments/tools/crop_tool.hpp"
@@ -259,6 +260,7 @@ namespace MediaDedup::Adjustments
         // Every lane starts from the fork, so a split inside any of them
         // is told apart by the lane steps before it, not by the lane.
         lane_options.cache_scope = scope + ">";
+        lane_options.fuse_break_before = static_cast<size_t>(-1);
         LaneCache *cache = options.lane_cache;
         Frame fork;
         {
@@ -383,12 +385,66 @@ namespace MediaDedup::Adjustments
         cv::addWeighted(frame.pixels, 1.0 - node.strength, blended, node.strength, 0.0, frame.pixels);
     }
 
+    bool RenderPlan::isPointwise(const Node &node)
+    {
+        return !node.isSplit() && node.tool && node.tool->descriptor().pointwise;
+    }
+
+    void RenderPlan::applyPointwiseRun(size_t first, size_t last, Frame &frame, const RenderOptions &options) const
+    {
+        // A strip is about half a megabyte of pixels: small enough to stay
+        // in a core's cache through the whole run, large enough that the
+        // per-strip overhead does not show.
+        const int rows = frame.pixels.rows;
+        const size_t row_bytes = static_cast<size_t>(frame.pixels.cols) * frame.pixels.elemSize();
+        const int strip = std::max(4, static_cast<int>((512 * 1024) / std::max<size_t>(1, row_bytes)));
+        const int strips = (rows + strip - 1) / strip;
+        const cv::Matx33d base_to_canvas = frame.base_to_canvas;
+        cv::Mat &pixels = frame.pixels;
+        cv::parallel_for_(cv::Range(0, strips), [&](const cv::Range &range)
+        {
+            for (int s = range.start; s < range.end; ++s)
+            {
+                const int y0 = s * strip, y1 = std::min(rows, y0 + strip);
+                Frame part;
+                part.pixels = pixels.rowRange(y0, y1);
+                part.base_to_canvas = base_to_canvas;
+                const uchar *home = part.pixels.data;
+                for (size_t i = first; i <= last; ++i)
+                    applyNode(nodes_[i], part, options, std::string());
+                // A node that answered with a picture of its own rather
+                // than writing in place: put it where it belongs.
+                if (part.pixels.data != home)
+                    part.pixels.copyTo(pixels.rowRange(y0, y1));
+            }
+        });
+    }
+
     void RenderPlan::render(Frame &frame, size_t first, const Observer &observer, const RenderOptions &options) const
     {
         for (size_t i = first; i < nodes_.size(); ++i)
         {
             if (frame.empty())
                 return;
+            if (options.fuse_pointwise && isPointwise(nodes_[i]) && frame.pixels.type() == CV_32FC3)
+            {
+                // PIPE-OPT-1, step 3: this node and the point-wise nodes
+                // after it, as one pass. Only the run's result is handed
+                // to the observer: the pictures between them never exist.
+                size_t last = i;
+                while (last + 1 < nodes_.size() && last + 1 != options.fuse_break_before && isPointwise(nodes_[last + 1]))
+                    ++last;
+                {
+                    StageTimer timer(options.timings.get(),
+                                     last == i ? nodes_[i].tool->id() : "colour run x" + std::to_string(last - i + 1),
+                                     options.timing_depth);
+                    applyPointwiseRun(i, last, frame, options);
+                }
+                i = last;
+                if (observer)
+                    observer(i, frame);
+                continue;
+            }
             {
                 // PIPE-OPT-1: the node alone; what the observer does with
                 // its output (the preview's cache) is timed by the caller.

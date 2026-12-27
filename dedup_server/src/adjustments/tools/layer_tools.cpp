@@ -63,6 +63,7 @@ namespace MediaDedup::Adjustments
     ExposureTool::ExposureTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "Exposure";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "sun.max";
@@ -82,6 +83,7 @@ namespace MediaDedup::Adjustments
     BrightContrastTool::BrightContrastTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "Brightness / Contrast";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "circle.lefthalf.filled";
@@ -103,6 +105,7 @@ namespace MediaDedup::Adjustments
     WhiteBalanceTool::WhiteBalanceTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "White Balance";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "thermometer.medium";
@@ -187,6 +190,7 @@ namespace MediaDedup::Adjustments
     SaturationTool::SaturationTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "Saturation";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "paintpalette";
@@ -210,6 +214,7 @@ namespace MediaDedup::Adjustments
     HueTool::HueTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "Hue";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "circle.hexagongrid";
@@ -248,6 +253,7 @@ namespace MediaDedup::Adjustments
     MonochromeTool::MonochromeTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "Monochrome";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "circle.lefthalf.striped.horizontal";
@@ -331,6 +337,7 @@ namespace MediaDedup::Adjustments
     ColorFilterTool::ColorFilterTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "Colour Filter";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "camera.filters";
@@ -358,6 +365,7 @@ namespace MediaDedup::Adjustments
     GammaTool::GammaTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "Gamma";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "waveform.path";

@@ -408,8 +408,12 @@ namespace
                 // VURIO_BENCH_RAW=1: the frame as raw pixels, published to
                 // shared memory as the server does for a local client.
                 const bool raw = std::getenv("VURIO_BENCH_RAW") != nullptr;
+                // VURIO_BENCH_NOFUSE=1: point-wise nodes one by one, as
+                // before step 3.
+                RenderPlan::RenderOptions bench_options;
+                bench_options.fuse_pointwise = std::getenv("VURIO_BENCH_NOFUSE") == nullptr;
                 ASSERT_TRUE(session.render(compile(chain.build(0.10 + 0.01 * i)), side, 85, out, error,
-                                           RenderPlan::RenderOptions(), raw))
+                                           bench_options, raw))
                     << error;
                 if (raw)
                 {
@@ -626,3 +630,149 @@ TEST(PreviewSessionTest, ARawFrameIsThePictureTheJpegShowsAndTravelsInSharedMemo
         ::close(fd);
 }
 #endif
+
+// PIPE-OPT-1, step 3: a row of point-wise nodes run as one pass in strips
+// is the picture the nodes give one after another.
+TEST(RenderPlanFuse, ARunOfColourStepsInOnePassIsThePictureTheyGiveOneByOne)
+{
+    json curve = json::array({json::array({0.0, 0.0}), json::array({0.3, 0.22}), json::array({0.7, 0.8}), json::array({1.0, 1.0})});
+    json chain = json::array({
+        tool("f1", "exposure", {{"ev", 0.35}}),
+        tool("f2", "white_balance", {{"temperature", 0.2}, {"tint", -0.1}}),
+        tool("f3", "bright_contrast", {{"brightness", 0.03}, {"contrast", 0.2}}),
+        tool("f4", "levels", {{"in_black", 0.04}, {"in_white", 0.93}, {"gamma", 1.15}}),
+        tool("f5", "curves", {{"rgb", curve}}),
+        tool("f6", "saturation", {{"amount", 0.25}}),
+        tool("f7", "hue", {{"degrees", 12}}),
+        tool("f8", "color_filter", {{"density", 0.3}}),
+        tool("f9", "channel_mixer", {{"red_g", 0.1}}),
+        tool("f10", "color_grade", {{"shadows_amount", 0.4}, {"highlights_amount", 0.3}, {"midtones_lum", 0.1}}),
+        tool("f11", "gamma", {{"gamma", 1.2}}),
+        // Not point-wise: the run ends before it and a new one starts after.
+        tool("f12", "sharpen", {{"amount", 0.6}}),
+        tool("f13", "monochrome", {{"tint_amount", 0.2}}),
+    });
+    // One with a blend and a strength: composition is point-wise too.
+    chain[5]["blend"] = "multiply";
+    chain[5]["strength"] = 0.6;
+    RenderPlan plan = compile(chain);
+    ASSERT_EQ(plan.nodes().size(), 13u);
+
+    // An odd size, so the last strip is short.
+    cv::Mat base8;
+    cv::resize(base(), base8, cv::Size(1237, 911), 0, 0, cv::INTER_AREA);
+    Frame fused = ChainEngine::fromBgr8(base8), single = ChainEngine::fromBgr8(base8);
+    fused.resetAffine();
+    single.resetAffine();
+
+    std::vector<size_t> fused_seen, single_seen;
+    RenderPlan::RenderOptions on, off;
+    off.fuse_pointwise = false;
+    plan.render(fused, 0, [&](size_t i, const Frame &) { fused_seen.push_back(i); }, on);
+    plan.render(single, 0, [&](size_t i, const Frame &) { single_seen.push_back(i); }, off);
+
+    EXPECT_EQ(single_seen.size(), 13u);
+    EXPECT_EQ(fused_seen, (std::vector<size_t>{10, 11, 12})) << "the run's result, the sharpen, the run after it";
+    ASSERT_EQ(fused.pixels.size(), single.pixels.size());
+    double worst = cv::norm(fused.pixels, single.pixels, cv::NORM_INF);
+    EXPECT_LE(worst, 1e-5) << "the same arithmetic on the same pixels";
+    // And the chain did something.
+    EXPECT_GT(cv::norm(fused.pixels, ChainEngine::fromBgr8(base8).pixels, cv::NORM_INF), 0.05);
+}
+
+// Every tool that says it is point-wise is: its output for a pixel does
+// not depend on where the pixel is or on what surrounds it.
+TEST(RenderPlanFuse, EveryToolMarkedPointwiseGivesAPixelTheSameAnswerAnywhere)
+{
+    int checked = 0;
+    for (const auto &tool_ptr : ToolRegistry::instance().tools())
+    {
+        const ToolDescriptor &d = tool_ptr->descriptor();
+        if (!d.pointwise)
+            continue;
+        ++checked;
+        // Non-default params where the defaults do nothing.
+        json params = json::object();
+        for (const auto &p : d.params)
+        {
+            if (p.kind == ParamSpec::Kind::Number && p.max > p.min)
+                params[p.id] = p.def + (p.max - p.def) * 0.4;
+            else if (p.kind == ParamSpec::Kind::Curve)
+                params[p.id] = json::array({json::array({0.0, 0.05}), json::array({0.4, 0.3}), json::array({1.0, 0.95})});
+        }
+        json node = {{"id", "p1"}, {"tool", d.id}, {"params", params}};
+        node["params"]["version"] = d.version;
+        RenderPlan plan = compile(json::array({node}));
+        ASSERT_EQ(plan.nodes().size(), 1u) << d.id << " did not compile to a node that changes pixels";
+
+        // The same 64 colours laid out in two different arrangements and
+        // sizes: each colour must come out the same in both.
+        cv::Mat a(8, 8, CV_32FC3), b(4, 16, CV_32FC3);
+        for (int k = 0; k < 64; ++k)
+        {
+            cv::Vec3f c(((k * 37) % 64) / 63.0f, ((k * 11 + 5) % 64) / 63.0f, ((k * 53 + 17) % 64) / 63.0f);
+            a.at<cv::Vec3f>(k / 8, k % 8) = c;
+            const int r = 63 - k; // reversed, in another shape
+            b.at<cv::Vec3f>(r / 16, r % 16) = c;
+        }
+        Frame fa, fb;
+        fa.pixels = a;
+        fb.pixels = b;
+        fa.resetAffine();
+        fb.resetAffine();
+        RenderPlan::RenderOptions off;
+        off.fuse_pointwise = false;
+        plan.render(fa, 0, nullptr, off);
+        plan.render(fb, 0, nullptr, off);
+        double worst = 0;
+        for (int k = 0; k < 64; ++k)
+        {
+            const int r = 63 - k;
+            worst = std::max(worst, cv::norm(fa.pixels.at<cv::Vec3f>(k / 8, k % 8) - fb.pixels.at<cv::Vec3f>(r / 16, r % 16), cv::NORM_INF));
+        }
+        EXPECT_LE(worst, 1e-5) << d.id << " is marked point-wise but a pixel's result depends on where it is";
+    }
+    EXPECT_EQ(checked, 12) << "a tool was marked or unmarked point-wise: check it and update this count";
+}
+
+// A fused run stops in front of the node being changed, so the ticks that
+// follow resume right before it and redo that node alone.
+TEST(RenderPlanFuse, TheNodeBeingDraggedIsRedoneAloneWithinAFusedRun)
+{
+    PreviewSession session("/x/fuse.jpg", base(), Size{2000, 1500}, 256ull * 1024 * 1024);
+    auto chain = [](double last)
+    {
+        return compile(json::array({tool("d1", "exposure", {{"ev", 0.3}}), tool("d2", "saturation", {{"amount", 0.2}}),
+                                    tool("d3", "hue", {{"degrees", 8}}), tool("d4", "gamma", {{"gamma", last}})}));
+    };
+    auto names = [](const PreviewResult &r)
+    {
+        std::vector<std::string> out;
+        for (const auto &s : r.timings.stages)
+            if (s.depth == 0)
+                out.push_back(s.name);
+        return out;
+    };
+    auto has = [](const std::vector<std::string> &v, const std::string &name) { return std::find(v.begin(), v.end(), name) != v.end(); };
+    PreviewResult out;
+    std::string error;
+    // The first render knows of no change: all four as one run.
+    ASSERT_TRUE(session.render(chain(1.10), 800, 85, out, error)) << error;
+    EXPECT_TRUE(has(names(out), "colour run x4"));
+    // The last node changes: this tick finds no picture in front of it
+    // yet, and leaves one.
+    ASSERT_TRUE(session.render(chain(1.15), 800, 85, out, error)) << error;
+    EXPECT_TRUE(has(names(out), "colour run x3"));
+    EXPECT_TRUE(has(names(out), "gamma"));
+    // From here on: resume in front of it, redo it alone.
+    ASSERT_TRUE(session.render(chain(1.20), 800, 85, out, error)) << error;
+    EXPECT_TRUE(has(names(out), "resume@3/4"));
+    EXPECT_TRUE(has(names(out), "gamma"));
+    EXPECT_FALSE(has(names(out), "colour run x3"));
+    // And the picture is the one a fresh session renders.
+    PreviewSession fresh("/x/fuse2.jpg", base(), Size{2000, 1500}, 256ull * 1024 * 1024);
+    PreviewResult expect;
+    ASSERT_TRUE(fresh.render(chain(1.20), 800, 100, expect, error)) << error;
+    ASSERT_TRUE(session.render(chain(1.20), 800, 100, out, error)) << error;
+    EXPECT_EQ(maxDiff(decode(out), decode(expect)), 0.0);
+}

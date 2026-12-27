@@ -260,6 +260,23 @@ namespace MediaDedup::Adjustments
         } lane_cache(*this);
         opts.lane_cache = &lane_cache;
         opts.cache_scope = "lane" + wk;
+        {
+            // Which node is being changed: the first whose hash differs
+            // from the last plan's. The same plan again changes nothing.
+            std::vector<std::string> hashes;
+            hashes.reserve(nodes.size());
+            for (const auto &n : nodes)
+                hashes.push_back(n.prefix_hash);
+            if (!hashes.empty() && hashes != last_hashes_)
+            {
+                size_t d = 0;
+                while (d < hashes.size() && d < last_hashes_.size() && hashes[d] == last_hashes_[d])
+                    ++d;
+                changing_node_ = d;
+                last_hashes_ = std::move(hashes);
+            }
+            opts.fuse_break_before = changing_node_;
+        }
         double store_ms = 0;
         plan.render(frame, start, [&](size_t index, const Frame &after)
                     {

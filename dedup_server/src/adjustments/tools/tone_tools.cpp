@@ -93,6 +93,7 @@ namespace MediaDedup::Adjustments
     LevelsTool::LevelsTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "Levels";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "slider.horizontal.below.rectangle";
@@ -140,6 +141,7 @@ namespace MediaDedup::Adjustments
     CurvesTool::CurvesTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "Curves";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "point.topleft.down.to.point.bottomright.curvepath";

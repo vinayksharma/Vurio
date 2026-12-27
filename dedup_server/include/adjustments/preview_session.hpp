@@ -128,6 +128,11 @@ namespace MediaDedup::Adjustments
         std::unordered_map<std::string, Cached> cache_;
         std::list<std::string> lru_;
         int last_cache_hits_ = 0;
+        // PIPE-OPT-1, step 3: the last plan's node hashes, and the first
+        // node that differed from the plan before it: the node being
+        // changed, which a fused run stops in front of.
+        std::vector<std::string> last_hashes_;
+        size_t changing_node_ = static_cast<size_t>(-1);
         mutable std::mutex mutex_;
         std::chrono::steady_clock::time_point last_used_ = std::chrono::steady_clock::now();
     };

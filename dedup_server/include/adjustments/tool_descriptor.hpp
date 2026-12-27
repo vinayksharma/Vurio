@@ -104,6 +104,11 @@ namespace MediaDedup::Adjustments
         std::string icon;                   // SF Symbol name
         bool lane_allowed = true;           // false for geometry
         bool resolution_dependent = false;  // wants RenderContext::pixel_scale
+        // PIPE-OPT-1: an output pixel depends on that input pixel and the
+        // params alone: not on its position, its neighbours, the frame's
+        // size or anything measured over the picture. The engine runs a
+        // row of such nodes as one pass, strip by strip, on every core.
+        bool pointwise = false;
         std::string summary;                // chain-row template, e.g. "{angle:+.1f}°"
         bool active_at_defaults = false;    // true when the defaults already change pixels (Monochrome)
         // Non-empty: the tool can set its params from a point picked on the

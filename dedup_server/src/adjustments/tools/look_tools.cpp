@@ -114,6 +114,7 @@ namespace MediaDedup::Adjustments
     ChannelMixerTool::ChannelMixerTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "Channel Mixer";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "square.stack.3d.up";
@@ -154,6 +155,7 @@ namespace MediaDedup::Adjustments
     ColorGradeTool::ColorGradeTool()
     {
         descriptor_.id = kId;
+        descriptor_.pointwise = true;
         descriptor_.label = "Colour Grade";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "circle.lefthalf.filled.inverse";

@@ -140,6 +140,14 @@ namespace MediaDedup::Adjustments
             // rest.
             LaneCache *lane_cache = nullptr;
             std::string cache_scope;
+            // PIPE-OPT-1, step 3: a row of point-wise nodes runs as one
+            // pass over the picture, in strips. Off = node by node (tests).
+            bool fuse_pointwise = true;
+            // A run is not fused across this node of the plan being
+            // rendered: the picture entering it is handed to the observer.
+            // The preview sets it to the node being changed, so the next
+            // tick resumes right before it. Not passed down into lanes.
+            size_t fuse_break_before = static_cast<size_t>(-1);
             RenderOptions() : inline_masks(true) {}
             bool any() const { return !solo_lane_id.empty() || !overlay_lane_id.empty() || !focus_lane_id.empty(); }
         };
@@ -210,6 +218,11 @@ namespace MediaDedup::Adjustments
         // `scope` names the frame entering the node, for the lane cache.
         static void applyNode(const Node &node, Frame &frame, const RenderOptions &options, const std::string &scope);
         static void applySplit(const Node &node, Frame &frame, const RenderOptions &options, const std::string &scope);
+        // PIPE-OPT-1, step 3: nodes [first, last], all point-wise, as one
+        // pass: each strip of rows goes through every node while it sits
+        // in the processor's cache, strips in parallel.
+        void applyPointwiseRun(size_t first, size_t last, Frame &frame, const RenderOptions &options) const;
+        static bool isPointwise(const Node &node);
         std::vector<Node> nodes_;
         int revision_ = 0;
     };

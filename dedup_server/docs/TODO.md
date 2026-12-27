@@ -11,6 +11,155 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
 
 ---
 
+## Unattended run
+
+*Set up 2026-12-26 with the owner. An AI agent works through the
+containers below without the owner present. The entries under Open stay
+the specifications; this section says what is in the run, in what order,
+on which branch, and how a session that starts cold carries on.*
+
+### Rules
+
+1. **One container, one branch, one pull request.** Each container is a
+   branch cut from the latest `main`, worked in its own git worktree
+   (`../vurio-worktrees/<branch>`), never in the main folder: another
+   session may be working there. A container is merged before the next
+   one that depends on it starts.
+2. **Merging back.** Open a draft pull request at the first push and
+   keep a checklist of the container's steps in its description. When
+   the default cmake target builds, every unit test passes, the app
+   builds and the app check (rule 4) is done, mark it ready and merge
+   it (merge commit, not squash, so a step can be reverted alone). The
+   description is the record for a later fix and holds: what was built;
+   each decision the agent took on its own and why; how it was tested
+   (test counts, what was done in the trial app, screenshots); what is
+   left open or was not checked; anything that surprised.
+3. **The todo moves with the code.** The container's last commit
+   updates its entries under Open (built, date, what is open, or the
+   move to Done) and its row in the run log below.
+4. **Testing on real photographs.** The source for all testing is
+   `/Users/vinaysharma/Pictures/Vurio/exports` (119 JPEGs, 215 MB, the
+   owner's exported photographs, and the RAW files below). The folder is read only: nothing in
+   it is ejected, edited, moved or written. Each container copies what
+   it needs into a trial catalogue and runs a trial instance of the app
+   and server on it (`VURIO_APP_HOME`), never the owner's library.
+   The agent may drive the trial app (pointer, keyboard, screenshots)
+   with the owner away. `exports/raw/` holds 88 RAW files (1.5 GB,
+   added 2026-12-26: 18 ARW, 50 CR2, 10 DNG, 10 RAF, a random sample of
+   the owner's archive spread over its folders; `SOURCES.tsv` there
+   says where each came from). Those are the only RAW types in the
+   archive, so NEF, ORF, RW2, CR3 and the rest are recorded as not
+   checked, not skipped silently.
+5. **Dependencies.** A new library, data set or model may be added only
+   if it is open source and free of any licence fee; anything else only
+   if its licence says in so many words that it may be shipped with the
+   product. (Owner, 2026-12-26. Read by the agent as: copyleft such as
+   LGPL is allowed when open and free; the licence and how it is linked
+   go in the pull request.) When in doubt the task stops and the
+   dependency is listed under "Needs the owner".
+6. **When a container fails** (tests that cannot be made to pass, a
+   question only the owner can answer, an app check that shows it
+   wrong): push the branch unmerged, write in the pull request what
+   failed and what was tried, mark the row "parked", and go on with the
+   next container that does not depend on it.
+7. **Stopping and resuming.** Commit and push after every step, with
+   the pull request's checklist ticked, so that work lost to an
+   exhausted quota is at most one step. A job on this Mac starts a
+   session every hour that reads this section and continues; it does
+   nothing while another run holds the lock
+   (`~/.vurio-run.lock`, holding the session's process id; a lock whose
+   process is gone is stale) or when no row is left to do. A session
+   resumes so: take the first row of the run log that is neither merged
+   nor parked; if its branch exists, read its pull request's checklist
+   and `git log main..<branch>`, build, run the tests, and continue at
+   the first step not ticked; if not, cut the branch and start.
+8. **Outside the run.** Nothing listed under "Needs the owner" is
+   designed or built. No force push, no rewriting of `main`, no change
+   to the owner's catalogues or photographs.
+
+### Containers, in order
+
+| # | Branch | Holds | Depends on |
+|---|---|---|---|
+| 0 | `run/trial-harness` | A script that makes a trial catalogue from copies of the exports photographs (spread over several days, with duplicates among them), starts and stops a trial server and app on it, and takes a screenshot. A table of what the set covers (cameras, dates, GPS, sizes), so later containers know what they can check. | none |
+| 1 | `run/verify-built` | Run in the trial app everything marked "built, not run": EJECT-FOLD-1, AUDIT-1's first part, EXPORT-1 (⇧⌘E, the two switches, real photographs and RAW files, the settings carry-over, the progress line), CAT-1..5's open points (drag and drop, delete confirmation, the "could not be opened" alert), CAP-1b's knob sliders, SPEC-1 1e. Fix what is found wrong; one commit per fix. | 0 |
+| 2 | `eject-fold-manual` | EJECT-FOLD-2. | 1 |
+| 3 | `audit-trail` | The rest of AUDIT-1: category ejects (errored, ignored) and purge, delete, export, edits, catalogue changes; a list in Settings to read the trail. Not the actor's identity (owner). | 2 |
+| 4 | `strip-fill-width` | STRIP-1 (the window-resize item under Open, not the drag-to-resize work of 2026-09-19). | 0 |
+| 5 | `offline-watcher` | OFFLINE-1 parts 1 and 2: the mount-table watcher that pushes changes, and the relink offer. Tested with a disk image mounted and unmounted. Not `web_ui`. | 0 |
+| 6 | `api-spec-services` | SPEC-2 for the seven services not yet described (library, duplicates, catalogues, settings, pairing, config, media). | 3 |
+| 7 | `pipe-fix-nested-lanes` | PIPE-FIX-1: reproduce, fix, tests, then the optimisation. | held, see below |
+| 8 | `processing-pipe-optimization` (exists) | PIPE-OPT-1: the rest of step 1 (export path, stages logged), steps 5 and 6. Not step 7 (owner). | held, see below |
+| 8a | `pipe-compile` | PIPE-COMPILE-1, its §11 steps in order: the chain compiled to merged operations, in linear light, one clip at the end. Changes the look of every edit (owner, 2026-12-26). | 7, 8 |
+| 9 | `auto-tune` | AUTO-1: thresholds tuned on the exports photographs, the RAW files and on chains that already have edits; the multi-photo path exercised. | 0 |
+| 10 | `cap-language` | CAP-1b's open parts: a condition that reads a parameter, a mark on a slider that follows a knob, choose-one branches, recipes calling recipes. SPEC-3's open part: the app shows a refused import with its reason and uses `features`. Each follows the SPEC-3 rules. | 8 |
+| 11 | `cap-conditions` | CAP-1a's open parts that need no owner decision: a sharpness estimate; has sky, has people, subject area from the unstretched detector response, thresholds tried on the exports photographs. Not daylight or night, not indoor or outdoor. | 10 |
+| 12 | `local-tone` | CATCHUP-1 (= CAP-1d local tone): shadows, highlights, whites, blacks, texture as chain tools. Designed by the agent; the design goes in the pull request. | 8 |
+| 13 | `lut-and-icc` | CATCHUP-7's 3D LUT tool (`.cube` files) and CATCHUP-6's ICC profile embedded on export. Not the wide working space, soft proofing or HDR. | 12 |
+| 14 | `lens-corrections` | CATCHUP-3: distortion, chromatic aberration, vignetting, from Lensfun profiles if rule 5 allows it as read, with manual sliders in any case. | 13 |
+
+**Held, released 2026-12-26.** Containers 7 and 8 were held while
+another session had steps 3 and 4 of PIPE-OPT-1 uncommitted on
+`processing-pipe-optimization`. Both steps are now committed and on
+`main`, so 7 and 8 take their turn in order. Rows 10 to 14 add
+tools and so wait for 8, to build on the fused and cached pipeline
+rather than be rewritten for it. Row 8a (added 2026-12-26) redefines
+every tool's maths: rows 9 to 14 tune or add tools and so wait for 8a
+as well, whatever their "Depends on" column says.
+
+### Needs the owner (not in the run)
+
+Each with what has to be said before it can be built.
+
+- **SEARCH-1.** What is wrong with search today, with examples of
+  queries and what they should have found.
+- **EXPORT-2.** What to make faster or smaller: one photo, a day, the AI
+  finishing, memory, file size.
+- **HEAL-1 / CATCHUP-4.** Which model (and its licence), how a spot is
+  marked, how the result sits in the chain.
+- **RECIPE-AI-1.** Local or online model, and what the user gives it.
+- **PLACE-3.** Provider order, coordinate precision, the consent
+  surface, who owns the consent flag (deferred by the owner
+  2026-09-19).
+- **PIPE-OPT-1 step 7 (GPU).** Go or no go after the numbers from steps
+  2 to 6, on both floor machines.
+- **LAYER-1 / LAYER-2, CAP-1c.** The benchmark on both hardware targets
+  and the choice of models.
+- **VIDEO-1, PORT-1, RAW-LOOK.** Not designed; PORT-1 also needs
+  machines the run does not have.
+- **CATCHUP-2** (how the masks compare in use), **CATCHUP-5, 8 to 12.**
+- **AUDIT-1:** a real device or user identity for the actor.
+- **EXPORT-1's unconfirmed readings:** DPI as a tag only; "above the
+  duplicate threshold" read as distance above the IDENTICAL slider;
+  whether day and search buttons should export a selection.
+- **CAP-1a:** daylight or night (the capture time has no time zone),
+  indoor or outdoor (needs a classifier).
+
+### Run log
+
+One row per container; the agent keeps it current (rule 3).
+
+| # | Branch | State | Pull request | Note |
+|---|---|---|---|---|
+| 0 | `run/trial-harness` | to do | | |
+| 1 | `run/verify-built` | to do | | |
+| 2 | `eject-fold-manual` | to do | | |
+| 3 | `audit-trail` | to do | | |
+| 4 | `strip-fill-width` | to do | | |
+| 5 | `offline-watcher` | to do | | |
+| 6 | `api-spec-services` | to do | | |
+| 7 | `pipe-fix-nested-lanes` | to do | | released 2026-12-26: steps 3 and 4 of PIPE-OPT-1 are on `main` |
+| 8 | `processing-pipe-optimization` | to do | | released 2026-12-26: steps 3 and 4 of PIPE-OPT-1 are on `main` |
+| 8a | `pipe-compile` | to do | | after 7 and 8 |
+| 9 | `auto-tune` | to do | | after 8a (it redefines the tools AUTO-1 tunes) |
+| 10 | `cap-language` | to do | | after 8 |
+| 11 | `cap-conditions` | to do | | after 10 |
+| 12 | `local-tone` | to do | | after 8 |
+| 13 | `lut-and-icc` | to do | | after 12 |
+| 14 | `lens-corrections` | to do | | after 13 |
+
+---
+
 ## Open
 
 - **PIPE-OPT-1 — a faster processing pipeline.** *Planned 2026-12-26;
@@ -90,6 +239,27 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
      (exposure, contrast, saturation, curves, grade and the like)
      becomes one pass, or one 3D lookup table, instead of a pass over
      the picture each. Needs each tool to declare itself point-wise.
+     *Built 2026-12-26, not yet run in the app.* Twelve tools declare
+     `pointwise` (exposure, brightness/contrast, white balance,
+     saturation, hue, monochrome, colour filter, gamma, levels, curves,
+     channel mixer, colour grade; not the colour mixer, which smooths
+     its maps, nor vignette or grain, which depend on position). A row
+     of them runs as one pass: the picture goes through the whole row
+     half a megabyte of rows at a time, strips in parallel
+     (`RenderPlan::applyPointwiseRun`). Same arithmetic, so the same
+     picture as node by node (a test holds it to 1e-5), in previews,
+     exports and full-size renders alike; no lookup table, so no
+     interpolation error. Only the run's result is cached, and a run
+     stops in front of the node being changed so later ticks resume
+     right before it. Measured on an M4 Pro while the machine was busy,
+     fused against node by node, back to back: six colour steps,
+     dragging the first, 26 to 31 ms a tick becomes 11 ms at 2560 (6.5
+     to 7 ms becomes 3 ms at 1280); dragging the last is unchanged. The
+     gain is fewer stores and cache locality: OpenCV already ran each
+     tool on every core. Open: a true single pass (composing the
+     matrices and per-channel curves into one transform) would go
+     further but changes the arithmetic; a run inside a lane does not
+     stop in front of its changed node.
   4. **A cheaper round trip.** The JPEG encode on the server and decode
      in the app on every tick is fixed overhead: a faster encoding for
      the local case, or shared memory.
@@ -121,6 +291,297 @@ Completed tasks move to Done as one-liners; their spec documents are deleted
      only if the numbers after steps 2 to 6 still call for it. A
      discrete card pays to copy pixels to and from it, so this needs
      numbers from both floor machines.
+- **PIPE-FIX-1 — a split inside a lane works on its parent lane only.**
+  *Added 2026-12-26; a bug fix and an optimisation of the processing
+  pipeline, not a feature.* A lane of a split inside a lane reaches no
+  further than the lane that holds it. With a sky lane split again by a
+  linear gradient and Levels in the gradient's lane, Levels changes the
+  part of the gradient that lies on the sky and nothing else in the
+  picture. The inner lane's effective coverage is its own mask times
+  every enclosing lane's mask (and strength), at any depth.
+  - *What the code does today (read, not reproduced):* `applySplit`
+    merges the inner lanes into the outer lane's picture with the inner
+    masks alone, and the outer lane is then merged into the trunk with
+    its own mask, so the final picture should already be confined to the
+    sky. No test holds that, and the user reports seeing the rest of the
+    picture change. First job: reproduce it in the app (sky lane, linear
+    gradient split inside, Levels) and find where it leaks: the render,
+    the document the app saves for a nested split, or a view (solo,
+    overlay, lane thumbnail, mask handles) that shows the inner mask
+    without the parent's.
+  - *Fix and tests:* a render test that a nested lane changes no pixel
+    outside its parent's coverage, at two and three levels, for the
+    final picture and for solo, overlay and the lane thumbnail; overlay
+    and thumbnail to show the effective coverage (inner times parents).
+  - *Optimisation:* pass the parent's coverage down, so an inner lane is
+    rendered and merged only inside the bounding box of the effective
+    coverage, and skipped where that is empty; a detected inner mask is
+    then computed for that region only. Belongs with PIPE-OPT-1 steps 2
+    and 6.
+
+- **PIPE-COMPILE-1 — a chain is compiled before it is rendered, in linear light.**
+  *Specified 2026-12-26 with the owner; nothing built. This entry is the
+  specification: an agent builds it from here without asking. Where it
+  says "the agent decides", the choice and its reason go in the pull
+  request.*
+
+  **Decided by the owner (2026-12-26).**
+  1. *The look may change.* The software is unreleased and under
+     development: saved edits, packaged recipes and exports may look
+     different after this work. Nothing has to match today's output.
+  2. *Clipping happens once, at the end.* Values may leave 0..1 between
+     steps; a later step can bring back what an earlier one pushed out.
+     A tool that needs 0..1 clips its own input and says so (§4).
+  3. *The working space is linear light,* now, for every photo (not
+     per source kind).
+  4. *One compiled chain for everything:* live preview, full size,
+     thumbnails and export run the same compiled form with exact maths:
+     merged matrices and merged per-channel curves. No 3D colour lookup
+     grid anywhere in the engine. (The `.cube` LUT *tool* of CATCHUP-7
+     is a tool a user adds, not this.)
+
+  **Why.** Today the document is compiled into a render plan that is
+  then interpreted tool by tool (PIPE-OPT-1 step 3 only groups the
+  point-wise tools into a strip pass; every tool still touches every
+  pixel and clips). Compiling rewrites the plan into fewer, cheaper
+  operations, and gives one place that defines what a chain *means*,
+  which the published pipeline specification lacks (SPEC-1 defines the
+  file, not the pixels).
+
+  **§1 What "compiled" means.** Four stages, each a function of the one
+  before; (a) and (b) exist today.
+  - (a) *Document* → (b) *resolved plan*: conditions evaluated, knobs
+    and drivers turned into numbers, identity and disabled steps
+    dropped (`AdjustmentDocument::compile`, unchanged in role).
+  - (c) *Lowered plan*: every point-wise node is replaced by the short
+    list of primitive operations (§3) it stands for. A tool lowers
+    itself: `virtual bool lower(const ToolState&, OpList&) const`; a
+    tool that returns false is run by its `apply` as today. Spatial
+    tools, geometry and splits stay nodes.
+  - (d) *Optimised plan*: the passes of §5 merge and drop operations.
+    The result is a list of *segments*: `Run{ops}` (point-wise, one
+    strip pass), `Spatial{node}`, `Geometry{nodes}`, `Split{lanes}`
+    (each lane's steps compiled the same way, recursively).
+  Compiling is done per render and is cheap: under 0.3 ms for a
+  30-node chain on the M4 Pro (a test measures it); it is not cached
+  beyond what stage (b) already is.
+
+  **§2 Pixel values.**
+  - *Working space:* linear light with the sRGB (Rec.709) primaries and
+    white point, 32-bit float, BGR channel order as today, unbounded.
+    Named `linear-srgb`. The name is recorded by `DescribeTools`
+    (`working_space`) and in `rendering.md` (§9), so a wider space
+    (CATCHUP-6, owner) is later a contained change.
+  - *Encoded values* are what a JPEG stores. `E(x)` is the sRGB
+    transfer function (the piecewise one, 12.92 / 1.055·x^(1/2.4) −
+    0.055) and `L(v)` its inverse, both extended to all reals as odd
+    functions: `E(−x) = −E(x)`. So an affine change on encoded values
+    stays invertible below black and above white.
+  - *In:* a decoded picture (8 or 16 bit) is divided by its maximum and
+    passed through `L`. The source's ICC profile is ignored as today
+    (CATCHUP-6). Whatever the RAW developer hands over is treated as
+    encoded sRGB as today; a linear hand-over from RAW is RAW-LOOK, not
+    this entry.
+  - *Out:* at the end of the chain only: clip linear to 0..1, apply
+    `E`, quantise (round to nearest; no dither). This is the one clip.
+  - *Accuracy of `E` and `L` in the engine:* within 1e-5 in encoded
+    units over −0.5..4 linear; how (tables, polynomial, SIMD) the agent
+    decides. The 8-bit pack of a preview frame, `E` included, stays
+    under 2.5 ms at 2560 on the M4 Pro.
+  - *Finite guard:* at the end of every `Run` and after every
+    `Spatial` node, a value that is not finite becomes 0 and values are
+    held to −16..+64 linear. A guard against runaway numbers, not part
+    of any look; a test shows it never triggers on the exports set with
+    the packaged recipes.
+  - *A frame knows its domain.* `Frame` gains `domain` (`Linear` or
+    `Encoded`). A node declares the domain it works in
+    (`ToolDescriptor::domain`); the engine converts only when the next
+    segment needs the other one, so neighbours in the same domain share
+    one conversion. Cached frames keep their tag. Everything that
+    leaves the engine or is compared across nodes (cache hits, lane
+    merges, the final output) is defined in `Linear`.
+
+  **§3 Primitive operations** (an `Op`; all per pixel, position-free).
+  | Op | Meaning | Domain |
+  |---|---|---|
+  | `Matrix` | `out = M·in + o`, M 3×3, o a 3-vector, double precision when compiled | linear |
+  | `EncAffine` | per channel `E(out) = a·E(in) + b` | encoded |
+  | `EncCurve` | per channel `E(out) = f_c(clip01(E(in)))`, `f_c` a table of 4097 samples over 0..1 read with linear interpolation | encoded |
+  | `Kernel` | a named per-pixel function with a small fixed parameter block, for what is not separable (`grade`, a non-normal blend). Never merged, runs in the strip pass | declared by the kernel |
+  A `Run` is executed strip by strip on all cores
+  (`applyPointwiseRun`, kept), each strip going through the run's ops
+  while in cache. An op is one vectorised loop over the strip.
+
+  **§4 The tools.** Formulas are normative; ranges and defaults are
+  retuned by the agent (§8) and listed in the pull request. `Y` is
+  linear luminance, 0.2126 R + 0.7152 G + 0.0722 B.
+  | Tool | Lowers to | Definition |
+  |---|---|---|
+  | `exposure` | `Matrix` | every channel × 2^ev: true photographic stops |
+  | `white_balance` | `Matrix` | diagonal gains from temperature and tint as today, on linear values, scaled so `Y` of a neutral is kept |
+  | `saturation` | `Matrix` | `Y + s·(in − Y)` |
+  | `hue` | `Matrix` | today's YIQ rotation, applied to linear values |
+  | `monochrome` | `Matrix` | weights (preset or custom, normalised) to grey, then the tint row scale, as today |
+  | `color_filter` | `Matrix` | today's diagonal gain |
+  | `channel_mixer` | `Matrix` | the 3×3 as entered |
+  | `bright_contrast` | `EncAffine` | `a = 1 + contrast`, `b = 0.5 − 0.5·a + brightness`: pivot at encoded mid-grey |
+  | `gamma` | `EncCurve` | `v^(1/γ)`; clips its input |
+  | `levels` | `EncCurve` | today's map; clips its input |
+  | `curves` | `EncCurve` | channel(master(v)); clips its input |
+  | `color_grade` | `Kernel grade` | today's maths on encoded values, weights from encoded luma clipped to 0..1 |
+  | `vignette` | not lowered (position) | a multiply on linear values: light falloff |
+  | `blur` | spatial | linear |
+  | `sharpen`, `clarity`, `dehaze`, `denoise`, `grain`, `luma_key`, `hsl` | spatial | encoded; `hsl` clips its input (HSV needs 0..1) |
+  | NAFNet, Real-ESRGAN (export finishing) | spatial | encoded, input clipped: trained on encoded pictures |
+  | `rotate`, `crop`, `perspective`, the fit to size | geometry | resampling on linear values |
+  A node's own *strength* and *blend*: with blend `normal`, the mix
+  `in + s·(f(in) − in)` is taken in the op's domain and folds into the
+  op (`Matrix`: `(1−s)·I + s·M`; `EncAffine` and `EncCurve` likewise),
+  so the node stays one mergeable op. Any other blend makes the node a
+  `Kernel`.
+  *Blend modes:* `normal` as above; `linear_add` adds linear values;
+  every other mode (`multiply`, `screen`, `overlay`, `soft_light`,
+  `hard_light`, `darken`, `lighten`, `difference`, `exclusion`,
+  `color_burn`, `color_dodge`, `hue`, `saturation`, `color`,
+  `luminosity`, `add`) is computed on encoded values clipped to 0..1,
+  as today, because their definitions assume a perceptual scale.
+  *Masks:* `luminance` and `color_range` read encoded values (their
+  parameters keep their meaning); geometric and detected masks do not
+  read pixels. A lane is merged into the trunk on linear values:
+  `trunk + coverage·strength·(lane − trunk)`.
+  *What reads the source and so does not change:* scene signals,
+  condition inputs, histogram facts, detectors, duplicate analysis.
+  They keep reading the encoded source pixels; the condition
+  conformance vectors stay untouched.
+  *View aids* (solo's grey, the overlay tint, the thumbnail's dimming)
+  are defined on encoded values: grey is encoded 0.5.
+  *Pick* (`AdjustmentTool::pick`) still receives an encoded colour; a
+  tool that solves for parameters (white balance) solves them for the
+  linear maths.
+
+  **§5 Optimisation passes,** in this order, each with its own unit
+  test of "same picture with the pass on and off" (max difference
+  1e-4 encoded):
+  1. *Identity removal:* an op that changes nothing within 1e-9 is
+     dropped (replaces today's per-tool "is at defaults" where it can).
+  2. *Merge neighbours:* `Matrix∘Matrix → Matrix`;
+     `EncAffine∘EncAffine → EncAffine`; `EncCurve∘EncCurve`,
+     `EncAffine∘EncCurve` and `EncCurve∘EncAffine → EncCurve`
+     (resampled at 4097 points; an `EncAffine` merged into a curve
+     takes the curve's input clip, which is the documented behaviour of
+     the pair). Repeated until nothing merges.
+  3. *Domain grouping:* conversions are placed so each maximal group of
+     encoded ops has one `E` before and one `L` after; a run that ends
+     where the next segment wants encoded values leaves them encoded.
+  4. *Masked lanes* (§7). 5. *Geometry merge* (§7).
+  No pass reorders operations that do not commute. Not in scope:
+  commuting a diagonal matrix past a power curve, dead-step
+  elimination, any approximation.
+  *Dragging:* as today, a run is cut in front of the node being
+  changed (`fuse_break_before`), so the part before it is compiled and
+  cached once and each tick compiles and runs only the rest. The same
+  cut now applies inside the lane being changed.
+
+  **§6 Caches and keys.**
+  - A segment's key is a hash of what it does, not of how the document
+    spells it: for a `Run`, the bytes of its ops after §5 (doubles
+    rounded to 12 significant digits); for other segments, as today.
+    The prefix hash chains segment keys. (This ends the "0.0 against 0"
+    and partly-filled-params pitfalls recorded under FULLRES-1.)
+  - `kEngineEpoch` (new, starts at 2) is part of every render key: the
+    preview cache, the full-size store, lane thumbnails, the revision
+    hash of a saved edit. Raising it makes every stored render stale;
+    it is raised by this work once and by any later change of §2 to §4.
+  - The preview keeps frames as today; lane pictures stay half floats
+    (linear values in half precision are finer than 8 bits everywhere
+    above encoded 0.002; a test holds cached against fresh to mean
+    0.05, max 8 of an 8-bit level, as now).
+
+  **§7 Larger rewrites** (after §1 to §6 work and are measured).
+  - *Masked lanes.* A lane whose steps compile to one `Run` is rendered
+    without a fork copy or a lane picture: per strip,
+    `out = in + coverage·strength·(run(in) − in)`. Lanes of a split
+    that all qualify run in one pass over the strip, in order. Needs
+    PIPE-FIX-1's effective coverage (inner × parents) first.
+  - *Geometry merge.* Consecutive geometry nodes, and the fit that
+    follows the chain, compose into one transform and one resampling
+    (sharper and cheaper than one resampling each); a crop alone stays
+    a view. Resampling filter: area when shrinking by more than 2,
+    else Lanczos-4; on linear values.
+
+  **§8 What has to be retuned** (the look may change, the tools must
+  still be usable): slider ranges and defaults of the re-defined tools
+  (exposure in true stops wants a wider range; the agent decides);
+  `auto_enhance.cpp` (AUTO-1), which solves for tool parameters; the
+  white-balance pick; the four packaged recipes in `assets/recipes` and
+  the examples under `spec/pipeline/v1/examples`. Recipes are refitted
+  so that, over the exports photographs, the mean absolute difference
+  to their render before this work is at most 4 of an 8-bit level; a
+  recipe that cannot get there is listed in the pull request with
+  before and after pictures. Parameter versions are *not* raised and
+  `kMinor` stays 0: SPEC-3's rules 3 and 4 bind from the first release,
+  and this is the owner's stated exception before it.
+
+  **§9 The published specification.**
+  - `spec/pipeline/v1/rendering.md`: §2 to §4 of this entry as the
+    normative text of what a pipeline does to pixels (transfer
+    functions, the order of operations, domains, each tool's formula,
+    blends, masks, the single clip).
+  - `spec/pipeline/v1/render_conformance.json`: render vectors. Each
+    holds a 16×16 linear float picture (inline, including values below
+    0 and above 1), a pipeline, and the expected encoded output. An
+    engine conforms when every value is within **1/1024** (encoded).
+    At least: one vector per tool at two settings, one per blend mode,
+    strength below 1, a two-level split with luminance and linear
+    masks, a chain that leaves 0..1 and returns, a chain that clips at
+    the end. Written by a unit test with `VURIO_UPDATE_SPEC=1` and
+    checked by it otherwise, as `api.lock.json` is; from the first
+    release on an existing vector is never edited (SPEC-3 rule 5).
+  - `DescribeTools` adds `working_space` and `engine_epoch`.
+  - This settles the open question of how strict conformance is: a
+    tolerance, not bit equality, so another engine (GPU, another
+    platform) may compile differently.
+
+  **§10 Seeing what was compiled.** `RenderTimings` carries the
+  compiled plan as one line (`run[M C] sharpen run[M] split{run[C]}`);
+  the benchmark prints it and the server logs it at debug level.
+  `RenderOptions::optimise = false` runs the lowered plan unmerged
+  (the tests' reference); there is no switch back to the old maths.
+
+  **§11 Order of work,** one commit or more per step, tests with each.
+  1. `Frame::domain`, `E`/`L`, linear in and out, `kEngineEpoch`;
+     every tool declared `Encoded` and bracketed. *The picture must
+     not change yet:* renders of the exports set match the build
+     before within 1 of an 8-bit level.
+  2. The single clip: per-tool clips removed, input clips where §4
+     says so, the finite guard.
+  3. `Op`, `lower`, the executor, the twelve point-wise tools in their
+     §4 definitions; passes 1 to 3; keys from ops.
+  4. Spatial tools, geometry, blends, masks and lane merges in their
+     §4 domains.
+  5. Retuning (§8).
+  6. Masked lanes, then geometry merge (§7).
+  7. `rendering.md`, the render vectors, `DescribeTools`.
+  8. Measure (PipelineBench on the exports set, quiet machine, against
+     the numbers under PIPE-OPT-1) and check in the trial app: each
+     packaged recipe on ten photographs and five RAW files from
+     `exports/raw`, a three-lane split, an export, with screenshots.
+
+  **§12 Done when.** Every unit test passes, the render vectors
+  included; merged against unmerged within 1e-4; six colour steps
+  dragged at the first step tick in 6 ms or less at 2560 on the M4 Pro
+  (11 ms fused today, 24 before) and no benchmark chain is more than
+  10% slower than before this work; an export and the preview of the
+  same edit differ by at most 1 of an 8-bit level at the same size.
+
+  **§13 Not here.** A GPU executor (PIPE-OPT-1 step 7, owner: the op
+  list of §3 is what a shader would be generated from); a wider or
+  per-photo working space, ICC (CATCHUP-6); HDR output; a linear
+  hand-over from RAW (RAW-LOOK); re-deriving the encoded-domain
+  spatial tools for linear light; highlight recovery in tools that
+  clip their input (`curves`, `levels`, `hsl`). Not checked by the
+  run: the second floor machine (RTX 4070 class).
+
 - **AUDIT-1 — audit trail.** *First part built 2026-12-26, not yet run in
   the app.* A table `audit_events` (event, file, path before, a JSON
   detail, who asked, when) that is only ever added to; `AuditOps` writes
