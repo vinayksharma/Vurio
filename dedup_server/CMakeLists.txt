@@ -119,7 +119,22 @@ add_custom_command(
     COMMENT "Embedding starter recipes from assets/recipes"
     VERBATIM
 )
-add_custom_target(gen_builtin_recipes DEPENDS ${BUILTIN_RECIPES_INC})
+# CATCHUP-3: the lens profiles (assets/lens_profiles/lensfun.json, Lensfun's
+# calibrations, CC BY-SA 3.0) are embedded the same way, for
+# src/adjustments/lens_profiles.cpp. They ride on the recipes' target so
+# everything that waits for one has the other.
+set(LENS_PROFILES_JSON ${CMAKE_CURRENT_SOURCE_DIR}/assets/lens_profiles/lensfun.json)
+set(LENS_PROFILES_INC ${CMAKE_BINARY_DIR}/embedded/lens_profiles.inc)
+add_custom_command(
+    OUTPUT ${LENS_PROFILES_INC}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/embedded
+    COMMAND ${CMAKE_COMMAND} -DIN=${LENS_PROFILES_JSON} -DOUT=${LENS_PROFILES_INC} -DTAG=VLENS
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_text.cmake
+    DEPENDS ${LENS_PROFILES_JSON} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_text.cmake
+    COMMENT "Embedding the lens profiles"
+    VERBATIM
+)
+add_custom_target(gen_builtin_recipes DEPENDS ${BUILTIN_RECIPES_INC} ${LENS_PROFILES_INC})
 
 # Find yaml-cpp
 find_package(yaml-cpp REQUIRED)
@@ -385,6 +400,8 @@ add_executable(media_dedup_server
     src/adjustments/tools/tone_tools.cpp
     src/adjustments/tools/detail_tools.cpp
     src/adjustments/tools/local_tone_tools.cpp
+    src/adjustments/tools/lens_tool.cpp
+    src/adjustments/lens_profiles.cpp
     src/adjustments/tools/look_tools.cpp
     src/adjustments/blend.cpp
     src/adjustments/drivers.cpp

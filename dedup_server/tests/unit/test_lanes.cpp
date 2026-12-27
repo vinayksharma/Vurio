@@ -580,3 +580,265 @@ TEST(LaneTest, SplitWithinTheEngineEndToEnd)
     EXPECT_GT(out.at<cv::Vec3b>(100, 100)[0], 95) << "the centre of the cropped canvas (base 0.75, 0.5) is brightened";
     EXPECT_LT(out.at<cv::Vec3b>(10, 10)[0], 70) << "the corner is not";
 }
+
+// ---------------------------------------------------------------- lens
+// CATCHUP-3: the `lens` tool and the profiles that fill it in.
+
+#include "adjustments/lens_profiles.hpp"
+#include "adjustments/tools/lens_tool.hpp"
+
+namespace
+{
+    const LensTool &lensTool() { return *dynamic_cast<const LensTool *>(ToolRegistry::instance().find("lens")); }
+
+    void applyLens(Frame &f, json params)
+    {
+        params["version"] = 1;
+        std::string error;
+        auto state = lensTool().parse(params, error);
+        ASSERT_TRUE(state) << error;
+        f.domain = Frame::Domain::Linear;
+        lensTool().apply(*state, f, RenderContext{});
+    }
+
+    const char *kTinyProfiles = R"({
+      "source": "test",
+      "mounts": {"M": ["Old"]},
+      "cameras": [["Acme", "Acme One", "M", 1.5, "One"], ["Acme", "Fixed 7", "acmeFixed7", 2.0]],
+      "lenses": [
+        {"maker": "Acme", "model": "Acme 20-40mm f/4", "mounts": ["M"], "crop": 1.5, "aspect": 1.5, "type": "rectilinear",
+         "d": [[20, 0, -0.02, 0], [40, 0.01, 0.0, 0]], "t": [[20, 1.0002, 0.9997, 0.0001, 0]],
+         "v": [[20, 4, 10, -0.5, 0.1, -0.05], [20, 8, 10, -0.2, 0, 0]]},
+        {"maker": "Elder", "model": "Elder 50mm f/2", "mounts": ["Old"], "crop": 1.0, "aspect": 1.5, "type": "rectilinear",
+         "d": [[50, 0, 0.01, 0]]},
+        {"maker": "Acme", "model": "Fixed 7 & compatibles", "mounts": ["acmeFixed7"], "crop": 2.0, "aspect": 1.5, "type": "rectilinear",
+         "d": [[10, 0, -0.03, 0]]}
+      ]})";
+}
+
+TEST(LensProfilesTest, ACalibrationBecomesTheToolsNumbers)
+{
+    const LensProfiles profiles{std::string(kTinyProfiles)};
+    LensQuery q;
+    q.make = "ACME";
+    q.model = "One";
+    q.lens = "20-40mm F4";
+    q.focal = 20;
+    q.aperture = 4;
+    q.distance = 10;
+    q.width = 6000;
+    q.height = 4000;
+    // Same sensor shape and size as the calibration: the scale is 1.
+    LensMatch m = profiles.match(q);
+    ASSERT_TRUE(m.found) << m.message;
+    EXPECT_EQ(m.camera, "Acme One");
+    EXPECT_EQ(m.lens, "Acme 20-40mm f/4");
+    EXPECT_TRUE(m.message.empty());
+    EXPECT_NEAR(m.params["distortion"].get<double>(), -0.02 / 1.02, 1e-6);
+    EXPECT_NEAR(m.params["distortion_r3"].get<double>(), 0.0, 1e-9);
+    EXPECT_NEAR(m.params["ca_red"].get<double>(), 0.0002, 1e-9);
+    EXPECT_NEAR(m.params["ca_blue"].get<double>(), -0.0003, 1e-9);
+    EXPECT_NEAR(m.params["ca_red_edge"].get<double>(), 0.0001, 1e-9);
+    // A calibration at exactly this focal length, aperture and distance.
+    EXPECT_NEAR(m.params["vignetting"].get<double>(), 0.5, 1e-9);
+    EXPECT_NEAR(m.params["vignetting_r4"].get<double>(), -0.1, 1e-9);
+    EXPECT_NEAR(m.params["vignetting_r6"].get<double>(), 0.05, 1e-9);
+
+    // Halfway between two calibrated focal lengths: halfway between them.
+    q.focal = 30;
+    m = profiles.match(q);
+    ASSERT_TRUE(m.found);
+    const double a = 0.005, b = -0.01, d = 1 - a - b;
+    EXPECT_NEAR(m.params["distortion"].get<double>(), b / d, 1e-6);
+    EXPECT_NEAR(m.params["distortion_r3"].get<double>(), a / d, 1e-6);
+
+    // A 4:3 photograph from the same sensor: a radius of the tool is a
+    // different length, s = sqrt(1 + 1.5²)/sqrt(1 + (4/3)²).
+    q.focal = 20;
+    q.width = 4000;
+    q.height = 3000;
+    m = profiles.match(q);
+    const double s = std::sqrt(1 + 1.5 * 1.5) / std::sqrt(1 + 16.0 / 9.0);
+    EXPECT_NEAR(m.params["distortion"].get<double>(), -0.02 * s * s / 1.02, 1e-6);
+
+    // No aperture: no vignetting, and the message says so.
+    q.aperture = 0;
+    m = profiles.match(q);
+    EXPECT_TRUE(m.found);
+    EXPECT_FALSE(m.vignetting);
+    EXPECT_FALSE(m.params.contains("vignetting"));
+    EXPECT_NE(m.message.find("vignetting"), std::string::npos);
+}
+
+TEST(LensProfilesTest, TheLensIsFoundByNameByMountOrOffered)
+{
+    const LensProfiles profiles{std::string(kTinyProfiles)};
+    LensQuery q;
+    q.make = "Acme";
+    q.model = "Acme One";
+    q.focal = 50;
+    // No lens name: the lenses that fit the mount (its own and the ones
+    // it takes with an adapter) and are calibrated at 50 mm are offered.
+    LensMatch m = profiles.match(q);
+    EXPECT_FALSE(m.found);
+    ASSERT_EQ(m.candidates.size(), 1u);
+    EXPECT_EQ(m.candidates[0], "Elder 50mm f/2");
+    EXPECT_EQ(m.camera, "Acme One");
+    // The one chosen is used. Calibrated on a full frame, used on crop
+    // 1.5: its radii are 1/1.5 of the tool's.
+    m = profiles.match(q, "Elder 50mm f/2");
+    ASSERT_TRUE(m.found) << m.message;
+    EXPECT_NEAR(m.params["distortion"].get<double>(), 0.01 / (1.5 * 1.5) / 0.99, 1e-6);
+    EXPECT_FALSE(profiles.match(q, "No such lens").found);
+
+    // A camera with its lens built in needs no lens name.
+    LensQuery fixed;
+    fixed.make = "Acme";
+    fixed.model = "Fixed 7";
+    fixed.focal = 10;
+    m = profiles.match(fixed);
+    ASSERT_TRUE(m.found) << m.message;
+    EXPECT_EQ(m.lens, "Fixed 7 & compatibles");
+    // and takes no lens of another mount.
+    EXPECT_FALSE(profiles.match(fixed, "Elder 50mm f/2").found);
+
+    LensQuery unknown;
+    unknown.make = "Nobody";
+    unknown.model = "X";
+    m = profiles.match(unknown);
+    EXPECT_FALSE(m.found);
+    EXPECT_NE(m.message.find("camera"), std::string::npos);
+}
+
+TEST(LensProfilesTest, TheShippedProfilesKnowTheTestCameras)
+{
+    const LensProfiles &profiles = LensProfiles::instance();
+    EXPECT_GT(profiles.cameraCount(), 900u);
+    EXPECT_GT(profiles.lensCount(), 1200u);
+    EXPECT_NE(profiles.source().find("Lensfun"), std::string::npos);
+
+    LensQuery rx;
+    rx.make = "SONY";
+    rx.model = "DSC-RX100M6";
+    rx.focal = 9;
+    rx.aperture = 2.8;
+    rx.width = 5472;
+    rx.height = 3648;
+    LensMatch m = profiles.match(rx);
+    ASSERT_TRUE(m.found) << m.message;
+    EXPECT_TRUE(m.distortion && m.colour && m.vignetting) << m.message;
+    EXPECT_LT(m.params["distortion"].get<double>(), 0.0) << "a compact's wide end is barrel distorted";
+    EXPECT_GT(m.params["vignetting"].get<double>(), 0.0) << "and dark in the corners";
+
+    LensQuery fuji;
+    fuji.make = "FUJIFILM";
+    fuji.model = "X-T4";
+    fuji.lens = "XF35mmF1.4 R";
+    fuji.focal = 35;
+    fuji.aperture = 2;
+    m = profiles.match(fuji);
+    ASSERT_TRUE(m.found) << m.message;
+    EXPECT_EQ(m.lens, "XF35mmF1.4 R");
+
+    // The owner's EOS 20D files name no lens.
+    LensQuery canon;
+    canon.make = "Canon";
+    canon.model = "Canon EOS 20D";
+    canon.focal = 50;
+    m = profiles.match(canon);
+    EXPECT_FALSE(m.found);
+    EXPECT_GT(m.candidates.size(), 5u);
+    EXPECT_TRUE(profiles.match(canon, m.candidates.front()).found);
+    canon.model = "EOS 20D"; // as a RAW file's maker notes give it
+    EXPECT_EQ(profiles.match(canon).camera, m.camera);
+}
+
+TEST(LensToolTest, TheFillScaleEndsAtTheBorder)
+{
+    EXPECT_DOUBLE_EQ(LensTool::fillScale(1.5, 1.0, 0, 0, 0), 1.0);
+    // Pincushion correction reads outward: the picture is drawn in.
+    double k = LensTool::fillScale(1.5, 1.0, 0, 0.05, 0);
+    EXPECT_LT(k, 1.0);
+    cv::Point2d corner = LensTool::distort({1.5 * k, 1.0 * k}, 0, 0.05, 0);
+    EXPECT_NEAR(corner.x, 1.5, 1e-6) << "the corner reads the base's corner";
+    // Barrel correction reads inward: more of the base fits.
+    k = LensTool::fillScale(1.5, 1.0, 0, -0.03, 0);
+    EXPECT_GT(k, 1.0);
+    cv::Point2d edge = LensTool::distort({0, 1.0 * k}, 0, -0.03, 0);
+    EXPECT_NEAR(edge.y, 1.0, 1e-6) << "the middle of the long edge reads the base's edge";
+    // A setting that folds the picture over stops where it would fold.
+    k = LensTool::fillScale(1.5, 1.0, 0, -0.5, 0);
+    EXPECT_GT(k, 0.5);
+    EXPECT_LT(k, 1.0);
+}
+
+TEST(LensToolTest, DistortionMovesThePictureAboutItsCentre)
+{
+    EXPECT_TRUE(lensTool().isIdentity(*lensTool().defaultState()));
+    EXPECT_EQ(lensTool().category(), ToolCategory::Geometry);
+
+    Frame f = solid(0.1f, 0.1f, 0.1f, 300, 200);
+    f.pixels(cv::Rect(222, 97, 6, 6)).setTo(cv::Scalar(1.0f, 1.0f, 1.0f)); // centred on base (0.75, 0.5)
+    applyLens(f, {{"distortion", 0.1}, {"fill", false}});
+    ASSERT_EQ(f.width(), 300);
+    ASSERT_EQ(f.height(), 200);
+    // The point u shows what was at u·(1 + 0.1·|u|²): the feature at
+    // u = 0.75 is now where u·(1 + 0.1u²) = 0.75, u = 0.7129.
+    double u = 0.75;
+    for (int i = 0; i < 40; ++i)
+        u = 0.75 / (1 + 0.1 * u * u);
+    const int x = static_cast<int>(std::lround(150 + u * 100 - 0.5));
+    EXPECT_GT(at(f, x, 100)[1], 0.8f) << "the feature moved toward the centre, to x = " << x;
+    EXPECT_LT(at(f, 225, 100)[1], 0.3f) << "and left where it was";
+    EXPECT_NEAR(at(f, 150, 100)[1], 0.1f, 1e-4f) << "the centre stays";
+    EXPECT_FLOAT_EQ(at(f, 0, 0)[1], 0.0f) << "no fill: the corner reads outside the picture";
+
+    // With the fill no pixel reads outside.
+    Frame g = solid(0.1f, 0.1f, 0.1f, 300, 200);
+    applyLens(g, {{"distortion", 0.1}});
+    EXPECT_NEAR(at(g, 0, 0)[1], 0.1f, 1e-3f);
+    EXPECT_NEAR(at(g, 299, 199)[1], 0.1f, 1e-3f);
+}
+
+TEST(LensToolTest, FringesMoveRedAndBlueAndLeaveGreen)
+{
+    Frame f = solid(0.1f, 0.1f, 0.1f, 300, 200);
+    f.pixels(cv::Rect(270, 98, 4, 4)).setTo(cv::Scalar(1.0f, 1.0f, 1.0f));
+    const cv::Mat before = f.pixels.clone();
+    applyLens(f, {{"ca_red", 0.02}, {"ca_blue", -0.02}});
+    cv::Mat was[3], now[3];
+    cv::split(before, was);
+    cv::split(f.pixels, now);
+    EXPECT_LT(cv::norm(was[1], now[1], cv::NORM_INF), 1e-5) << "green is read where it was";
+    // Red is read 2 % further out: the feature at 122 px from the centre
+    // shows 2.4 px nearer the centre. Blue the other way.
+    cv::Point red, blue, green;
+    cv::minMaxLoc(now[2], nullptr, nullptr, nullptr, &red);
+    cv::minMaxLoc(now[0], nullptr, nullptr, nullptr, &blue);
+    cv::minMaxLoc(now[1], nullptr, nullptr, nullptr, &green);
+    EXPECT_LT(red.x, green.x);
+    EXPECT_GT(blue.x, green.x);
+}
+
+TEST(LensToolTest, VignettingIsMeasuredOnTheBaseEvenAfterACrop)
+{
+    // The whole base: the centre is left alone, the corner is lifted by
+    // 1/(1 − v·ρ²).
+    Frame f = solid(0.25f, 0.25f, 0.25f, 300, 200);
+    applyLens(f, {{"vignetting", 0.5}});
+    EXPECT_NEAR(at(f, 150, 100)[1], 0.25f, 1e-4f);
+    const double ux = 1.5 * (2 * 0.5 / 300 - 1), uy = 2 * 0.5 / 200 - 1; // pixel (0, 0)
+    const double p2 = (ux * ux + uy * uy) / (1.5 * 1.5 + 1);
+    EXPECT_NEAR(at(f, 0, 0)[1], 0.25 / (1 - 0.5 * p2), 1e-5);
+    EXPECT_GT(at(f, 0, 0)[1], 0.45f);
+
+    // The right half of a 200 × 100 base: the lens's centre is this
+    // frame's left edge.
+    Frame half;
+    half.pixels = cv::Mat(100, 100, CV_32FC3, cv::Scalar(0.25f, 0.25f, 0.25f));
+    half.base_to_canvas = cv::Matx33d(200, 0, -100, 0, 100, 0, 0, 0, 1);
+    applyLens(half, {{"vignetting", 0.5}});
+    EXPECT_NEAR(at(half, 0, 50)[1], 0.25f, 1e-3f) << "the base's centre";
+    const double edge = 2 * 2.0 * (199.5 / 200 - 0.5), mid = 2 * (50.5 / 100 - 0.5);
+    EXPECT_NEAR(at(half, 99, 50)[1], 0.25 / (1 - 0.5 * (edge * edge + mid * mid) / 5.0), 1e-5);
+}

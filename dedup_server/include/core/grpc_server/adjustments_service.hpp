@@ -19,6 +19,10 @@
 #include "adjustments/preview_session.hpp"
 #include "adjustments/masks.hpp"
 #include "adjustments/tool_registry.hpp"
+#include "adjustments/lens_profiles.hpp"
+#include "adjustments/tools/lens_tool.hpp"
+#include <cmath>
+#include <cstdio>
 #include <cstring>
 
 namespace MediaDedup {
@@ -353,6 +357,43 @@ public:
     grpc::Status MaskStatus(grpc::ServerContext*, const vurio::dedup::Empty*,
                             vurio::dedup::MaskStatusResponse* reply) override {
         fillMaskStatus(reply);
+        return grpc::Status::OK;
+    }
+
+    grpc::Status LensProfile(grpc::ServerContext*, const vurio::dedup::LensProfileRequest* request,
+                             vurio::dedup::LensProfileResponse* reply) override {
+        using namespace MediaDedup::Adjustments;
+        LensQuery query;
+        if (!AdjustmentStore::instance().lensQueryFor(request->file_path(), query))
+            return grpc::Status(grpc::StatusCode::NOT_FOUND, "the file is not in the library: " + request->file_path());
+        const LensMatch match = LensProfiles::instance().match(query, request->lens());
+        reply->set_found(match.found);
+        reply->set_message(match.message);
+        reply->set_camera(match.camera);
+        reply->set_lens(match.lens);
+        reply->set_focal_length(query.focal);
+        reply->set_aperture(query.aperture);
+        reply->set_distortion(match.distortion);
+        reply->set_colour_fringes(match.colour);
+        reply->set_vignetting(match.vignetting);
+        for (const std::string& name : match.candidates)
+            reply->add_candidates(name);
+        if (match.found) {
+            nlohmann::json params = match.params;
+            std::string label = match.lens;
+            if (query.focal > 0) {
+                char at[64];
+                if (query.aperture > 0)
+                    std::snprintf(at, sizeof(at), " · %g mm f/%g", std::round(query.focal * 10) / 10, std::round(query.aperture * 10) / 10);
+                else
+                    std::snprintf(at, sizeof(at), " · %g mm", std::round(query.focal * 10) / 10);
+                label += at;
+            }
+            params["profile"] = label;
+            if (const auto* tool = dynamic_cast<const LensTool*>(ToolRegistry::instance().find(LensTool::kId)))
+                params = tool->withinLimits(params);
+            reply->set_params_json(params.dump());
+        }
         return grpc::Status::OK;
     }
 
