@@ -162,7 +162,7 @@ One row per container; the agent keeps it current (rule 3).
 | 5 | `offline-watcher` | parked | #106 | Built and pushed 2026-12-27: the watcher (checked with a disk image), the relink probe and offer, the app's prompt; 913 unit tests. Waits for its app check (screen locked): the prompt, and a tile changing state when a drive goes. |
 | 6 | `api-spec-services` | to do | | |
 | 7 | `pipe-fix-nested-lanes` | merged | #103 | Merged 2026-12-27. Checked in the trial app on a RAW sunset: a sky lane, a split inside it, a linear-gradient lane, exposure +2.35. The picture brightens only the gradient inside the sky; solo shows grey outside the sky; the overlay tints only that part; the inner lane's thumbnail is bright only there. |
-| 8 | `processing-pipe-optimization` | parked | #105 | Built and pushed 2026-12-27: export timings, preview stages to the app, the no-copy cache, the adaptive drag size; 902 unit tests. Not done: visible-region rendering, showing the stages in the app. Main merged in 2026-12-27 (910 unit tests). Waits for its app check (the screen locked again before it could run): drag a slider on a long and a short chain. |
+| 8 | `processing-pipe-optimization` | merged | #105 | Merged 2026-12-27. Checked in the trial app on a RAW file: the picture follows a slow drag of the exposure slider and is sharp at rest. Not seen: the drag size stepping along its ladder (nothing in the app shows it), and an export's timing line (unit test only). Not done: visible-region rendering, showing the stages in the app. |
 | 8a | `pipe-compile` | to do | | after 7 and 8 |
 | 9 | `auto-tune` | to do | | after 8a (it redefines the tools AUTO-1 tunes) |
 | 10 | `cap-language` | to do | | after 8 |
@@ -307,8 +307,9 @@ One row per container; the agent keeps it current (rule 3).
      every few steps.* Each saved step is a full float picture (about
      50 MB at preview size), copied in and out. Half-float storage, or
      saving every few steps, cuts memory traffic.
-  6. **Render only what is seen.** *Built 2026-12-27 (#105), not yet
-     seen in the app: while a control is dragged the app asks for a
+  6. **Render only what is seen.** *Built 2026-12-27 (#105); in the
+     trial app the picture followed a slow drag and was sharp at rest,
+     but the size changing rungs was not observed: while a control is dragged the app asks for a
      frame on the ladder 640, 960, 1280, 1920, 2560, starting at 1280;
      it steps down when round trips average over 40 ms and up when under
      14 ms, after four frames at a size (`PreviewSizer`). At rest it
