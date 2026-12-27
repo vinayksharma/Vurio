@@ -9,6 +9,8 @@
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -882,4 +884,159 @@ TEST_F(ExportTest, AnExportIsTimedStageByStage)
     EXPECT_LT(at("fit"), at("encode"));
     EXPECT_LT(at("encode"), at("write"));
     EXPECT_GT(out.timings.total(), 0.0);
+}
+
+// CATCHUP-6: every export carries an sRGB profile.
+namespace
+{
+    uint32_t be32At(const std::vector<uint8_t> &d, size_t at)
+    {
+        return (uint32_t(d[at]) << 24) | (uint32_t(d[at + 1]) << 16) | (uint32_t(d[at + 2]) << 8) | d[at + 3];
+    }
+    double fixedAt(const std::vector<uint8_t> &d, size_t at) { return static_cast<int32_t>(be32At(d, at)) / 65536.0; }
+
+    // signature → (offset, size) of an ICC profile's tags; empty when the
+    // bytes are not a profile that holds together.
+    std::map<std::string, std::pair<size_t, size_t>> iccTags(const std::vector<uint8_t> &p)
+    {
+        std::map<std::string, std::pair<size_t, size_t>> tags;
+        if (p.size() < 132 || be32At(p, 0) != p.size() || std::string(p.begin() + 36, p.begin() + 40) != "acsp")
+            return tags;
+        const uint32_t n = be32At(p, 128);
+        for (uint32_t i = 0; i < n; ++i)
+        {
+            const size_t at = 132 + 12 * size_t(i);
+            if (at + 12 > p.size())
+                return {};
+            const size_t offset = be32At(p, at + 4), size = be32At(p, at + 8);
+            if (offset % 4 || offset + size > p.size())
+                return {};
+            tags[std::string(p.begin() + at, p.begin() + at + 4)] = {offset, size};
+        }
+        return tags;
+    }
+}
+
+TEST_F(ExportTest, TheProfileIsSrgbAndHoldsTogether)
+{
+    namespace ColourProfile = MediaDedup::Adjustments::ColourProfile;
+    const std::vector<uint8_t> &p = ColourProfile::srgb();
+    EXPECT_LT(p.size(), 4000u);
+    EXPECT_EQ(be32At(p, 8), 0x02100000u) << "version 2.1";
+    EXPECT_EQ(std::string(p.begin() + 12, p.begin() + 24), "mntrRGB XYZ ");
+    const auto tags = iccTags(p);
+    for (const char *needed : {"desc", "cprt", "wtpt", "rXYZ", "gXYZ", "bXYZ", "rTRC", "gTRC", "bTRC", "chad"})
+        ASSERT_TRUE(tags.count(needed)) << needed;
+    // It names itself.
+    {
+        const auto [at, size] = tags.at("desc");
+        EXPECT_EQ(std::string(p.begin() + at, p.begin() + at + 4), "desc");
+        const uint32_t n = be32At(p, at + 8);
+        EXPECT_EQ(std::string(p.begin() + at + 12, p.begin() + at + 12 + n - 1), ColourProfile::kSrgbName);
+        EXPECT_EQ(size, 12 + n + 78) << "ASCII, then the empty Unicode and script parts";
+    }
+    // The three primaries add up to the connection space's white, and the
+    // red one is sRGB's red (x 0.64, y 0.33) seen under D50.
+    double sum[3] = {0, 0, 0};
+    for (const char *c : {"rXYZ", "gXYZ", "bXYZ"})
+        for (int k = 0; k < 3; ++k)
+            sum[k] += fixedAt(p, tags.at(c).first + 8 + 4 * k);
+    EXPECT_NEAR(sum[0], 0.9642, 2e-4);
+    EXPECT_NEAR(sum[1], 1.0, 2e-4);
+    EXPECT_NEAR(sum[2], 0.8249, 2e-4);
+    EXPECT_NEAR(fixedAt(p, tags.at("rXYZ").first + 8), 0.4360, 2e-4);
+    EXPECT_NEAR(fixedAt(p, tags.at("gXYZ").first + 12), 0.7169, 2e-4);
+    EXPECT_NEAR(fixedAt(p, tags.at("wtpt").first + 8), 0.9642, 2e-4);
+    // One curve for the three channels: the sRGB transfer function.
+    EXPECT_EQ(tags.at("rTRC"), tags.at("gTRC"));
+    EXPECT_EQ(tags.at("rTRC"), tags.at("bTRC"));
+    {
+        const size_t at = tags.at("rTRC").first;
+        EXPECT_EQ(std::string(p.begin() + at, p.begin() + at + 4), "curv");
+        const uint32_t n = be32At(p, at + 8);
+        ASSERT_EQ(n, 1024u);
+        auto point = [&](uint32_t i) { return ((p[at + 12 + 2 * i] << 8) | p[at + 13 + 2 * i]) / 65535.0; };
+        EXPECT_EQ(point(0), 0.0);
+        EXPECT_EQ(point(1023), 1.0);
+        for (uint32_t i : {10u, 41u, 200u, 512u, 900u})
+        {
+            const double v = i / 1023.0;
+            const double linear = v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+            EXPECT_NEAR(point(i), linear, 1.0 / 65535.0) << i;
+        }
+    }
+    // The same bytes every time.
+    EXPECT_EQ(&ColourProfile::srgb(), &p);
+}
+
+TEST_F(ExportTest, EveryFormatCarriesTheProfile)
+{
+    namespace ColourProfile = MediaDedup::Adjustments::ColourProfile;
+    const std::vector<uint8_t> &profile = ColourProfile::srgb();
+
+    // JPEG: an APP2 segment after JFIF and EXIF; the picture still decodes
+    // and the EXIF is still where a reader looks for it.
+    ExportRequest with_dpi = request("jpeg");
+    with_dpi.dpi = 300;
+    ExportResult jpeg = Exporter::instance().run(with_dpi, RenderPlan::identity());
+    ASSERT_EQ(jpeg.outcome, ExportResult::Outcome::Ok) << jpeg.error;
+    {
+        const std::vector<uint8_t> bytes = readAll(jpeg.written_path);
+        EXPECT_EQ(ColourProfile::fromJpeg(bytes), profile);
+        EXPECT_FALSE(cv::imdecode(bytes, cv::IMREAD_COLOR).empty());
+        EXPECT_EQ(bytes[2], 0xFF);
+        EXPECT_EQ(bytes[3], 0xE1) << "EXIF first, as before";
+        Parsed parsed(bytes);
+        EXPECT_EQ(parsed.text(EXIF_TAG_SOFTWARE), "Vurio");
+    }
+
+    // PNG: an iCCP chunk before the pixels.
+    ExportResult png = Exporter::instance().run(request("png"), RenderPlan::identity());
+    ASSERT_EQ(png.outcome, ExportResult::Outcome::Ok) << png.error;
+    {
+        const std::vector<uint8_t> bytes = readAll(png.written_path);
+        EXPECT_EQ(ColourProfile::fromPng(bytes), profile);
+        const cv::Mat decoded = cv::imdecode(bytes, cv::IMREAD_COLOR);
+        ASSERT_FALSE(decoded.empty()) << "libpng checks the chunk's CRC and inflates the profile";
+        EXPECT_EQ(decoded.cols, 480);
+    }
+
+    // TIFF: the ICC tag.
+    ExportResult tiff = Exporter::instance().run(request("tiff"), RenderPlan::identity());
+    ASSERT_EQ(tiff.outcome, ExportResult::Outcome::Ok) << tiff.error;
+    {
+        TIFF *tif = TIFFOpen(tiff.written_path.c_str(), "r");
+        ASSERT_NE(tif, nullptr);
+        uint32_t n = 0;
+        void *data = nullptr;
+        ASSERT_EQ(TIFFGetField(tif, TIFFTAG_ICCPROFILE, &n, &data), 1);
+        const auto *d = static_cast<const uint8_t *>(data);
+        EXPECT_EQ(std::vector<uint8_t>(d, d + n), profile);
+        TIFFClose(tif);
+    }
+
+    // HEIC, WebP, AVIF, where this ImageMagick writes them: the profile's
+    // bytes are in the file.
+    const auto formats = Exporter::formats();
+    for (const std::string format : {"heic", "webp", "avif"})
+    {
+        if (std::find(formats.begin(), formats.end(), format) == formats.end())
+            continue;
+        SCOPED_TRACE(format);
+        ExportResult result = Exporter::instance().run(request(format), RenderPlan::identity());
+        ASSERT_EQ(result.outcome, ExportResult::Outcome::Ok) << result.error;
+        const std::vector<uint8_t> bytes = readAll(result.written_path);
+        EXPECT_NE(std::search(bytes.begin(), bytes.end(), profile.begin(), profile.end()), bytes.end());
+    }
+
+    // What is not a JPEG or a PNG comes back as it was; a file without a
+    // profile has none.
+    const std::vector<uint8_t> junk = {1, 2, 3, 4, 5, 6, 7, 8};
+    EXPECT_EQ(ColourProfile::intoJpeg(junk, profile), junk);
+    EXPECT_EQ(ColourProfile::intoPng(junk, profile), junk);
+    EXPECT_TRUE(ColourProfile::fromJpeg(sourceJpeg(6)).empty());
+    std::vector<uint8_t> bare;
+    cv::imencode(".png", cv::Mat(8, 8, CV_8UC3, cv::Scalar(10, 20, 30)), bare);
+    EXPECT_TRUE(ColourProfile::fromPng(bare).empty());
+    EXPECT_EQ(ColourProfile::fromPng(ColourProfile::intoPng(bare, profile)), profile);
 }
