@@ -324,27 +324,28 @@ void GrpcServerCore::start(const std::string& instance_dir,
             using MediaDedup::Adjustments::FactService;
             using MediaDedup::Adjustments::PictureFacts;
             namespace Detectors = MediaDedup::Adjustments::MaskDetectors;
-            const auto shareOf = [](const cv::Mat& coverage) {
-                return PictureFacts::share(coverage, PictureFacts::kContentCoverage);
-            };
             std::map<std::string, FactService::Source> sources;
             sources[PictureFacts::kSharpness] = {PictureFacts::kSharpnessSide,
                                                  [](const cv::Mat& base) { return PictureFacts::sharpness(base); }};
-            sources[PictureFacts::kSky] = {PictureFacts::kContentSide, [shareOf](const cv::Mat& base) -> std::optional<double> {
+            // The prompt model's own response (a sigmoid, not stretched to
+            // its peak as a mask is), so a picture with none reads as 0.
+            sources[PictureFacts::kSky] = {PictureFacts::kContentSide, [](const cv::Mat& base) -> std::optional<double> {
                                                cv::Mat coverage;
-                                               if (!Detectors::prompt(base, MediaDedup::Adjustments::MaskService::kSkyPrompt, coverage))
-                                                   return std::nullopt;
-                                               return shareOf(coverage);
+                                               if (!Detectors::prompt(base, PictureFacts::kSkyPrompt, coverage)) return std::nullopt;
+                                               return PictureFacts::share(coverage, PictureFacts::kSkyCoverage);
                                            }};
-            sources[PictureFacts::kPeople] = {PictureFacts::kContentSide, [shareOf](const cv::Mat& base) -> std::optional<double> {
+            // Not the people mask's model: it marks whatever stands in
+            // front, an animal as readily as a person.
+            sources[PictureFacts::kPeople] = {PictureFacts::kContentSide, [](const cv::Mat& base) -> std::optional<double> {
                                                   cv::Mat coverage;
-                                                  if (!Detectors::people(base, coverage)) return std::nullopt;
-                                                  return shareOf(coverage);
+                                                  if (!Detectors::prompt(base, PictureFacts::kPeoplePrompt, coverage)) return std::nullopt;
+                                                  return PictureFacts::share(coverage, PictureFacts::kPeopleCoverage);
                                               }};
-            sources[PictureFacts::kSubject] = {PictureFacts::kContentSide, [shareOf](const cv::Mat& base) -> std::optional<double> {
+            // The platform's subject detector alone: it can say "none".
+            sources[PictureFacts::kSubject] = {PictureFacts::kContentSide, [](const cv::Mat& base) -> std::optional<double> {
                                                    cv::Mat coverage;
                                                    if (!Detectors::platformSubject(base, coverage)) return std::nullopt;
-                                                   return shareOf(coverage);
+                                                   return PictureFacts::share(coverage, PictureFacts::kSubjectCoverage);
                                                }};
             FactService::instance().configure(
                 [](const std::string& file_path, int max_side, MediaDedup::Adjustments::Size& base_full) {

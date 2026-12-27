@@ -73,9 +73,16 @@ namespace MediaDedup::Adjustments
         // The detectors answer on a copy with its long side at most
         // kContentSide.
         static constexpr int kContentSide = 512;
-        // A pixel is counted as sky, a person or the subject when the
-        // detector's coverage of it is at or above this.
-        static constexpr double kContentCoverage = 0.5;
+        // Sky and people are the prompt model's answer (CLIPSeg) to these
+        // words; a pixel counts when the answer there is at or above the
+        // coverage. The subject is the platform's subject detector's (its
+        // answer is all or nothing per pixel). Tried on 120 photographs,
+        // 2026-12-27 (docs/todo_pipeline_spec.md §4.1).
+        static constexpr const char *kSkyPrompt = "the sky"; // MaskService::kSkyPrompt
+        static constexpr const char *kPeoplePrompt = "a person";
+        static constexpr double kSkyCoverage = 0.5;
+        static constexpr double kPeopleCoverage = 0.3;
+        static constexpr double kSubjectCoverage = 0.5;
         // The share of a coverage (CV_32FC1, 0..1) at or above `threshold`.
         static double share(const cv::Mat &coverage, double threshold);
     };
