@@ -72,6 +72,7 @@ public:
     grpc::Status EjectErrors(grpc::ServerContext* context, const vurio::dedup::Empty* request,
                              vurio::dedup::AdvancedActionResponse* reply) override {
         try {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
             fillBulkReply(reply, MediaDedup::Services::ejectErrored(*db_));
         } catch (const std::exception& e) {
             reply->set_success(false);
@@ -83,6 +84,7 @@ public:
     grpc::Status UndoEjectErrors(grpc::ServerContext* context, const vurio::dedup::Empty* request,
                                  vurio::dedup::AdvancedActionResponse* reply) override {
         try {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
             fillBulkReply(reply, MediaDedup::Services::undoEjectErrored(*db_));
         } catch (const std::exception& e) {
             reply->set_success(false);
@@ -94,6 +96,7 @@ public:
     grpc::Status EjectIgnored(grpc::ServerContext* context, const vurio::dedup::Empty* request,
                               vurio::dedup::AdvancedActionResponse* reply) override {
         try {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
             fillBulkReply(reply, MediaDedup::Services::ejectIgnored(*db_));
         } catch (const std::exception& e) {
             reply->set_success(false);
@@ -105,6 +108,7 @@ public:
     grpc::Status UndoEjectIgnored(grpc::ServerContext* context, const vurio::dedup::Empty* request,
                                   vurio::dedup::AdvancedActionResponse* reply) override {
         try {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
             fillBulkReply(reply, MediaDedup::Services::undoEjectIgnored(*db_));
         } catch (const std::exception& e) {
             reply->set_success(false);
@@ -116,6 +120,7 @@ public:
     grpc::Status PurgeEjectedAndErrored(grpc::ServerContext* context, const vurio::dedup::Empty* request,
                                         vurio::dedup::AdvancedActionResponse* reply) override {
         try {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
             fillBulkReply(reply, MediaDedup::Services::purgeEjected(*db_, config_));
         } catch (const std::exception& e) {
             reply->set_success(false);

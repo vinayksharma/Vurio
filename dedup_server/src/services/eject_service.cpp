@@ -605,6 +605,7 @@ namespace MediaDedup
             struct CategorySpec {
                 std::string settings_key_prefix; // "ejectionPathErrored:" / "ejectionPathIgnored:"
                 std::string dir_prefix;          // "errored_" / "ignored_"
+                std::string category;            // "errored" / "ignored", for the audit trail
             };
 
             BulkOpResult ejectCategory(MediaDedup::DatabaseManager& db,
@@ -739,6 +740,15 @@ namespace MediaDedup
                                 MediaDedup::ScannedFilesOps::updateFilePathInDuplicateMembers(sess, file_path, new_file_path);
                                 MediaDedup::ScannedFilesOps::updateFilePathInThumbnailCache(sess, file_path, new_file_path);
 
+                                // AUDIT-1: in the transaction, so the trail
+                                // says what the catalogue says.
+                                MediaDedup::AuditEvent audit;
+                                audit.event = MediaDedup::Audit::kEject;
+                                audit.file_id = file_opt.id;
+                                audit.file_path = file_path;
+                                audit.detail = nlohmann::json{{"to", new_file_path}, {"category", spec.category}}.dump();
+                                MediaDedup::AuditOps::record(sess, audit);
+
                                 sess.commit();
                             } catch (...) {
                                 std::filesystem::remove(dest);
@@ -835,6 +845,13 @@ namespace MediaDedup
 
                                 MediaDedup::EjectedFilesOps::deleteByEjectedPath(sess, ejected_path);
 
+                                MediaDedup::AuditEvent audit;
+                                audit.event = MediaDedup::Audit::kRestore;
+                                audit.file_id = history.file_id > 0 ? history.file_id : 0;
+                                audit.file_path = ejected_path;
+                                audit.detail = nlohmann::json{{"to", dest_path_str}, {"category", spec.category}}.dump();
+                                MediaDedup::AuditOps::record(sess, audit);
+
                                 sess.commit();
                             } catch (...) {
                                 std::filesystem::remove(dest);
@@ -893,24 +910,24 @@ namespace MediaDedup
         BulkOpResult ejectErrored(MediaDedup::DatabaseManager& db)
         {
             return ejectCategory(db, MediaDedup::ScannedFilesOps::listErroredFiles(db),
-                                 {"ejectionPathErrored:", "errored_"});
+                                 {"ejectionPathErrored:", "errored_", "errored"});
         }
 
         BulkOpResult undoEjectErrored(MediaDedup::DatabaseManager& db)
         {
-            return undoEjectCategory(db, {"ejectionPathErrored:", "errored_"},
+            return undoEjectCategory(db, {"ejectionPathErrored:", "errored_", "errored"},
                                      /*clear_processing_errors=*/true);
         }
 
         BulkOpResult ejectIgnored(MediaDedup::DatabaseManager& db)
         {
             return ejectCategory(db, MediaDedup::ScannedFilesOps::listIgnoredFiles(db),
-                                 {"ejectionPathIgnored:", "ignored_"});
+                                 {"ejectionPathIgnored:", "ignored_", "ignored"});
         }
 
         BulkOpResult undoEjectIgnored(MediaDedup::DatabaseManager& db)
         {
-            return undoEjectCategory(db, {"ejectionPathIgnored:", "ignored_"},
+            return undoEjectCategory(db, {"ejectionPathIgnored:", "ignored_", "ignored"},
                                      /*clear_processing_errors=*/false);
         }
 
@@ -944,6 +961,13 @@ namespace MediaDedup
 
                     if (MediaDedup::ScannedFilesOps::completelyRemoveById(db, hist.file_id)) {
                         r.successCount++;
+                        // AUDIT-1: the file's records are gone from the
+                        // catalogue; the file itself stays where the eject
+                        // put it.
+                        MediaDedup::AuditOps::record(
+                            db, MediaDedup::Audit::kPurge, hist.ejected_path,
+                            nlohmann::json{{"original", hist.original_file_path}, {"ejected_at", hist.ejected_at}}.dump(),
+                            hist.file_id);
                         for (const auto& g : groups) {
                             MediaDedup::DuplicateGroupsOps::syncGroupMemberCount(db, g.id);
                         }
