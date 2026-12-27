@@ -183,7 +183,7 @@ One row per container; the agent keeps it current (rule 3).
 | 6 | `api-spec-services` | to do | | |
 | 7 | `pipe-fix-nested-lanes` | merged | #103 | Merged 2026-12-27. Checked in the trial app on a RAW sunset: a sky lane, a split inside it, a linear-gradient lane, exposure +2.35. The picture brightens only the gradient inside the sky; solo shows grey outside the sky; the overlay tints only that part; the inner lane's thumbnail is bright only there. |
 | 8 | `processing-pipe-optimization` | merged | #105 | Merged 2026-12-27. Checked in the trial app on a RAW file: the picture follows a slow drag of the exposure slider and is sharp at rest. Not seen: the drag size stepping along its ladder (nothing in the app shows it), and an export's timing line (unit test only). Not done: visible-region rendering, showing the stages in the app. |
-| 8a | `pipe-compile` | to do | | after 7 and 8 |
+| 8a | `pipe-compile` | in progress | | Taken 2026-12-27 02:10 by the owner's interactive session (asked for by the owner), in `../vurio-worktrees/pipe-compile`, outside the lock: it uses no pointer until its app check. The hourly session leaves this row alone. |
 | 9 | `auto-tune` | to do | | after 8a (it redefines the tools AUTO-1 tunes) |
 | 10 | `cap-language` | to do | | after 8 |
 | 11 | `cap-conditions` | to do | | after 10 |
