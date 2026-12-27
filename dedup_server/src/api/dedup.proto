@@ -319,6 +319,10 @@ service DuplicatesService {
   // EJECT-FOLD-1: restores every folded ejected photo of one day of the
   // day view (DayGroup.folded_ejected of them).
   rpc RestoreDayEjected(RestoreDayEjectedRequest) returns (UndoEjectDuplicatesResponse);
+  // EJECT-FOLD-2: folds every ejected photo of one day into the day's
+  // tile, or unfolds them so each is shown on its own again. Moves no file
+  // and is not written to the audit trail.
+  rpc SetDayEjectFold(SetDayEjectFoldRequest) returns (SetDayEjectFoldResponse);
   // EJECT-FOLD-1: when an ejected photo stops being shown on its own.
   rpc GetEjectSettings(Empty) returns (EjectSettings);
   rpc SetEjectSettings(EjectSettings) returns (EjectSettings);
@@ -471,6 +475,10 @@ message DayGroup {
   // the whole day and not only the files returned. 0 while a search is
   // active.
   int32 folded_ejected = 4;
+  // EJECT-FOLD-2: how many of total_files are ejected photos still shown
+  // on their own (the ones SetDayEjectFold would fold), over the whole day.
+  // 0 while a search is active.
+  int32 unfolded_ejected = 5;
 }
 
 // EJECT-FOLD-1: when an ejected photo is folded into its day's single
@@ -484,6 +492,28 @@ message EjectSettings {
 
 message RestoreDayEjectedRequest {
   string day = 1; // "YYYY-MM-DD", a DayGroup.day
+}
+
+// EJECT-FOLD-2: fold or unfold the ejected photos of one day by hand.
+message SetDayEjectFoldRequest {
+  string day = 1; // "YYYY-MM-DD", a DayGroup.day
+  // True: every ejected photo of the day still shown on its own is folded
+  // into the day's tile and stays there until unfolded or restored.
+  // False: every folded one is shown on its own again; with automatic
+  // folding on (EjectSettings.fold) it folds again once
+  // EjectSettings.fold_after_hours have passed since this call, with it
+  // off it stays shown.
+  bool folded = 2;
+}
+
+message SetDayEjectFoldResponse {
+  // How many photos changed state. 0 is not an error: nothing was left to
+  // fold or unfold.
+  int32 changed = 1;
+  // The day's counts after the change, as DayGroup carries them outside a
+  // search.
+  int32 folded_ejected = 2;
+  int32 unfolded_ejected = 3;
 }
 
 message GetDayGroupsResponse {
@@ -534,6 +564,7 @@ message GetDayFilesResponse {
   bool search_parse_degraded = 5;
   bool search_used_face = 6;
   int32 folded_ejected = 7;  // see DayGroup
+  int32 unfolded_ejected = 8; // see DayGroup
 }
 
 message EjectDuplicatesRequest {

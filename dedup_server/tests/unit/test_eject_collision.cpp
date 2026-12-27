@@ -762,3 +762,141 @@ TEST_F(EjectCollisionTest, EjectAndRestoreAreAuditedAndOldEjectsFold) {
     EXPECT_NE(events[0].detail.find(test_file1_), std::string::npos);
     EXPECT_EQ(AuditOps::list(*db_manager_, "eject").size(), 1u);
 }
+
+// EJECT-FOLD-2: a day's ejects folded and unfolded by hand. The state is
+// two columns of the photo's row in ejected_files_history.
+namespace {
+    // The fold state of the only ejected photo, read as the server reads it.
+    bool onlyOneIsFolded(DatabaseManager& db, bool auto_fold, int after_hours) {
+        auto states = EjectedFilesOps::foldStates(db, auto_fold, after_hours);
+        EXPECT_EQ(states.size(), 1u);
+        return !states.empty() && states[0].folded;
+    }
+    void ageColumn(DatabaseManager& db, const std::string& column, const std::string& modifier) {
+        auto lease = db.acquireSessionLease();
+        lease.get() << "UPDATE ejected_files_history SET " + column + " = datetime('now', '" + modifier + "')",
+            Poco::Data::Keywords::now;
+    }
+}
+
+TEST_F(EjectCollisionTest, FreshEjectIsFoldedByHand) {
+    DuplicateGroupsOps::ensureTables(*db_manager_);
+    ASSERT_EQ(bulkEject(*db_manager_, {test_file1_, test_file2_}, "tester").successCount, 2);
+
+    // Just ejected, a day's delay: both are shown on their own.
+    auto states = EjectedFilesOps::foldStates(*db_manager_, true, 24);
+    ASSERT_EQ(states.size(), 2u);
+    EXPECT_FALSE(states[0].folded);
+    EXPECT_FALSE(states[1].folded);
+    EXPECT_FALSE(states[0].day.empty());
+    EXPECT_TRUE(EjectedFilesOps::folded(*db_manager_, 24).empty());
+
+    // One of them folded by hand: only that one, and at once.
+    EXPECT_EQ(EjectedFilesOps::setFolded(*db_manager_, {states[0].file_id}, true), 1);
+    auto folded = EjectedFilesOps::folded(*db_manager_, 24);
+    ASSERT_EQ(folded.size(), 1u);
+    EXPECT_EQ(folded[0].file_id, states[0].file_id);
+    EXPECT_EQ(EjectedFilesOps::foldStates(*db_manager_, true, 24).size(), 2u);
+
+    // Nothing to change is not an error, and an unknown id changes nothing.
+    EXPECT_EQ(EjectedFilesOps::setFolded(*db_manager_, {}, true), 0);
+    EXPECT_EQ(EjectedFilesOps::setFolded(*db_manager_, {987654}, true), 0);
+}
+
+TEST_F(EjectCollisionTest, OldEjectUnfoldedByHandFoldsAgainAfterTheDelay) {
+    DuplicateGroupsOps::ensureTables(*db_manager_);
+    ASSERT_EQ(bulkEject(*db_manager_, {test_file1_}, "tester").successCount, 1);
+    ageColumn(*db_manager_, "ejected_at", "-25 hours");
+    ASSERT_TRUE(onlyOneIsFolded(*db_manager_, true, 24));
+    const int id = EjectedFilesOps::foldStates(*db_manager_, true, 24)[0].file_id;
+
+    // Unfolded: the clock starts again, so the eject's age no longer folds it.
+    EXPECT_EQ(EjectedFilesOps::setFolded(*db_manager_, {id}, false), 1);
+    EXPECT_FALSE(onlyOneIsFolded(*db_manager_, true, 24));
+
+    // The delay has passed since the unfold: folded again, with no hand in it.
+    ageColumn(*db_manager_, "unfolded_at", "-25 hours");
+    EXPECT_TRUE(onlyOneIsFolded(*db_manager_, true, 24));
+    EXPECT_FALSE(onlyOneIsFolded(*db_manager_, true, 48));
+
+    // A photo folded by hand and then unfolded is shown again too.
+    EXPECT_EQ(EjectedFilesOps::setFolded(*db_manager_, {id}, true), 1);
+    EXPECT_TRUE(onlyOneIsFolded(*db_manager_, true, 48));
+    EXPECT_EQ(EjectedFilesOps::setFolded(*db_manager_, {id}, false), 1);
+    EXPECT_FALSE(onlyOneIsFolded(*db_manager_, true, 24));
+}
+
+TEST_F(EjectCollisionTest, WithAutomaticFoldingOffOnlyTheHandFolds) {
+    DuplicateGroupsOps::ensureTables(*db_manager_);
+    ASSERT_EQ(bulkEject(*db_manager_, {test_file1_}, "tester").successCount, 1);
+    ageColumn(*db_manager_, "ejected_at", "-1000 hours");
+    const int id = EjectedFilesOps::foldStates(*db_manager_, false, 24)[0].file_id;
+
+    // However old, it is shown while automatic folding is off.
+    EXPECT_FALSE(onlyOneIsFolded(*db_manager_, false, 24));
+    EXPECT_FALSE(onlyOneIsFolded(*db_manager_, false, 0));
+
+    // The fold by hand still works.
+    EXPECT_EQ(EjectedFilesOps::setFolded(*db_manager_, {id}, true), 1);
+    EXPECT_TRUE(onlyOneIsFolded(*db_manager_, false, 24));
+
+    // And an unfold stays open for good, however long ago it was.
+    EXPECT_EQ(EjectedFilesOps::setFolded(*db_manager_, {id}, false), 1);
+    ageColumn(*db_manager_, "unfolded_at", "-1000 hours");
+    EXPECT_FALSE(onlyOneIsFolded(*db_manager_, false, 24));
+    // Until automatic folding is switched on again.
+    EXPECT_TRUE(onlyOneIsFolded(*db_manager_, true, 24));
+}
+
+TEST_F(EjectCollisionTest, FoldStateIsGoneAfterARestore) {
+    DuplicateGroupsOps::ensureTables(*db_manager_);
+    ASSERT_EQ(bulkEject(*db_manager_, {test_file1_}, "tester").successCount, 1);
+    auto states = EjectedFilesOps::foldStates(*db_manager_, true, 24);
+    ASSERT_EQ(states.size(), 1u);
+    ASSERT_EQ(EjectedFilesOps::setFolded(*db_manager_, {states[0].file_id}, true), 1);
+    ASSERT_TRUE(onlyOneIsFolded(*db_manager_, true, 24));
+
+    ASSERT_EQ(bulkUndoEject(*db_manager_, {states[0].ejected_path}, false, "tester").successCount, 1);
+    EXPECT_TRUE(EjectedFilesOps::foldStates(*db_manager_, true, 24).empty());
+
+    // Ejected again, it starts as any fresh eject: shown, never unfolded.
+    ASSERT_EQ(bulkEject(*db_manager_, {test_file1_}, "tester").successCount, 1);
+    EXPECT_FALSE(onlyOneIsFolded(*db_manager_, true, 24));
+    int never_unfolded = 0;
+    {
+        auto lease = db_manager_->acquireSessionLease();
+        lease.get() << "SELECT COUNT(*) FROM ejected_files_history WHERE manual_fold = 0 AND unfolded_at IS NULL",
+            Poco::Data::Keywords::into(never_unfolded), Poco::Data::Keywords::now;
+    }
+    EXPECT_EQ(never_unfolded, 1);
+
+    // Fold and unfold move no file, so they leave nothing in the audit trail.
+    for (const auto& e : AuditOps::list(*db_manager_))
+        EXPECT_TRUE(e.event == "eject" || e.event == "restore") << e.event;
+}
+
+// A catalogue made before EJECT-FOLD-2 gains the two columns when it is
+// opened, and its ejects keep folding by their age.
+TEST_F(EjectCollisionTest, OlderCatalogueGainsTheFoldColumns) {
+    DuplicateGroupsOps::ensureTables(*db_manager_);
+    {
+        auto lease = db_manager_->acquireSessionLease();
+        lease.get() << "DROP TABLE ejected_files_history", Poco::Data::Keywords::now;
+        lease.get() << "CREATE TABLE ejected_files_history ("
+                       "file_id INTEGER PRIMARY KEY, ejected_path TEXT NOT NULL UNIQUE, "
+                       "original_file_path TEXT NOT NULL, original_relative_path TEXT NOT NULL, "
+                       "original_location_key TEXT NOT NULL, ejected_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+                       "FOREIGN KEY (file_id) REFERENCES scanned_files(id) ON DELETE CASCADE)",
+            Poco::Data::Keywords::now;
+    }
+    ASSERT_TRUE(EjectedFilesOps::ensureTable(*db_manager_));
+    ASSERT_TRUE(EjectedFilesOps::ensureTable(*db_manager_)) << "a second start must find the columns there";
+
+    ASSERT_EQ(bulkEject(*db_manager_, {test_file1_}, "tester").successCount, 1);
+    EXPECT_FALSE(onlyOneIsFolded(*db_manager_, true, 24));
+    ageColumn(*db_manager_, "ejected_at", "-25 hours");
+    EXPECT_TRUE(onlyOneIsFolded(*db_manager_, true, 24));
+    const int id = EjectedFilesOps::foldStates(*db_manager_, true, 24)[0].file_id;
+    EXPECT_EQ(EjectedFilesOps::setFolded(*db_manager_, {id}, false), 1);
+    EXPECT_FALSE(onlyOneIsFolded(*db_manager_, true, 24));
+}
