@@ -176,7 +176,7 @@ One row per container; the agent keeps it current (rule 3).
 |---|---|---|---|---|
 | 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
 | 1 | `run/verify-built` | merged | #107 | Merged 2026-12-27 by the owner's interactive session, which has the screen. Every check in the row passed in the trial app on copies of real photographs; the checklist and what each showed are in #107. Five faults found and fixed, one commit each: the trial's export folder, VU not showing a dropped photo, a damaged catalogue database taking the server down, ⌘A in a text field selecting the strip, and `source.iso` and the other camera facts never reaching a condition. Not run: "Only if" on a branch. Rows 2, 3 and 6 are free to start. |
-| 2 | `eject-fold-manual` | in progress | | Started 2026-12-27 by the hourly session, in `../vurio-worktrees/eject-fold-manual`. |
+| 2 | `eject-fold-manual` | parked | #110 | Parked 2026-12-27, waiting for the owner's screen (as row 4): only the app check is left. Built and pushed: the server (two columns, `SetDayEjectFold`, `unfolded_ejected`), the fold control and unfold button in VU and the viewer. 921 unit tests pass (5 new), the app builds, 123 of its 124 tests pass (6 new; `printServerStatus` needs a server). The calls were run on a trial catalogue of copies of real photographs. Fixed on the way: the first eject from a location was listed as not ejected for five seconds. App check to do, from a session where `scripts/trial.sh locked` exits 0, with server and app rebuilt at the same commit: the steps are in #110; then merge, or fix what is seen. Worktree `../vurio-worktrees/eject-fold-manual` (server and app built). Rows 3 and 6 wait for this row. |
 | 3 | `audit-trail` | to do | | |
 | 4 | `strip-fill-width` | parked | #108 | Parked 2026-12-27, waiting for the owner's screen (as row 1): only the app check is left. No fault found in the code: the list was fixed on 2026-08-31 and 2026-09-19, after the report. Added: six tests that hold the rows to the list's width through a resize (all pass; three fail without the fix of 2026-09-19). App check to do, from a session where `scripts/trial.sh locked` exits 0: the trial window dragged wider and narrower on VU and on BINNED, the sidebar hidden and shown, screenshots; then merge, or fix what is seen. Worktree `../vurio-worktrees/strip-fill-width` (app built, server not built there: no server file changed). |
 | 5 | `offline-watcher` | merged | #106 | Merged 2026-12-27. Checked in the trial app: a disk image registered as a location, unmounted, mounted again under another name; the probe found 6 of 6, the prompt appeared, Relink moved the location. Fixed on the way: the app opened the event stream only when a picture had to wait. Not seen: a tile changing state when the drive goes (that path is the app's own, older, mount notification). |
@@ -675,7 +675,20 @@ One row per container; the agent keeps it current (rule 3).
   for the day of the photo in view. Nothing folds while a search is
   active. BINNED is unchanged.
 - **EJECT-FOLD-2 — fold and unfold a day's ejects by hand.** *Planned
-  2026-12-26, decisions taken by the owner, nothing built.* Follows
+  2026-12-26, decisions taken by the owner. Built 2026-12-27 (#110),
+  not run in the app: the session that built it could not use the
+  screen. The server's side was run on a trial catalogue of copies of
+  real photographs through its calls (eject, fold, a later eject beside
+  the tile, unfold, the delay at nothing, automatic folding off, a
+  search, a RAW file folded and restored, a restart). Open: the app
+  check (the fold control and the tile's unfold button in VU, the two
+  buttons in the viewer, the selection after a fold hides the photo in
+  view). Taken by the agent: only the photos whose state changes are
+  written, so an unfold restarts the delay of the photos it brings back
+  and of no other; with the delay at nothing an unfold folds again at
+  once, as decision (1) reads, and the app says so; the viewer counts
+  the photos a fold would take from its own strip, so one ejected a
+  moment ago counts.* Follows
   EJECT-FOLD-1.
   - **VU.** At the tail of a day's reel: where the day has ejected
     photos still shown on their own, a slim fold control (a tile's
