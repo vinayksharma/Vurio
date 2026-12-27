@@ -158,7 +158,7 @@ One row per container; the agent keeps it current (rule 3).
 | 4 | `strip-fill-width` | to do | | |
 | 5 | `offline-watcher` | to do | | |
 | 6 | `api-spec-services` | to do | | |
-| 7 | `pipe-fix-nested-lanes` | to do | | released 2026-12-26: steps 3 and 4 of PIPE-OPT-1 are on `main` |
+| 7 | `pipe-fix-nested-lanes` | parked | #103 | Built and pushed 2026-12-27: the fix, the optimisation, 909 unit tests. Waits for its app check (screen locked): a sky lane, a linear gradient split inside, Levels; solo, overlay and the thumbnail of the inner lane. |
 | 8 | `processing-pipe-optimization` | to do | | released 2026-12-26: steps 3 and 4 of PIPE-OPT-1 are on `main` |
 | 8a | `pipe-compile` | to do | | after 7 and 8 |
 | 9 | `auto-tune` | to do | | after 8a (it redefines the tools AUTO-1 tunes) |
@@ -303,7 +303,28 @@ One row per container; the agent keeps it current (rule 3).
      numbers from both floor machines.
 - **PIPE-FIX-1 — a split inside a lane works on its parent lane only.**
   *Added 2026-12-26; a bug fix and an optimisation of the processing
-  pipeline, not a feature.* A lane of a split inside a lane reaches no
+  pipeline, not a feature. Built 2026-12-27 on `pipe-fix-nested-lanes`
+  (#103), not yet seen in the app (the screen was locked).*
+  - *Found:* the final picture and the overlay tint were already held
+    to the parent lane. Solo of an inner lane showed the untouched
+    picture outside the parent instead of grey, and the inner lane's
+    thumbnail left everything outside the parent bright, as if the lane
+    reached there. Both are fixed: a lane's steps are rendered knowing
+    the product of the enclosing lanes' coverages
+    (`RenderOptions::parent_coverage`).
+  - *Optimisation, built:* a lane that reaches nothing is skipped; a
+    lane is merged only inside the box its effective coverage occupies,
+    and rendered only there when its steps are all point-wise. Three
+    small lanes at 2560: 18.6 ms a tick becomes 9.7 ms; other chains
+    unchanged. A lane with a split inside keeps its picture under its
+    parents' masks as well as its steps.
+  - *Open:* the box is found again on every tick (0.6 ms a lane at
+    2560; it could be kept with the mask); a lane with a spatial step
+    or a split inside still renders the whole frame; a detected inner
+    mask is still computed for the whole picture; whether the views are
+    what the owner saw has not been confirmed on screen.
+
+  *The entry as written:* A lane of a split inside a lane reaches no
   further than the lane that holds it. With a sky lane split again by a
   linear gradient and Levels in the gradient's lane, Levels changes the
   part of the gradient that lies on the sky and nothing else in the
