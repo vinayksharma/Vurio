@@ -7,6 +7,7 @@
 // plan and encodes. Thumbnails, the viewer's full-size render, every live
 // preview frame and (CHAIN-6) exports go through here.
 
+#include "adjustments/engine_epoch.hpp"
 #include "adjustments/frame.hpp"
 #include "adjustments/render_plan.hpp"
 #include <cstdint>
@@ -18,7 +19,27 @@ namespace MediaDedup::Adjustments
     namespace ChainEngine
     {
         // 8-bit BGR (as cv::imread/imdecode produce) → float frame.
-        Frame fromBgr8(const cv::Mat &bgr8);
+        // PIPE-COMPILE-1 §2: the frame is in linear light (`Linear`) unless
+        // the caller asks for the encoded values as they are.
+        Frame fromBgr8(const cv::Mat &bgr8, Frame::Domain domain = Frame::Domain::Linear);
+
+
+        // The sRGB transfer function E (linear to encoded) and its inverse
+        // L, extended to all reals as odd functions: E(-x) = -E(x). In
+        // place on a CV_32F picture of any channel count, on all cores.
+        // Within 1e-5 (encoded units) of the exact functions over
+        // -0.5..4 linear.
+        void toEncoded(cv::Mat &pixels);
+        void toLinear(cv::Mat &pixels);
+        // The exact functions, one value (tests, tables, small jobs).
+        double encodeValue(double linear);
+        double linearValue(double encoded);
+        // Tests only: with `false`, fromBgr8 hands over encoded values
+        // whatever it is asked for, which is the engine as it was before
+        // PIPE-COMPILE-1 (the reference the first steps are held to).
+        void setLinearInputForTests(bool linear);
+        // Converts the frame's pixels when it is in the other domain.
+        void ensure(Frame &frame, Frame::Domain domain);
         // Float frame → 8-bit BGR (rounded, clamped).
         cv::Mat toBgr8(const Frame &frame);
 

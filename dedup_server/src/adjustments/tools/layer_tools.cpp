@@ -491,6 +491,6 @@ namespace MediaDedup::Adjustments
         cv::Mat bgr8 = ChainEngine::toBgr8(io);
         cv::Mat out8;
         cv::fastNlMeansDenoisingColored(bgr8, out8, static_cast<float>(3 + 12 * lum), static_cast<float>(3 + 12 * col), 7, 21);
-        io.pixels = ChainEngine::fromBgr8(out8).pixels;
+        io.pixels = ChainEngine::fromBgr8(out8, Frame::Domain::Encoded).pixels;
     }
 }

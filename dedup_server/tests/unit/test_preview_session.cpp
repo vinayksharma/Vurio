@@ -849,6 +849,8 @@ namespace
         return r;
     }
 
+    // These tests are about which pixels a lane reaches, so their frames
+    // start as encoded values and are compared as such (PIPE-COMPILE-1).
     Frame renderNested(int levels, const RenderPlan::RenderOptions &options, const std::set<std::string> &viewed = {})
     {
         AdjustmentDocument doc;
@@ -856,7 +858,7 @@ namespace
         EXPECT_TRUE(AdjustmentDocument::parse(docText(nestedChain(levels)), doc, error)) << error;
         RenderPlan plan;
         EXPECT_TRUE(doc.compile(ToolRegistry::instance(), plan, error, viewed)) << error;
-        Frame f = ChainEngine::fromBgr8(rampBase());
+        Frame f = ChainEngine::fromBgr8(rampBase(), Frame::Domain::Encoded);
         f.resetAffine();
         plan.render(f, 0, nullptr, options);
         return f;
@@ -865,7 +867,7 @@ namespace
 
 TEST(NestedLanes, TheFinalPictureChangesOnlyInsideTheParentLane)
 {
-    Frame original = ChainEngine::fromBgr8(rampBase());
+    Frame original = ChainEngine::fromBgr8(rampBase(), Frame::Domain::Encoded);
     for (int levels : {2, 3})
     {
         Frame out = renderNested(levels, RenderPlan::RenderOptions());
@@ -879,7 +881,7 @@ TEST(NestedLanes, ThreeLevelsReachOnlyWhereEveryParentDoes)
 {
     // The middle lane is the top half: inside the ellipse but in the
     // bottom half nothing may change.
-    Frame original = ChainEngine::fromBgr8(rampBase());
+    Frame original = ChainEngine::fromBgr8(rampBase(), Frame::Domain::Encoded);
     Frame out = renderNested(3, RenderPlan::RenderOptions());
     cv::Mat diff;
     cv::absdiff(out.pixels, original.pixels, diff);
@@ -916,7 +918,7 @@ TEST(NestedLanes, OverlayOfAnInnerLaneTintsOnlyInsideItsParent)
 
 TEST(NestedLanes, TheThumbnailOfAnInnerLaneDimsWhatItsParentDoesNotCover)
 {
-    Frame original = ChainEngine::fromBgr8(rampBase());
+    Frame original = ChainEngine::fromBgr8(rampBase(), Frame::Domain::Encoded);
     RenderPlan::RenderOptions focus;
     focus.focus_lane_id = "innerln";
     Frame out = renderNested(2, focus, {"innerln"});
@@ -938,7 +940,7 @@ namespace
     Frame renderChain(const json &chain, bool regions)
     {
         RenderPlan plan = compile(chain);
-        Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
+        Frame f = ChainEngine::fromBgr8(rampBase(640, 480), Frame::Domain::Encoded);
         f.resetAffine();
         RenderPlan::RenderOptions o;
         o.lane_regions = regions;
@@ -967,7 +969,7 @@ TEST(NestedLanes, ALaneRenderedOnlyInItsBoxIsThePictureOfTheWholeFramePath)
         {"a split inside a lane", nestedChain(2)},
         {"three levels", nestedChain(3)},
     };
-    Frame original = ChainEngine::fromBgr8(rampBase(640, 480));
+    Frame original = ChainEngine::fromBgr8(rampBase(640, 480), Frame::Domain::Encoded);
     for (const auto &[name, chain] : cases)
     {
         Frame boxed = renderChain(chain, true), whole = renderChain(chain, false);
@@ -986,7 +988,7 @@ TEST(NestedLanes, ALaneThatReachesNothingIsSkipped)
     json outer = smallEllipse("outer2", json::array({{{"id", "zs"}, {"tool", "split"}, {"lanes", json::array({inner})}}}), 0.0);
     json chain = json::array({{{"id", "zo"}, {"tool", "split"}, {"lanes", json::array({outer})}}});
     RenderPlan plan = compile(chain);
-    Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
+    Frame f = ChainEngine::fromBgr8(rampBase(640, 480), Frame::Domain::Encoded);
     f.resetAffine();
     RenderPlan::RenderOptions o;
     o.timings = std::make_shared<RenderTimings>();
@@ -995,7 +997,7 @@ TEST(NestedLanes, ALaneThatReachesNothingIsSkipped)
     for (const auto &s : o.timings->stages)
         blurs += s.name == "blur" ? 1 : 0;
     EXPECT_EQ(blurs, 0) << "the lane's steps were rendered though it reaches nothing";
-    EXPECT_EQ(cv::norm(f.pixels, ChainEngine::fromBgr8(rampBase(640, 480)).pixels, cv::NORM_INF), 0.0);
+    EXPECT_EQ(cv::norm(f.pixels, ChainEngine::fromBgr8(rampBase(640, 480), Frame::Domain::Encoded).pixels, cv::NORM_INF), 0.0);
 }
 
 TEST(NestedLanes, MovingAParentsMaskRedoesTheLanesInsideIt)
@@ -1020,4 +1022,156 @@ TEST(NestedLanes, MovingAParentsMaskRedoesTheLanesInsideIt)
     ASSERT_TRUE(fresh.render(chain(0.70), 800, 100, expect, error)) << error;
     EXPECT_LE(maxDiff(decode(b), decode(expect)), 2.0);
     EXPECT_GT(maxDiff(decode(b), decode(a)), 20.0) << "the move must show";
+}
+
+// ---- PIPE-COMPILE-1, step 1: linear in and out, every tool still encoded
+
+TEST(LinearLight, TheTransferFunctionsAreExactOddAndInverse)
+{
+    cv::Mat x(1, 9001, CV_32FC1);
+    for (int i = 0; i <= 9000; ++i)
+        x.at<float>(0, i) = -0.5f + static_cast<float>(i) * 0.0005f; // -0.5 .. 4
+    cv::Mat e = x.clone();
+    ChainEngine::toEncoded(e);
+    double worst = 0;
+    for (int i = 0; i <= 9000; ++i)
+        worst = std::max(worst, std::fabs(e.at<float>(0, i) - ChainEngine::encodeValue(x.at<float>(0, i))));
+    EXPECT_LT(worst, 1e-5) << "E against the exact function, encoded units";
+    cv::Mat back = e.clone();
+    ChainEngine::toLinear(back);
+    cv::Mat back_e = back.clone(), x_e = x.clone();
+    ChainEngine::toEncoded(back_e);
+    ChainEngine::toEncoded(x_e);
+    EXPECT_LT(cv::norm(back_e, x_e, cv::NORM_INF), 2e-5) << "L(E(x)) against x, in encoded units";
+    // Odd, and defined far outside the tables and for a value that is not a number.
+    EXPECT_DOUBLE_EQ(ChainEngine::encodeValue(-0.25), -ChainEngine::encodeValue(0.25));
+    cv::Mat far(1, 4, CV_32FC1);
+    far.at<float>(0, 0) = 50.0f;
+    far.at<float>(0, 1) = -50.0f;
+    far.at<float>(0, 2) = std::numeric_limits<float>::quiet_NaN();
+    far.at<float>(0, 3) = 0.0f;
+    cv::Mat far_e = far.clone();
+    ChainEngine::toEncoded(far_e);
+    EXPECT_NEAR(far_e.at<float>(0, 0), ChainEngine::encodeValue(50.0), 1e-4);
+    EXPECT_NEAR(far_e.at<float>(0, 1), -ChainEngine::encodeValue(50.0), 1e-4);
+    EXPECT_EQ(far_e.at<float>(0, 2), 0.0f);
+    EXPECT_EQ(far_e.at<float>(0, 3), 0.0f);
+    // Known points.
+    EXPECT_NEAR(ChainEngine::linearValue(0.5), 0.21404, 1e-5);
+    EXPECT_NEAR(ChainEngine::encodeValue(0.18), 0.46135, 1e-5);
+}
+
+TEST(LinearLight, AnEightBitPictureComesBackAsItWentIn)
+{
+    cv::Mat all(16, 16, CV_8UC3);
+    for (int i = 0; i < 256; ++i)
+        all.at<cv::Vec3b>(i / 16, i % 16) = cv::Vec3b(static_cast<uchar>(i), static_cast<uchar>(255 - i), static_cast<uchar>((i * 7) % 256));
+    Frame f = ChainEngine::fromBgr8(all);
+    EXPECT_EQ(f.domain, Frame::Domain::Linear);
+    EXPECT_NEAR(f.pixels.at<cv::Vec3f>(8, 0)[0], ChainEngine::linearValue(128 / 255.0), 1e-6);
+    EXPECT_EQ(cv::norm(ChainEngine::toBgr8(f), all, cv::NORM_INF), 0.0);
+    // Sixteen bits too, within half a level of eight.
+    cv::Mat wide;
+    all.convertTo(wide, CV_16UC3, 257.0);
+    EXPECT_EQ(cv::norm(ChainEngine::toBgr8(ChainEngine::fromBgr8(wide)), all, cv::NORM_INF), 0.0);
+}
+
+namespace
+{
+    // Chains that between them use every tool, a blend, strengths, a
+    // geometry step and a two-level split with pixel-reading masks.
+    std::vector<std::pair<std::string, json>> stepOneChains()
+    {
+        auto lane = [](const char *id, const char *source, json params, json steps, const char *blend, double strength) {
+            return json{{"id", id}, {"name", id},
+                        {"mask", {{"components", json::array({{{"source", source}, {"params", std::move(params)}}})}, {"feather", 0.01}}},
+                        {"steps", std::move(steps)}, {"merge", {{"blend", blend}, {"strength", strength}}}};
+        };
+        json blended = tool("c9", "exposure", {{"ev", 0.7}});
+        blended["blend"] = "soft_light";
+        blended["strength"] = 0.6;
+        json colour = json::array({tool("c1", "exposure", {{"ev", 0.6}}), tool("c2", "white_balance", {{"temperature", 0.3}, {"tint", -0.1}}),
+                                   tool("c3", "bright_contrast", {{"brightness", 0.05}, {"contrast", 0.3}}),
+                                   tool("c4", "saturation", {{"amount", 0.35}}), tool("c5", "hue", {{"degrees", 25}}),
+                                   tool("c6", "gamma", {{"gamma", 1.3}}),
+                                   tool("c7", "levels", {{"in_black", 0.05}, {"in_white", 0.9}, {"gamma", 1.2}}),
+                                   tool("c8", "color_filter", {{"density", 0.3}}), blended});
+        json detail = json::array({tool("d1", "sharpen", {{"amount", 0.9}}), tool("d2", "clarity", {{"amount", 0.5}}),
+                                   tool("d3", "blur", {{"radius", 0.004}}), tool("d4", "vignette", {{"amount", -0.5}}),
+                                   tool("d5", "grain", {{"amount", 0.3}}), tool("d6", "dehaze", {{"amount", 0.4}})});
+        json mono = json::array({tool("m1", "exposure", {{"ev", -0.4}}), tool("m2", "monochrome", {{"preset", "red_filter"}, {"tint_amount", 0.2}})});
+        json geometry = json::array({tool("g1", "exposure", {{"ev", 0.3}}), crop(0.1, 0.1, 0.7, 0.8), tool("g2", "saturation", {{"amount", -0.3}})});
+        json inner = json::array({{{"id", "is"}, {"tool", "split"}, {"lanes", json::array({
+            lane("in1", "linear", {{"x0", 0.0}, {"y0", 0.0}, {"x1", 0.0}, {"y1", 1.0}}, json::array({tool("i1", "exposure", {{"ev", 0.8}})}), "normal", 1.0)})}}});
+        json split = json::array({tool("s0", "exposure", {{"ev", 0.2}}),
+                                  {{"id", "os"}, {"tool", "split"}, {"lanes", json::array({
+                                      lane("o1", "luminance", {{"low", 0.5}, {"high", 1.0}, {"softness", 0.1}}, inner, "normal", 0.8),
+                                      lane("o2", "radial", {{"cx", 0.3}, {"cy", 0.6}, {"rx", 0.25}, {"ry", 0.3}},
+                                           json::array({tool("o3", "saturation", {{"amount", 0.5}}), tool("o4", "sharpen", {{"amount", 0.6}})}), "screen", 0.7)})}},
+                                  tool("s9", "gamma", {{"gamma", 0.9}})});
+        return {{"no step", json::array()}, {"colour", colour}, {"detail", detail}, {"mono", mono}, {"geometry", geometry}, {"split", split}};
+    }
+
+    // The preview a session makes of a chain, as 8-bit pixels.
+    cv::Mat previewOf(const cv::Mat &bgr8, const json &chain, int side, bool linear_input)
+    {
+        ChainEngine::setLinearInputForTests(linear_input);
+        PreviewSession session("/x/step1.jpg", bgr8, Size{static_cast<double>(bgr8.cols), static_cast<double>(bgr8.rows)}, 512ull * 1024 * 1024);
+        PreviewResult out, again;
+        std::string error;
+        RenderPlan plan = compile(chain);
+        EXPECT_TRUE(session.render(plan, side, 100, out, error, RenderPlan::RenderOptions(), true)) << error;
+        // And once more from the session's caches: the same picture.
+        EXPECT_TRUE(session.render(plan, side, 100, again, error, RenderPlan::RenderOptions(), true)) << error;
+        ChainEngine::setLinearInputForTests(true);
+        EXPECT_EQ(cv::norm(out.bgrx8, again.bgrx8, cv::NORM_INF), 0.0) << "a cached render differs from a fresh one";
+        return out.bgrx8;
+    }
+}
+
+TEST(LinearLight, LinearInputDoesNotChangeAnyPictureYet)
+{
+    // Step 1 of PIPE-COMPILE-1: frames enter linear and are encoded at the
+    // first node, so every render must match the engine as it was (encoded
+    // from the start) within 1 of an 8-bit level.
+    for (const auto &[name, chain] : stepOneChains())
+        for (int side : {640, 400})
+        {
+            cv::Mat now = previewOf(rampBase(640, 480), chain, side, true);
+            cv::Mat before = previewOf(rampBase(640, 480), chain, side, false);
+            ASSERT_EQ(now.size(), before.size()) << name;
+            EXPECT_LE(cv::norm(now, before, cv::NORM_INF), 1.0) << name << " at " << side;
+        }
+}
+
+TEST(LinearLight, DISABLED_LinearInputDoesNotChangeRealPhotographs)
+{
+    // The same on the owner's photographs (read only): VURIO_BENCH_DIR.
+    const char *dir = std::getenv("VURIO_BENCH_DIR");
+    if (!dir)
+        GTEST_SKIP() << "VURIO_BENCH_DIR is not set";
+    std::vector<std::filesystem::path> files;
+    for (const auto &entry : std::filesystem::directory_iterator(dir))
+        if (entry.path().extension() == ".jpg" || entry.path().extension() == ".JPG")
+            files.push_back(entry.path());
+    std::sort(files.begin(), files.end());
+    const size_t cap = std::getenv("VURIO_BENCH_PHOTOS") ? static_cast<size_t>(std::atoi(std::getenv("VURIO_BENCH_PHOTOS"))) : 12;
+    const size_t stride = std::max<size_t>(1, files.size() / std::max<size_t>(1, cap));
+    double worst = 0;
+    int renders = 0;
+    for (size_t i = 0; i < files.size(); i += stride)
+    {
+        cv::Mat img = cv::imread(files[i].string(), cv::IMREAD_COLOR);
+        if (img.empty())
+            continue;
+        for (const auto &[name, chain] : stepOneChains())
+        {
+            cv::Mat now = previewOf(img, chain, 1280, true), before = previewOf(img, chain, 1280, false);
+            const double d = cv::norm(now, before, cv::NORM_INF);
+            worst = std::max(worst, d);
+            ++renders;
+            EXPECT_LE(d, 1.0) << files[i].filename().string() << ", " << name;
+        }
+    }
+    std::printf("LinearLight: %d renders of real photographs, largest difference %.0f of an 8-bit level\n", renders, worst);
 }

@@ -46,7 +46,8 @@ namespace
     // they do not move what these tests measure).
     cv::Mat rendered(const cv::Mat &picture, const nlohmann::json &chain)
     {
-        Frame frame = ChainEngine::fromBgr8(picture);
+        // Tools are applied one by one here, on the encoded values they take.
+        Frame frame = ChainEngine::fromBgr8(picture, Frame::Domain::Encoded);
         for (const auto &n : chain)
         {
             const std::string id = n.value("tool", "");

@@ -1092,6 +1092,9 @@ namespace MediaDedup::Adjustments
                 StageTimer timer(timings.get(), "fit");
                 ChainEngine::fitFrame(frame, request.max_side);
             }
+            // PIPE-COMPILE-1 §4: the finishing models and the encoders take
+            // encoded values (a chain with no step leaves the frame linear).
+            ChainEngine::ensure(frame, Frame::Domain::Encoded);
             std::string ai_error;
             if (request.denoise > 0)
             {

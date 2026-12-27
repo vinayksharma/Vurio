@@ -1,3 +1,4 @@
+#include "adjustments/engine_epoch.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/drivers.hpp"
 #include "adjustments/conditions.hpp"
@@ -467,13 +468,20 @@ namespace MediaDedup::Adjustments
     {
         if (isIdentity(ToolRegistry::instance()))
             return 0;
-        uint32_t h = fnv1a32(canonicalChain());
+        // PIPE-COMPILE-1 §6: the engine's epoch is part of the revision, so
+        // a change of what a chain does to pixels makes every stored
+        // render of every saved edit stale.
+        uint32_t h = fnv1a32("epoch" + std::to_string(ChainEngine::kEngineEpoch) + "|" + canonicalChain());
         int rev = static_cast<int>(h & 0x7fffffffu);
         return rev == 0 ? 1 : rev;
     }
 
     namespace
     {
+        // PIPE-COMPILE-1 §6: every key a render is kept under starts with
+        // the engine's epoch.
+        const std::string kEpochTag = "e" + std::to_string(ChainEngine::kEngineEpoch) + ":";
+
         bool compileChain(const nlohmann::json &chain, const ToolRegistry &registry, RenderPlan &out,
                           std::string &error, bool top_level, const std::set<std::string> &keep_lanes);
 
@@ -510,8 +518,8 @@ namespace MediaDedup::Adjustments
                 // written (a detected source is found by the file, which
                 // the cache's scope already names), and the steps in the
                 // canonical form the node hashes use.
-                l.mask_hash = std::to_string(AdjustmentDocument::fnv1a32(lane.value("mask", nlohmann::json()).dump()));
-                l.steps_hash = std::to_string(AdjustmentDocument::fnv1a32(
+                l.mask_hash = kEpochTag + std::to_string(AdjustmentDocument::fnv1a32(lane.value("mask", nlohmann::json()).dump()));
+                l.steps_hash = kEpochTag + std::to_string(AdjustmentDocument::fnv1a32(
                     canonicalChainArray(lane.value("steps", nlohmann::json::array())).dump()));
                 // A lane with nothing to do and a plain merge changes no
                 // pixel; one with a non-normal merge still blends the fork
@@ -549,7 +557,7 @@ namespace MediaDedup::Adjustments
                     n.id = id;
                     if (!compileSplit(node, registry, n, error, keep_lanes))
                         return false;
-                    n.prefix_hash = std::to_string(AdjustmentDocument::fnv1a32(canonical_prefix.dump()));
+                    n.prefix_hash = kEpochTag + std::to_string(AdjustmentDocument::fnv1a32(canonical_prefix.dump()));
                     n.doc_index = i;
                     if (!n.lanes.empty())
                         plan.add(std::move(n));
@@ -575,7 +583,7 @@ namespace MediaDedup::Adjustments
                     n.blend = node["blend"].get<std::string>();
                 if (node.contains("strength"))
                     n.strength = node["strength"].get<double>();
-                n.prefix_hash = std::to_string(AdjustmentDocument::fnv1a32(canonical_prefix.dump()));
+                n.prefix_hash = kEpochTag + std::to_string(AdjustmentDocument::fnv1a32(canonical_prefix.dump()));
                 n.doc_index = i;
                 plan.add(std::move(n));
             }

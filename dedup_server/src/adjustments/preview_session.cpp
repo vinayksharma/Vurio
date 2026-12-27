@@ -136,6 +136,7 @@ namespace MediaDedup::Adjustments
         Cached c;
         c.frame.pixels = share ? frame.pixels : frame.pixels.clone();
         c.frame.base_to_canvas = frame.base_to_canvas;
+        c.frame.domain = frame.domain;
         c.lru = lru_.begin();
         cache_bytes_ += bytes;
         cache_.emplace(key, std::move(c));
@@ -175,10 +176,12 @@ namespace MediaDedup::Adjustments
             if (const Frame *hit = get(base_key))
             {
                 scaled.pixels = hit->pixels;
+                scaled.domain = hit->domain;
             }
             else
             {
                 scaled.pixels = base_.pixels;
+                scaled.domain = base_.domain;
                 scaled.base_to_canvas = base_.base_to_canvas;
                 ChainEngine::scaleFrame(scaled, scale);
                 if (scaled.pixels.data == base_.pixels.data)
@@ -209,6 +212,7 @@ namespace MediaDedup::Adjustments
                 // nodes still to run change it in place and need a copy.
                 frame.pixels = i == nodes.size() ? hit->pixels : hit->pixels.clone();
                 frame.base_to_canvas = hit->base_to_canvas;
+                frame.domain = hit->domain;
                 start = i;
                 last_cache_hits_ = static_cast<int>(i);
                 break;
@@ -218,6 +222,7 @@ namespace MediaDedup::Adjustments
         {
             frame.pixels = scaled.pixels.clone();
             frame.base_to_canvas = scaled.base_to_canvas;
+            frame.domain = scaled.domain;
         }
         timings->add("resume@" + std::to_string(start) + "/" + std::to_string(nodes.size()),
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - resume_from).count());
@@ -349,6 +354,7 @@ namespace MediaDedup::Adjustments
         double scale = ChainEngine::workingScale(plan, base_.size(), max_side);
         Frame frame;
         frame.pixels = base_.pixels;
+        frame.domain = base_.domain;
         frame.base_to_canvas = base_.base_to_canvas;
         ChainEngine::scaleFrame(frame, scale);
         if (frame.pixels.data == base_.pixels.data)
@@ -379,7 +385,13 @@ namespace MediaDedup::Adjustments
         int radius = std::max(2, static_cast<int>(std::lround(frame.pixelScale() * 0.005)));
         cv::Rect patch(cx - radius, cy - radius, 2 * radius + 1, 2 * radius + 1);
         patch &= cv::Rect(0, 0, frame.width(), frame.height());
-        cv::Scalar mean = cv::mean(frame.pixels(patch));
+        // PIPE-COMPILE-1 §4: a pick is an encoded colour. The patch is
+        // copied, so a picture shared with the cache is left as it is.
+        Frame picked;
+        picked.pixels = frame.pixels(patch).clone();
+        picked.domain = frame.domain;
+        ChainEngine::ensure(picked, Frame::Domain::Encoded);
+        cv::Scalar mean = cv::mean(picked.pixels);
         out.b = mean[0];
         out.g = mean[1];
         out.r = mean[2];

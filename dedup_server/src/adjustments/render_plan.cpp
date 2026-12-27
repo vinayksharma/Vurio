@@ -1,4 +1,5 @@
 #include "adjustments/render_plan.hpp"
+#include "adjustments/chain_engine.hpp"
 #include <opencv2/core/utility.hpp>
 #include <cstdio>
 #include "adjustments/blend.hpp"
@@ -552,6 +553,12 @@ namespace MediaDedup::Adjustments
 
     void RenderPlan::render(Frame &frame, size_t first, const Observer &observer, const RenderOptions &options) const
     {
+        // PIPE-COMPILE-1, step 1: every node works on encoded values for
+        // now, so the frame is encoded once, here, when there is a node to
+        // run. (The frame handed to render is the caller's own copy: nodes
+        // have always written in place.)
+        if (first < nodes_.size() && !frame.empty())
+            ChainEngine::ensure(frame, Frame::Domain::Encoded);
         for (size_t i = first; i < nodes_.size(); ++i)
         {
             if (frame.empty())

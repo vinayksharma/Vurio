@@ -1,4 +1,5 @@
 #include "adjustments/chain_engine.hpp"
+#include <atomic>
 #include <Poco/Logger.h>
 #include <algorithm>
 #include <cmath>
@@ -14,9 +15,142 @@ namespace MediaDedup::Adjustments::ChainEngine
         Poco::Logger &log() { return Poco::Logger::get("ChainEngine"); }
     }
 
-    Frame fromBgr8(const cv::Mat &bgr8)
+    // ---- PIPE-COMPILE-1 §2: the transfer functions
+
+    double encodeValue(double x)
     {
+        const double a = std::fabs(x);
+        const double e = a <= 0.0031308 ? 12.92 * a : 1.055 * std::pow(a, 1.0 / 2.4) - 0.055;
+        return x < 0 ? -e : e;
+    }
+
+    double linearValue(double v)
+    {
+        const double a = std::fabs(v);
+        const double l = a <= 0.04045 ? a / 12.92 : std::pow((a + 0.055) / 1.055, 2.4);
+        return v < 0 ? -l : l;
+    }
+
+    namespace
+    {
+        // E is read from a table over t = sqrt(x): in t the curve has no
+        // steep start, so 8193 samples over x in 0..4 are within 2e-7.
+        // L is smooth and read over v in 0..2.5 directly. Outside the
+        // tables the exact function is used.
+        constexpr int kTable = 8192;
+        constexpr float kEncodeMaxT = 2.0f;  // x up to 4
+        constexpr float kLinearMaxV = 2.5f;
+
+        struct Tables
+        {
+            std::vector<float> encode, linear;
+            Tables() : encode(kTable + 2), linear(kTable + 2)
+            {
+                for (int i = 0; i <= kTable + 1; ++i)
+                {
+                    const double t = static_cast<double>(i) * kEncodeMaxT / kTable;
+                    encode[static_cast<size_t>(i)] = static_cast<float>(encodeValue(t * t));
+                    const double v = static_cast<double>(i) * kLinearMaxV / kTable;
+                    linear[static_cast<size_t>(i)] = static_cast<float>(linearValue(v));
+                }
+            }
+        };
+        const Tables &tables()
+        {
+            static const Tables t;
+            return t;
+        }
+
+        template <typename Fn>
+        void eachRow(cv::Mat &pixels, Fn fn)
+        {
+            if (pixels.empty())
+                return;
+            CV_Assert(pixels.depth() == CV_32F);
+            const int width = pixels.cols * pixels.channels();
+            cv::parallel_for_(cv::Range(0, pixels.rows), [&](const cv::Range &range) {
+                for (int y = range.start; y < range.end; ++y)
+                    fn(pixels.ptr<float>(y), width);
+            });
+        }
+    }
+
+    void toEncoded(cv::Mat &pixels)
+    {
+        const float *table = tables().encode.data();
+        const float scale = kTable / kEncodeMaxT;
+        eachRow(pixels, [=](float *p, int n) {
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = p[i];
+                const float a = std::fabs(x);
+                float e;
+                if (a < 4.0f)
+                {
+                    const float pos = std::sqrt(a) * scale;
+                    const int k = static_cast<int>(pos);
+                    e = table[k] + (table[k + 1] - table[k]) * (pos - static_cast<float>(k));
+                }
+                else if (a == a) // not NaN
+                    e = static_cast<float>(encodeValue(a));
+                else
+                    e = 0.0f;
+                p[i] = x < 0 ? -e : e;
+            }
+        });
+    }
+
+    void toLinear(cv::Mat &pixels)
+    {
+        const float *table = tables().linear.data();
+        const float scale = kTable / kLinearMaxV;
+        eachRow(pixels, [=](float *p, int n) {
+            for (int i = 0; i < n; ++i)
+            {
+                const float v = p[i];
+                const float a = std::fabs(v);
+                float l;
+                if (a < kLinearMaxV)
+                {
+                    const float pos = a * scale;
+                    const int k = static_cast<int>(pos);
+                    l = table[k] + (table[k + 1] - table[k]) * (pos - static_cast<float>(k));
+                }
+                else if (a == a)
+                    l = static_cast<float>(linearValue(a));
+                else
+                    l = 0.0f;
+                p[i] = v < 0 ? -l : l;
+            }
+        });
+    }
+
+    void ensure(Frame &frame, Frame::Domain domain)
+    {
+        if (frame.domain == domain)
+            return;
+        if (!frame.pixels.empty())
+        {
+            if (domain == Frame::Domain::Encoded)
+                toEncoded(frame.pixels);
+            else
+                toLinear(frame.pixels);
+        }
+        frame.domain = domain;
+    }
+
+    namespace
+    {
+        std::atomic<bool> g_linear_input{true};
+    }
+    void setLinearInputForTests(bool linear) { g_linear_input = linear; }
+
+    Frame fromBgr8(const cv::Mat &bgr8, Frame::Domain domain)
+    {
+        if (!g_linear_input)
+            domain = Frame::Domain::Encoded;
         Frame f;
+        f.domain = domain;
         if (bgr8.empty())
             return f;
         cv::Mat src = bgr8;
@@ -25,7 +159,22 @@ namespace MediaDedup::Adjustments::ChainEngine
         else if (src.channels() == 4)
             cv::cvtColor(src, src, cv::COLOR_BGRA2BGR);
         if (src.depth() == CV_16U)
+        {
             src.convertTo(f.pixels, CV_32FC3, 1.0 / 65535.0);
+            if (domain == Frame::Domain::Linear)
+                toLinear(f.pixels);
+        }
+        else if (domain == Frame::Domain::Linear)
+        {
+            // Eight bits: each of the 256 values has one exact linear value.
+            static const cv::Mat lut = [] {
+                cv::Mat t(1, 256, CV_32F);
+                for (int i = 0; i < 256; ++i)
+                    t.at<float>(0, i) = static_cast<float>(linearValue(i / 255.0));
+                return t;
+            }();
+            cv::LUT(src, lut, f.pixels);
+        }
         else
             src.convertTo(f.pixels, CV_32FC3, 1.0 / 255.0);
         f.resetAffine();
@@ -37,7 +186,17 @@ namespace MediaDedup::Adjustments::ChainEngine
         cv::Mat out;
         if (frame.empty())
             return out;
-        frame.pixels.convertTo(out, CV_8UC3, 255.0); // rounds and saturates
+        // PIPE-COMPILE-1 §2, out: clip, encode, round to nearest. The
+        // conversion saturates, which is the one clip; an odd E keeps a
+        // value below black below it.
+        if (frame.domain == Frame::Domain::Linear)
+        {
+            cv::Mat encoded = frame.pixels.clone();
+            toEncoded(encoded);
+            encoded.convertTo(out, CV_8UC3, 255.0);
+        }
+        else
+            frame.pixels.convertTo(out, CV_8UC3, 255.0); // rounds and saturates
         return out;
     }
 
@@ -98,8 +257,19 @@ namespace MediaDedup::Adjustments::ChainEngine
         int nh = std::max(1, static_cast<int>(std::lround(frame.height() * scale)));
         if (nw == frame.width() && nh == frame.height())
             return;
+        // PIPE-COMPILE-1, step 1: resampled on encoded values, as before
+        // (§4 moves resampling to linear light in step 4). The frame's
+        // pixels may be shared with a cache, so they are never converted
+        // where they lie.
+        cv::Mat source = frame.pixels;
+        if (frame.domain == Frame::Domain::Linear)
+        {
+            source = frame.pixels.clone();
+            toEncoded(source);
+            frame.domain = Frame::Domain::Encoded;
+        }
         cv::Mat out;
-        cv::resize(frame.pixels, out, cv::Size(nw, nh), 0, 0, scale < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR);
+        cv::resize(source, out, cv::Size(nw, nh), 0, 0, scale < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR);
         double sx = static_cast<double>(nw) / frame.width(), sy = static_cast<double>(nh) / frame.height();
         frame.pixels = out;
         frame.composeAffine(cv::Matx23d(sx, 0, 0, 0, sy, 0));

@@ -234,7 +234,9 @@ namespace MediaDedup::Adjustments
         nlohmann::json chain = nlohmann::json::array();
         if (picture_bgr8.empty())
             return chain;
-        Frame frame = ChainEngine::fromBgr8(picture_bgr8);
+        // The measurements and the trial applications below read encoded
+        // values (PIPE-COMPILE-1 §4: what reads the source does not change).
+        Frame frame = ChainEngine::fromBgr8(picture_bgr8, Frame::Domain::Encoded);
         ChainEngine::fitFrame(frame, kMeasureSide);
 
         whiteBalance(chain, frame);
