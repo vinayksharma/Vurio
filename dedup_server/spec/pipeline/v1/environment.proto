@@ -46,6 +46,11 @@ message Scene {
   optional double shadows = 5;       // 0 none crushed to black, 1 five percent or more crushed
   optional double contrast = 6;      // 0 flat, 1 the tones span black to white
   optional double colourfulness = 7; // 0 grey, 1 vivid colour throughout
+  // How sharp the sharpest part of the picture is: 1 edges one pixel wide
+  // or less (at 2048 pixels on the long side), 0 edges four pixels wide or
+  // more. Above about 0.7 the picture is sharp, under 0.5 soft. Absent for
+  // a picture with no edges to measure (a black frame).
+  optional double sharpness = 8;
 }
 
 // What is in the picture.
@@ -53,4 +58,13 @@ message Content {
   // How many faces the library's face scan found. Absent until the
   // photograph has been scanned; 0 means scanned and none found.
   optional double faces = 1;
+  // How much of the picture is sky, people, or the subject (what stands
+  // out from its background): 0 none of it, 1 all of it. 0 means looked
+  // for and not found. Absent where the detector that finds it is not
+  // installed or could not read the picture; `subject` is absent on a
+  // platform with no subject detector. Costly: each is measured only for
+  // a pipeline whose conditions read it.
+  optional double sky = 2;
+  optional double people = 3;
+  optional double subject = 4;
 }

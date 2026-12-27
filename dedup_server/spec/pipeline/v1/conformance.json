@@ -96,6 +96,18 @@
     {"name": "has() on a parameter", "when": "has(params.tone) && params.tone > 0.0",
      "bindings": {"params": {"tone": 0.5}}, "expect": true},
     {"name": "a parameter is not text", "when": "params.warmth == 'warm'", "expect": "rejected"},
-    {"name": "a parameter alone is not an answer", "when": "params.warmth", "expect": "rejected"}
+    {"name": "a parameter alone is not an answer", "when": "params.warmth", "expect": "rejected"},
+    {"name": "a sharp picture", "when": "scene.sharpness > 0.7", "bindings": {"scene": {"sharpness": 0.93}}, "expect": true},
+    {"name": "a soft picture", "when": "has(scene.sharpness) && scene.sharpness < 0.5", "bindings": {"scene": {"sharpness": 0.31}}, "expect": true},
+    {"name": "no edges to measure", "when": "has(scene.sharpness)", "bindings": {"scene": {"brightness": 0.02}}, "expect": false},
+    {"name": "an absent sharpness reads as zero", "when": "scene.sharpness < 0.5", "bindings": {"scene": {}}, "expect": true},
+    {"name": "has sky", "when": "content.sky > 0.02", "bindings": {"content": {"sky": 0.28}}, "expect": true},
+    {"name": "looked for sky, none", "when": "has(content.sky) && content.sky == 0.0", "bindings": {"content": {"sky": 0}}, "expect": true},
+    {"name": "no sky detector", "when": "has(content.sky)", "bindings": {"content": {"faces": 1}}, "expect": false},
+    {"name": "has people", "when": "content.people > 0.02 || content.faces >= 1", "bindings": {"content": {"people": 0.12}}, "expect": true},
+    {"name": "a subject that fills a third", "when": "content.subject >= 0.3 && content.subject <= 1.0", "bindings": {"content": {"subject": 0.36}}, "expect": true},
+    {"name": "sky and no people", "when": "content.sky > 0.1 && !(content.people > 0.02)", "bindings": {"content": {"sky": 0.4, "people": 0}}, "expect": true},
+    {"name": "a share is not text", "when": "content.sky == 'blue'", "expect": "rejected"},
+    {"name": "sharpness alone is not an answer", "when": "scene.sharpness", "expect": "rejected"}
   ]
 }

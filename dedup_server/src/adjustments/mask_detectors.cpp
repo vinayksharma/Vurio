@@ -638,6 +638,27 @@ namespace MediaDedup::Adjustments::MaskDetectors
         return true;
     }
 
+    bool platformSubject(const cv::Mat &base_bgr8, cv::Mat &out)
+    {
+        SubjectBackend backend;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            backend = subjectSlot();
+        }
+        if (!backend || base_bgr8.empty())
+            return false;
+        cv::Mat platform;
+        if (backend(base_bgr8, platform) && !platform.empty())
+        {
+            if (platform.size() != base_bgr8.size())
+                cv::resize(platform, platform, base_bgr8.size(), 0, 0, cv::INTER_LINEAR);
+            out = platform;
+        }
+        else
+            out = cv::Mat(base_bgr8.rows, base_bgr8.cols, CV_32FC1, cv::Scalar(0.0f));
+        return true;
+    }
+
     void faces(const std::vector<FaceBox> &boxes, const std::vector<int> &person_ids, double grow,
                int width, int height, cv::Mat &out)
     {

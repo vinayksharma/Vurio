@@ -147,7 +147,9 @@ public:
         using namespace MediaDedup::Adjustments;
         const auto& engine = ConditionEngine::instance();
         const bool has_file = !request->file_path().empty();
-        nlohmann::json values = has_file ? Conditions::bindingsFor(request->file_path()) : nlohmann::json::object();
+        // CAP-1a: the editor shows every value of the photograph in view,
+        // the costly ones too (measured once, then remembered).
+        nlohmann::json values = has_file ? Conditions::valuesFor(request->file_path()) : nlohmann::json::object();
         // CAP-1b: what `params.<id>` reads, from the caller (the knobs of
         // the recipe the condition belongs to).
         {

@@ -54,7 +54,24 @@ namespace MediaDedup::Adjustments::Conditions
     using SourceLookup = std::function<nlohmann::json(const std::string &file_path)>;
     void configure(SourceLookup lookup);
     nlohmann::json bindings(const SceneSignals &signals, const nlohmann::json &source_facts = nlohmann::json::object());
+    // CAP-1a: some values cost a large decode or a detector run
+    // (PictureFacts::paths(): scene.sharpness, content.sky, content.people,
+    // content.subject), so a photograph is measured for them only when a
+    // condition reads them.
+    //
+    // `bindingsFor` is what `resolve`, `answer` and `answerParameters`
+    // take: the cheap values, and under kFile the photograph, from which
+    // those functions measure the costly values the chain's conditions
+    // read. It is not for the engine (kFile is not a variable; the engine
+    // refuses it).
+    //
+    // `valuesFor` is for the engine: the cheap values and the costly ones
+    // named (all of them by default: the condition editor shows every
+    // value of the photograph in view).
+    constexpr const char *kFile = "_file";
     nlohmann::json bindingsFor(const std::string &file_path);
+    nlohmann::json valuesFor(const std::string &file_path);
+    nlohmann::json valuesFor(const std::string &file_path, const std::vector<std::string> &costly);
 
     // In `resolve`, `answer` and `answerParameters` a condition's `params`
     // are the knobs of the applied recipe its step belongs to (the

@@ -3,6 +3,8 @@
 #include "database/faces_ops.hpp"
 #include "adjustments/scene_signals.hpp"
 #include "adjustments/conditions.hpp"
+#include "adjustments/picture_facts.hpp"
+#include "adjustments/mask_detectors.hpp"
 #include "adjustments/mask_service.hpp"
 #include "adjustments/export_models.hpp"
 #include "adjustments/export_renderer.hpp"
@@ -314,6 +316,50 @@ void GrpcServerCore::start(const std::string& instance_dir,
                 return !(cached && std::filesystem::exists(cached->cached_path));
             });
 
+        // CAP-1a (docs/todo_pipeline_spec.md §4.1): the condition values
+        // that are measured only when a condition reads them. The same base
+        // loader and the same stand-in rule as the signals. A detector that
+        // is not installed gives no value (the condition's has() is false).
+        {
+            using MediaDedup::Adjustments::FactService;
+            using MediaDedup::Adjustments::PictureFacts;
+            namespace Detectors = MediaDedup::Adjustments::MaskDetectors;
+            std::map<std::string, FactService::Source> sources;
+            sources[PictureFacts::kSharpness] = {PictureFacts::kSharpnessSide,
+                                                 [](const cv::Mat& base) { return PictureFacts::sharpness(base); }};
+            // The prompt model's own response (a sigmoid, not stretched to
+            // its peak as a mask is), so a picture with none reads as 0.
+            sources[PictureFacts::kSky] = {PictureFacts::kContentSide, [](const cv::Mat& base) -> std::optional<double> {
+                                               cv::Mat coverage;
+                                               if (!Detectors::prompt(base, PictureFacts::kSkyPrompt, coverage)) return std::nullopt;
+                                               return PictureFacts::share(coverage, PictureFacts::kSkyCoverage);
+                                           }};
+            // Not the people mask's model: it marks whatever stands in
+            // front, an animal as readily as a person.
+            sources[PictureFacts::kPeople] = {PictureFacts::kContentSide, [](const cv::Mat& base) -> std::optional<double> {
+                                                  cv::Mat coverage;
+                                                  if (!Detectors::prompt(base, PictureFacts::kPeoplePrompt, coverage)) return std::nullopt;
+                                                  return PictureFacts::share(coverage, PictureFacts::kPeopleCoverage);
+                                              }};
+            // The platform's subject detector alone: it can say "none".
+            sources[PictureFacts::kSubject] = {PictureFacts::kContentSide, [](const cv::Mat& base) -> std::optional<double> {
+                                                   cv::Mat coverage;
+                                                   if (!Detectors::platformSubject(base, coverage)) return std::nullopt;
+                                                   return PictureFacts::share(coverage, PictureFacts::kSubjectCoverage);
+                                               }};
+            FactService::instance().configure(
+                [](const std::string& file_path, int max_side, MediaDedup::Adjustments::Size& base_full) {
+                    return MediaDedup::Adjustments::PreviewSessionManager::instance().loadBase(file_path, max_side, base_full);
+                },
+                std::move(sources),
+                [cfg, db_shared](const std::string& file_path) {
+                    if (!TranscodingPipeline::NeedsQhdPreviewCache(file_path, cfg)) return false;
+                    if (!db_shared) return true;
+                    auto cached = MediaDedup::PreviewCacheOps::getPreview(*db_shared, file_path);
+                    return !(cached && std::filesystem::exists(cached->cached_path));
+                });
+        }
+
         // CHAIN-6 (docs §8): export. Native-resolution base through the
         // existing decode paths; an "export" event closes every attempt.
         {
@@ -435,6 +481,7 @@ void GrpcServerCore::stop() {
         MediaDedup::Adjustments::Exporter::instance().reset(); // CHAIN-6
         MediaDedup::Adjustments::SignalService::instance().reset(); // LOOK-4: lets go of the database
         MediaDedup::Adjustments::Conditions::configure(nullptr);    // SPEC-1: likewise
+        MediaDedup::Adjustments::FactService::instance().reset();   // CAP-1a: likewise
         Poco::Logger::get("GrpcServerCore").information("gRPC Server stopped.");
     }
     if (!instance_dir_.empty()) {

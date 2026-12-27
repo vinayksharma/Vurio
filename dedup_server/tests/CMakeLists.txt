@@ -134,6 +134,7 @@ set(ADJUSTMENTS_SOURCES
     ${CMAKE_SOURCE_DIR}/src/adjustments/blend.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/drivers.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/scene_signals.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/picture_facts.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/auto_enhance.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/conditions.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_graph.cpp
@@ -980,6 +981,7 @@ target_sources(all_unit_tests PRIVATE
     ${CMAKE_SOURCE_DIR}/src/adjustments/blend.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/drivers.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/scene_signals.cpp
+    ${CMAKE_SOURCE_DIR}/src/adjustments/picture_facts.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/auto_enhance.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/conditions.cpp
     ${CMAKE_SOURCE_DIR}/src/adjustments/pipeline_graph.cpp
