@@ -1,6 +1,7 @@
 #include "adjustments/tool_registry.hpp"
 #include "adjustments/tools/crop_tool.hpp"
 #include "adjustments/tools/detail_tools.hpp"
+#include "adjustments/tools/local_tone_tools.hpp"
 #include "adjustments/tools/perspective_tool.hpp"
 #include "adjustments/tools/layer_tools.hpp"
 #include "adjustments/tools/look_tools.hpp"
@@ -44,6 +45,9 @@ namespace MediaDedup::Adjustments
         owned_.push_back(std::make_unique<LumaKeyTool>());
         owned_.push_back(std::make_unique<ChannelMixerTool>());
         owned_.push_back(std::make_unique<ColorGradeTool>());
+        // CATCHUP-1 (CAP-1d local tone)
+        owned_.push_back(std::make_unique<LocalToneTool>());
+        owned_.push_back(std::make_unique<TextureTool>());
         for (const auto &t : owned_)
             order_.push_back(t.get());
     }
