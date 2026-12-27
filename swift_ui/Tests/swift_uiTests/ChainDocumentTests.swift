@@ -562,3 +562,53 @@ private let groupedChain = """
     #expect(!match("red mono"))           // every word must be found
     #expect(!match("portra"))
 }
+
+// A lane's step may itself be a split (picture → sky → linear gradient):
+// every tree operation has to reach lanes and steps at any depth.
+@Test func aSplitInsideALaneIsListedLocatedAndEdited() {
+    var doc = ChainDocument()
+    var outer = ChainNode.split(name: "Sky")
+    let outerLane = outer.lanes![0].id
+    doc.insert(outer, at: 0)
+    doc.insert(ChainNode(id: "expo0001", tool: "exposure"), inLane: outerLane, at: 0)
+
+    var inner = ChainNode.split(name: "Gradient")
+    let innerLane = inner.lanes![0].id
+    doc.insert(inner, inLane: outerLane, at: 1)
+    doc.insert(ChainNode(id: "cont0001", tool: "contrast"), inLane: innerLane, at: 0)
+    outer = doc.nodes[0]
+    inner = doc.node(inner.id)!
+
+    // Rows: split, lane, step, inner split, inner lane, inner step.
+    #expect(doc.rows.map(\.id) == [outer.id, outerLane, "expo0001", inner.id, innerLane, "cont0001"])
+    #expect(doc.rows.map(\.depth) == [0, 1, 2, 2, 3, 4])
+
+    #expect(doc.locate(inner.id) == .laneStep(splitID: outer.id, laneIndex: 0, index: 1))
+    #expect(doc.locate(innerLane) == .lane(splitID: inner.id, laneIndex: 0))
+    #expect(doc.locate("cont0001") == .laneStep(splitID: inner.id, laneIndex: 0, index: 0))
+    #expect(doc.lane(innerLane)?.splitID == inner.id)
+    #expect(doc.enclosingLaneIDs(of: "cont0001") == [outerLane, innerLane])
+    #expect(doc.laneDepth(of: outerLane) == 1)
+    #expect(doc.allLanes.map(\.id) == [outerLane, innerLane])
+    #expect(doc.allNodes.map(\.id) == [outer.id, "expo0001", inner.id, "cont0001"])
+
+    doc.update("cont0001") { $0.enabled = false }
+    doc.updateLane(innerLane) { $0.name = "Linear" }
+    doc.update(inner.id) { $0.lanes?.append(Lane(name: "Second")) }
+    let back = ChainDocument.parse(doc.serialize())!
+    #expect(back.node("cont0001")?.enabled == false)
+    #expect(back.lane(innerLane)?.lane.name == "Linear")
+    #expect(back.node(inner.id)?.lanes?.count == 2)
+
+    // A copy gets new ids all the way down.
+    let copy = back.nodes[0].withFreshIDs()
+    let old = Set(back.allNodes.map(\.id) + back.allLanes.map(\.id))
+    #expect(old.isDisjoint(with: Set([copy.id] + copy.descendantNodes.map(\.id) + copy.descendantLanes.map(\.id))))
+
+    doc.removeAny(id: "cont0001")
+    #expect(doc.node("cont0001") == nil)
+    doc.removeAny(id: innerLane)
+    #expect(doc.lane(innerLane) == nil)
+    doc.removeAny(id: inner.id)
+    #expect(doc.rows.map(\.id) == [outer.id, outerLane, "expo0001"])
+}

@@ -75,15 +75,9 @@ extension ChainDocument {
         for g in groups where g.count > (best[g.id]?.count ?? 0) { best[g.id] = g.range }
         for i in nodes.indices {
             if let id = nodes[i].groupID, best[id]?.contains(i) != true { nodes[i].setGroup(nil) }
-            guard var lanes = nodes[i].lanes else { continue }
-            var touched = false
-            for li in lanes.indices {
-                for si in lanes[li].steps.indices where lanes[li].steps[si].groupID != nil {
-                    lanes[li].steps[si].setGroup(nil)
-                    touched = true
-                }
-            }
-            if touched { nodes[i].lanes = lanes }
+            guard nodes[i].descendantNodes.contains(where: { $0.groupID != nil }) else { continue }
+            let trunkID = nodes[i].id
+            nodes[i].mutateSubtree(node: { if $0.id != trunkID, $0.groupID != nil { $0.setGroup(nil) } }, lane: { _ in })
         }
     }
 

@@ -68,11 +68,14 @@ extension ChainDocument {
         }
         for id in ids {
             guard let node = nodes.first(where: { $0.id == id }) else { continue }
-            take(node.extras)
-            for lane in node.lanes ?? [] {
-                take(lane.extras)
-                for step in lane.steps { take(step.extras) }
+            func visit(_ n: ChainNode) {
+                take(n.extras)
+                for lane in n.lanes ?? [] {
+                    take(lane.extras)
+                    for step in lane.steps { visit(step) }
+                }
             }
+            visit(node)
         }
         return out
     }

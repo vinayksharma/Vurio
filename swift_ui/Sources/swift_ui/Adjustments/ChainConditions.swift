@@ -33,7 +33,7 @@ extension ChainDocument {
     /// Whether any step or branch in the tree has a condition.
     var hasConditions: Bool {
         allNodes.contains { $0.condition != nil }
-            || nodes.contains { ($0.lanes ?? []).contains { $0.condition != nil } }
+            || allLanes.contains { $0.condition != nil }
     }
 }
 

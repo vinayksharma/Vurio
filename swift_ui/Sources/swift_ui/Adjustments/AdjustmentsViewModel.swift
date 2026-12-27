@@ -271,21 +271,22 @@ final class AdjustmentsViewModel: ObservableObject {
     /// The chain renders nothing: every enabled known node is identity,
     /// every lane is quiet, and there is no unknown node.
     var isIdentityChain: Bool {
-        for node in document.nodes where node.enabled {
-            if node.isSplit {
-                for lane in node.lanes ?? [] where lane.enabled && lane.strength > 0 {
-                    if lane.blend != "normal" { return false }
-                    for step in lane.steps where step.enabled {
-                        guard let tool = tools[step.id] else { return false }
-                        if !tool.isIdentity { return false }
+        // A lane's step may itself be a split, so this follows the tree.
+        func quiet(_ nodes: [ChainNode]) -> Bool {
+            for node in nodes where node.enabled {
+                if node.isSplit {
+                    for lane in node.lanes ?? [] where lane.enabled && lane.strength > 0 {
+                        if lane.blend != "normal" { return false }
+                        if !quiet(lane.steps) { return false }
                     }
+                    continue
                 }
-                continue
+                guard let tool = tools[node.id] else { return false }
+                if !tool.isIdentity { return false }
             }
-            guard let tool = tools[node.id] else { return false }
-            if !tool.isIdentity { return false }
+            return true
         }
-        return true
+        return quiet(document.nodes)
     }
 
     /// The viewer draws the server's frame instead of the base bitmap.
@@ -927,6 +928,7 @@ final class AdjustmentsViewModel: ObservableObject {
                 MessageCenter.shared.post("\(descriptor.label) changes the canvas and cannot go in a lane")
                 return nil
             }
+            guard splitFits(inLane: laneID, toolID: toolID) else { return nil }
             let index: Int
             if let sel = selectedNodeID, case .laneStep(_, _, let si) = document.locate(sel) {
                 index = si + 1
@@ -939,6 +941,17 @@ final class AdjustmentsViewModel: ObservableObject {
         let index = selectedGroup?.range.upperBound
             ?? selectedNodeID.flatMap(document.index(of:)).map { $0 + 1 } ?? document.nodes.count
         return insertTool(toolID, at: index)
+    }
+
+    /// A split may go in a lane until lanes sit three deep, the server's
+    /// limit. Says why when it may not.
+    private func splitFits(inLane laneID: String, toolID: String) -> Bool {
+        guard toolID == ChainNode.splitTool else { return true }
+        guard document.laneDepth(of: laneID) < ChainDocument.maxLaneDepth else {
+            MessageCenter.shared.post("A split cannot go here: lanes nest at most \(ChainDocument.maxLaneDepth) deep")
+            return false
+        }
+        return true
     }
 
     private func freshNode(_ descriptor: ToolDescriptor) -> ChainNode {
@@ -966,6 +979,7 @@ final class AdjustmentsViewModel: ObservableObject {
     func insertTool(_ toolID: String, inLane laneID: String, at index: Int) -> ChainNode? {
         guard let descriptor = descriptor(for: toolID), descriptor.category != .geometry else { return nil }
         document = currentDocument()
+        guard splitFits(inLane: laneID, toolID: toolID) else { return nil }
         let node = freshNode(descriptor)
         document.insert(node, inLane: laneID, at: index)
         rebuildTools()
@@ -1323,7 +1337,9 @@ final class AdjustmentsViewModel: ObservableObject {
             expandedGroups.remove(id)
             // A step that is no longer on show hands the selection to its recipe.
             if let sel = selectedNodeID, document.group(id)?.nodeIDs.contains(where: { nodeID in
-                nodeID == sel || document.node(nodeID)?.lanes?.contains { $0.id == sel || $0.steps.contains { $0.id == sel } } == true
+                nodeID == sel || document.node(nodeID).map { n in
+                    n.descendantNodes.contains { $0.id == sel } || n.descendantLanes.contains { $0.id == sel }
+                } == true
             }) == true {
                 selectedNodeID = id
             }
@@ -2390,7 +2406,7 @@ final class AdjustmentsViewModel: ObservableObject {
     /// The lane rows' pictures follow the chain once a drag has ended.
     private func refreshLaneThumbnails() {
         guard !isInteracting, !isCropEditing else { return }
-        let lanes = document.nodes.flatMap { $0.lanes ?? [] }.map(\.id)
+        let lanes = document.allLanes.map(\.id)
         laneThumbnails.update(filePath: filePath, documentJSON: lanes.isEmpty ? "" : document.serialize(), laneIDs: lanes)
     }
 

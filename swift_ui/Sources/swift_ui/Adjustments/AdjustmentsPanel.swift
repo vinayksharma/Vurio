@@ -613,7 +613,7 @@ private struct ChainListView<Inspector: View>: View {
                                 ChainRow(model: model, node: node, depth: row.depth, rail: rail(for: row))
                                     .contextMenu { nodeMenu(node) }
                             case .lane(let lane, let splitID, let laneIndex):
-                                LaneRow(model: model, lane: lane, splitID: splitID, laneIndex: laneIndex)
+                                LaneRow(model: model, lane: lane, splitID: splitID, laneIndex: laneIndex, depth: row.depth)
                                     .contextMenu { laneMenu(lane, splitID: splitID) }
                             case .group(let group):
                                 GroupRow(model: model, group: group)
@@ -987,6 +987,9 @@ private struct LaneRow: View {
     let lane: Lane
     let splitID: String
     let laneIndex: Int
+    /// The row's depth in the tree: 1 under a trunk split, 3 under a split
+    /// that is itself in a lane, and so on.
+    var depth: Int = 1
 
     var body: some View {
         let selected = model.selectedNodeID == lane.id
@@ -995,6 +998,7 @@ private struct LaneRow: View {
         let overlay = model.shownOverlayLaneID == lane.id
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 1).fill(colour).frame(width: 3)
+                .padding(.leading, CGFloat(max(0, depth - 1)) * 10)
             Image(systemName: "line.3.horizontal")
                 .font(.system(size: 9))
                 .foregroundColor(Theme.textSecondary.opacity(0.6))

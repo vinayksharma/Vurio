@@ -60,11 +60,46 @@ struct ChainNode: Identifiable, Equatable {
         if var lanes = copy.lanes {
             for li in lanes.indices {
                 lanes[li].id = ChainNode.newID()
-                for si in lanes[li].steps.indices { lanes[li].steps[si].id = ChainNode.newID() }
+                // A step may itself be a split: its lanes get new ids too.
+                lanes[li].steps = lanes[li].steps.map { $0.withFreshIDs() }
             }
             copy.lanes = lanes
         }
         return copy
+    }
+
+    /// Every node below this one: its lanes' steps, and theirs, in order.
+    var descendantNodes: [ChainNode] {
+        var out: [ChainNode] = []
+        for lane in lanes ?? [] {
+            for step in lane.steps {
+                out.append(step)
+                out.append(contentsOf: step.descendantNodes)
+            }
+        }
+        return out
+    }
+
+    /// Every lane below this node, at any depth.
+    var descendantLanes: [Lane] {
+        var out: [Lane] = []
+        for lane in lanes ?? [] {
+            out.append(lane)
+            for step in lane.steps { out.append(contentsOf: step.descendantLanes) }
+        }
+        return out
+    }
+
+    /// Visits this node, then every lane and node below it, changing them
+    /// in place. A lane is visited before its steps.
+    mutating func mutateSubtree(node: (inout ChainNode) -> Void, lane: (inout Lane) -> Void) {
+        node(&self)
+        guard var own = lanes else { return }
+        for li in own.indices {
+            lane(&own[li])
+            for si in own[li].steps.indices { own[li].steps[si].mutateSubtree(node: node, lane: lane) }
+        }
+        lanes = own
     }
 
     private static let knownKeys: Set<String> = ["id", "tool", "version", "enabled", "params", "blend", "strength", "lanes"]
@@ -383,24 +418,43 @@ struct ChainDocument: Equatable {
 
     // MARK: - Tree (CHAIN-4)
 
-    /// Every node in the tree, trunk order, lanes' steps after their split.
+    // A lane's step may itself be a split, to any depth the server allows
+    // (three), so everything here walks the whole tree. A ChainLocation
+    // names the split that directly holds the lane, wherever that split is.
+
+    /// Every node in the tree, in order: each split is followed by its
+    /// lanes' steps, and theirs.
     var allNodes: [ChainNode] {
         var out: [ChainNode] = []
         for n in nodes {
             out.append(n)
-            for lane in n.lanes ?? [] { out.append(contentsOf: lane.steps) }
+            out.append(contentsOf: n.descendantNodes)
         }
         return out
+    }
+
+    /// Every lane in the tree, at any depth.
+    var allLanes: [Lane] { nodes.flatMap(\.descendantLanes) }
+
+    /// Visits every node and lane of the tree, changing them in place.
+    mutating func mutateTree(node: (inout ChainNode) -> Void, lane: (inout Lane) -> Void = { _ in }) {
+        for i in nodes.indices { nodes[i].mutateSubtree(node: node, lane: lane) }
     }
 
     func locate(_ id: String) -> ChainLocation? {
         for (i, n) in nodes.enumerated() {
             if n.id == id { return .trunk(index: i) }
-            for (li, lane) in (n.lanes ?? []).enumerated() {
-                if lane.id == id { return .lane(splitID: n.id, laneIndex: li) }
-                if let si = lane.steps.firstIndex(where: { $0.id == id }) {
-                    return .laneStep(splitID: n.id, laneIndex: li, index: si)
-                }
+            if let found = Self.locate(id, under: n) { return found }
+        }
+        return nil
+    }
+
+    private static func locate(_ id: String, under split: ChainNode) -> ChainLocation? {
+        for (li, lane) in (split.lanes ?? []).enumerated() {
+            if lane.id == id { return .lane(splitID: split.id, laneIndex: li) }
+            for (si, step) in lane.steps.enumerated() {
+                if step.id == id { return .laneStep(splitID: split.id, laneIndex: li, index: si) }
+                if let found = locate(id, under: step) { return found }
             }
         }
         return nil
@@ -411,7 +465,7 @@ struct ChainDocument: Equatable {
     }
 
     func lane(_ id: String) -> (lane: Lane, splitID: String, laneIndex: Int)? {
-        for n in nodes {
+        for n in allNodes {
             for (li, lane) in (n.lanes ?? []).enumerated() where lane.id == id {
                 return (lane, n.id, li)
             }
@@ -419,42 +473,79 @@ struct ChainDocument: Equatable {
         return nil
     }
 
+    /// The lanes that enclose `id`, outermost first; a lane's own id counts
+    /// as inside itself. Empty on the trunk.
+    func enclosingLaneIDs(of id: String) -> [String] {
+        func search(_ node: ChainNode, _ path: [String]) -> [String]? {
+            for lane in node.lanes ?? [] {
+                let here = path + [lane.id]
+                if lane.id == id { return here }
+                for step in lane.steps {
+                    if step.id == id { return here }
+                    if let found = search(step, here) { return found }
+                }
+            }
+            return nil
+        }
+        for n in nodes { if let found = search(n, []) { return found } }
+        return []
+    }
+
+    /// How many splits deep `id` sits: 0 on the trunk, 1 in a lane of a
+    /// trunk split, and so on.
+    func laneDepth(of id: String) -> Int { enclosingLaneIDs(of: id).count }
+
+    /// The deepest a lane may sit; the server refuses more.
+    static let maxLaneDepth = 3
+
     /// The chain list's rows.
     var rows: [ChainRowItem] {
         var out: [ChainRowItem] = []
-        for n in nodes {
-            out.append(ChainRowItem(id: n.id, kind: .node(n), depth: 0))
+        func emit(_ n: ChainNode, _ depth: Int) {
+            out.append(ChainRowItem(id: n.id, kind: .node(n), depth: depth))
             for (li, lane) in (n.lanes ?? []).enumerated() {
-                out.append(ChainRowItem(id: lane.id, kind: .lane(lane, splitID: n.id, laneIndex: li), depth: 1))
-                for step in lane.steps {
-                    out.append(ChainRowItem(id: step.id, kind: .node(step), depth: 2))
-                }
+                out.append(ChainRowItem(id: lane.id, kind: .lane(lane, splitID: n.id, laneIndex: li), depth: depth + 1))
+                for step in lane.steps { emit(step, depth + 2) }
             }
         }
+        for n in nodes { emit(n, 0) }
         return out
     }
 
     mutating func update(_ id: String, _ change: (inout ChainNode) -> Void) {
-        for i in nodes.indices {
-            if nodes[i].id == id { change(&nodes[i]); return }
-            guard var lanes = nodes[i].lanes else { continue }
-            for li in lanes.indices {
-                if let si = lanes[li].steps.firstIndex(where: { $0.id == id }) {
-                    change(&lanes[li].steps[si])
-                    nodes[i].lanes = lanes
-                    return
-                }
+        _ = Self.update(&nodes, id, change)
+    }
+
+    private static func update(_ list: inout [ChainNode], _ id: String, _ change: (inout ChainNode) -> Void) -> Bool {
+        for i in list.indices {
+            if list[i].id == id { change(&list[i]); return true }
+            guard var lanes = list[i].lanes else { continue }
+            for li in lanes.indices where update(&lanes[li].steps, id, change) {
+                list[i].lanes = lanes
+                return true
             }
         }
+        return false
     }
 
     mutating func updateLane(_ id: String, _ change: (inout Lane) -> Void) {
-        for i in nodes.indices {
-            guard var lanes = nodes[i].lanes, let li = lanes.firstIndex(where: { $0.id == id }) else { continue }
-            change(&lanes[li])
-            nodes[i].lanes = lanes
-            return
+        _ = Self.updateLane(&nodes, id, change)
+    }
+
+    private static func updateLane(_ list: inout [ChainNode], _ id: String, _ change: (inout Lane) -> Void) -> Bool {
+        for i in list.indices {
+            guard var lanes = list[i].lanes else { continue }
+            if let li = lanes.firstIndex(where: { $0.id == id }) {
+                change(&lanes[li])
+                list[i].lanes = lanes
+                return true
+            }
+            for li in lanes.indices where updateLane(&lanes[li].steps, id, change) {
+                list[i].lanes = lanes
+                return true
+            }
         }
+        return false
     }
 
     /// Remove a node or lane anywhere in the tree.

@@ -231,7 +231,7 @@ extension ChainDocument {
     /// Whether anything in the tree follows a signal.
     var hasDrivers: Bool {
         allNodes.contains { !$0.driverTargets.isEmpty }
-            || nodes.contains { ($0.lanes ?? []).contains { !$0.driverTargets.isEmpty } }
+            || allLanes.contains { !$0.driverTargets.isEmpty }
     }
 
     /// The signals the chain follows, the most used first.
@@ -245,13 +245,14 @@ extension ChainDocument {
                 counts[d.signal, default: 0] += 1
             }
         }
-        for n in nodes {
+        func visit(_ n: ChainNode) {
             count(n.extras)
             for lane in n.lanes ?? [] {
                 count(lane.extras)
-                for step in lane.steps { count(step.extras) }
+                for step in lane.steps { visit(step) }
             }
         }
+        for n in nodes { visit(n) }
         return order.enumerated().sorted { a, b in
             counts[a.element]! != counts[b.element]! ? counts[a.element]! > counts[b.element]! : a.offset < b.offset
         }.map(\.element)
@@ -274,7 +275,7 @@ extension ChainDocument {
         guard let signals, hasDrivers else { return 0 }
         let oldNodes = Dictionary(baseline.allNodes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var oldLanes: [String: Lane] = [:]
-        for n in baseline.nodes { for lane in n.lanes ?? [] { oldLanes[lane.id] = lane } }
+        for lane in baseline.allLanes { oldLanes[lane.id] = lane }
         var changed = 0
 
         /// The driver after the value moved to `value`: nil to drop it,
@@ -313,28 +314,23 @@ extension ChainDocument {
             }
         }
 
-        for i in nodes.indices {
-            reconcile(&nodes[i])
-            guard var lanes = nodes[i].lanes else { continue }
-            for li in lanes.indices {
-                if let old = oldLanes[lanes[li].id], ChainDrivers.differ(lanes[li].strength, old.strength),
-                   lanes[li].driverTargets.contains(ChainDrivers.strength) {
-                    if ChainDrivers.followsParameter(in: lanes[li].extras, target: ChainDrivers.strength) {
-                        lanes[li].extras = ChainDrivers.setting(nil, target: ChainDrivers.strength, in: lanes[li].extras)
-                        changed += 1
-                        continue
-                    }
-                    let driver = lanes[li].strengthDriver
-                    let next = driver.flatMap { moved($0, to: lanes[li].strength, scaleRamp: true) }
-                    if next != driver {
-                        lanes[li].strengthDriver = next
-                        changed += 1
-                    }
-                }
-                for si in lanes[li].steps.indices { reconcile(&lanes[li].steps[si]) }
+        func reconcileLane(_ lane: inout Lane) {
+            guard let old = oldLanes[lane.id], ChainDrivers.differ(lane.strength, old.strength),
+                  lane.driverTargets.contains(ChainDrivers.strength) else { return }
+            if ChainDrivers.followsParameter(in: lane.extras, target: ChainDrivers.strength) {
+                lane.extras = ChainDrivers.setting(nil, target: ChainDrivers.strength, in: lane.extras)
+                changed += 1
+                return
             }
-            nodes[i].lanes = lanes
+            let driver = lane.strengthDriver
+            let next = driver.flatMap { moved($0, to: lane.strength, scaleRamp: true) }
+            if next != driver {
+                lane.strengthDriver = next
+                changed += 1
+            }
         }
+
+        mutateTree(node: reconcile, lane: reconcileLane)
         return changed
     }
 
