@@ -395,7 +395,8 @@ struct GenericInspector: View {
             LutPicker(label: p.label,
                       selection: Binding(get: { tool.strings[p.id] ?? p.defaultOption },
                                          set: { tool.strings[p.id] = $0
-                                                model.paramChanged(nodeID: nodeID, label: label(p), interactive: false) }))
+                                                model.paramChanged(nodeID: nodeID, label: label(p), interactive: false) }),
+                      onLibraryChange: { model.renderInputsChanged() })
                 .disabled(!hasImage)
         case .text:
             HStack {

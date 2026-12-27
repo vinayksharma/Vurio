@@ -430,6 +430,23 @@ namespace MediaDedup::Adjustments
         LutLibrary::instance().reset();
     }
 
+    void LutStore::onChange(std::function<void(const std::string &id)> listener)
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        listener_ = std::move(listener);
+    }
+
+    void LutStore::changed(const std::string &id) const
+    {
+        std::function<void(const std::string &id)> listener;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            listener = listener_;
+        }
+        if (listener)
+            listener(id);
+    }
+
     bool LutStore::isInitialized() const
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -599,6 +616,7 @@ namespace MediaDedup::Adjustments
             return Outcome::Internal;
         }
         LutLibrary::instance().put(lut);
+        changed(id);
         return Outcome::Ok;
     }
 
@@ -631,6 +649,7 @@ namespace MediaDedup::Adjustments
             return Outcome::Internal;
         }
         LutLibrary::instance().forget(id);
+        changed(id);
         return Outcome::Ok;
     }
 

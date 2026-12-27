@@ -2429,6 +2429,14 @@ final class AdjustmentsViewModel: ObservableObject {
         preview.request(req)
     }
 
+    /// Something a step reads that is not in the document changed (a LUT
+    /// added to or removed from the library): the same document renders
+    /// differently, so the frame is asked for again.
+    func renderInputsChanged() {
+        preview.forgetLastRequest()
+        requestPreview()
+    }
+
     func setShowBefore(_ on: Bool) {
         guard showBefore != on else { return }
         showBefore = on

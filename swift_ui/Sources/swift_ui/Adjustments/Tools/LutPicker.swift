@@ -29,6 +29,9 @@ enum LutChoice {
 struct LutPicker: View {
     let label: String
     @Binding var selection: String
+    /// A table was added to or removed from the library: a step that
+    /// names it renders differently now though its settings did not change.
+    var onLibraryChange: () -> Void = {}
     @State private var tables: [Vurio_Dedup_LutRecord] = []
     @State private var loaded = false
     @State private var error: String?
@@ -115,6 +118,7 @@ struct LutPicker: View {
                 if response.success {
                     error = nil
                     await load()
+                    if selection == response.lut.id { onLibraryChange() }
                     selection = response.lut.id
                 } else {
                     error = response.errorMessage
@@ -131,6 +135,7 @@ struct LutPicker: View {
             let response = try? await client.removeLut(Vurio_Dedup_LutIdRequest.with { $0.id = id })
             if let response, !response.success { error = response.errorMessage }
             await load()
+            if response?.success == true { onLibraryChange() }
         }
     }
 }

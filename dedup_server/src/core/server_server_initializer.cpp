@@ -244,6 +244,14 @@ namespace MediaDedup
             // runs (thumbnail pre-warm, gRPC media, list queries) so every
             // revision lookup sees the full map from the first request.
             {
+                // CATCHUP-7: the tables LUT steps name, kept beside the
+                // recipes. Opened before the adjustment store: a chain's
+                // revision says whether its tables are there, so the
+                // library has to be known when the saved chains are loaded.
+                Adjustments::LutStore::instance().initialize(Catalogue::Manager::instance().appDatabase());
+                Adjustments::LutStore::instance().onChange([](const std::string &id) {
+                    Adjustments::AdjustmentStore::instance().onLutLibraryChanged(id);
+                });
                 Adjustments::AdjustmentStore::instance().initialize(
                     database_manager_, config_manager_,
                     Catalogue::Manager::instance().paths().pendingEdits().string(), thumbnail_disk_cache_);
@@ -251,8 +259,6 @@ namespace MediaDedup
                 // CHAIN-3: recipes; starter recipes seed an empty table.
                 // CAT-1: they belong to the app, not to one catalogue.
                 Adjustments::RecipeStore::instance().initialize(Catalogue::Manager::instance().appDatabase(), config_manager_);
-                // CATCHUP-7: the tables LUT steps name, beside the recipes.
-                Adjustments::LutStore::instance().initialize(Catalogue::Manager::instance().appDatabase());
                 int seeded = Adjustments::RecipeStore::instance().seedBuiltins();
                 logger.information("Recipe store initialized (%d starter recipes seeded)", seeded);
             }

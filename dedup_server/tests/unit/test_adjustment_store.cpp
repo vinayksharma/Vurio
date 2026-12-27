@@ -13,6 +13,8 @@
 #include <unistd.h>
 
 #include "adjustments/adjustment_store.hpp"
+#include "adjustments/lut3d.hpp"
+#include <nlohmann/json.hpp>
 #include "core/grpc_server/adjustments_service.hpp"
 #include "core/grpc_server/advanced_settings_service.hpp"
 #include "adjustments/sidecar_store.hpp"
@@ -812,4 +814,70 @@ TEST_F(AdjustmentStoreTest, ExportSettingsAreStoredInTheDatabaseAndSayWhetherThe
     ASSERT_TRUE(service.GetExportSettings(nullptr, &ask, &again).ok());
     EXPECT_EQ(again.settings().quality(), 80);
     EXPECT_EQ(again.settings().denoise(), 0.5);
+}
+
+// CATCHUP-7: a `lut` step does nothing while its table is not in the
+// library, so a table removed or added changes what a saved chain renders
+// to though the chain is the same. The revision follows, the stored
+// renders of the file are dropped and the change is published.
+TEST_F(AdjustmentStoreTest, ATableRemovedOrAddedReKeysTheChainsThatNameIt)
+{
+    using MediaDedup::Adjustments::Lut3D;
+    using MediaDedup::Adjustments::LutInfo;
+    using MediaDedup::Adjustments::LutStore;
+    struct Library
+    {
+        explicit Library(std::shared_ptr<DatabaseManager> db)
+        {
+            LutStore::instance().initialize(std::move(db));
+            LutStore::instance().onChange([](const std::string &id) { AdjustmentStore::instance().onLutLibraryChanged(id); });
+        }
+        ~Library()
+        {
+            LutStore::instance().onChange(nullptr);
+            LutStore::instance().reset();
+        }
+    } library(db_);
+
+    auto table = std::make_shared<Lut3D>(Lut3D::identity(4));
+    for (float &v : table->table)
+        v = 1.0f - v; // a negative
+    LutInfo info;
+    std::string error;
+    ASSERT_EQ(LutStore::instance().add(table, "negative", info, error), LutStore::Outcome::Ok) << error;
+
+    auto &store = AdjustmentStore::instance();
+    const nlohmann::json doc = {{"format", "vurio-adjustments"},
+                                {"version", 2},
+                                {"chain", {{{"id", "n1"}, {"tool", "lut"}, {"params", {{"lut", info.id}}}}}}};
+    ASSERT_EQ(store.setDocument(asset_, doc.dump(), "LUT").outcome, AdjustmentStore::Outcome::Ok);
+    const int with_table = store.revisionFor(asset_);
+    ASSERT_NE(with_table, 0);
+
+    ThumbnailCacheRecord thumb;
+    thumb.source_path = asset_;
+    thumb.cached_path = (base_ / "thumb_look.jpg").string();
+    thumb.thumbnail_size = 256;
+    thumb.render_revision = with_table;
+    writeFile(thumb.cached_path, "x");
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, thumb));
+    adjustmentEvents();
+
+    ASSERT_EQ(LutStore::instance().remove(info.id), LutStore::Outcome::Ok);
+    const int without_table = store.revisionFor(asset_);
+    EXPECT_NE(without_table, with_table) << "the same chain renders differently without its table";
+    EXPECT_NE(without_table, 0) << "the step is still in the chain";
+    EXPECT_EQ(adjustmentEvents(), 1) << "the change is published";
+    EXPECT_TRUE(ThumbnailCacheOps::listForPath(*db_, asset_).empty()) << "the render with the look is dropped";
+    EXPECT_EQ(store.rowFor(asset_)->render_revision, without_table);
+
+    ASSERT_EQ(LutStore::instance().add(table, "negative", info, error), LutStore::Outcome::Ok) << error;
+    EXPECT_EQ(store.revisionFor(asset_), with_table) << "with its table back the chain has the revision it had";
+    EXPECT_EQ(adjustmentEvents(), 1);
+
+    // A chain that names no table is left alone.
+    ASSERT_EQ(store.setDocument(asset_, kRotate90, "Rotate").outcome, AdjustmentStore::Outcome::Ok);
+    adjustmentEvents();
+    ASSERT_EQ(LutStore::instance().remove(info.id), LutStore::Outcome::Ok);
+    EXPECT_EQ(adjustmentEvents(), 0);
 }

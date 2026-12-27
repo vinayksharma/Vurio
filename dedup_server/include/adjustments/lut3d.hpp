@@ -124,6 +124,9 @@ namespace MediaDedup::Adjustments
     {
     public:
         static LutStore &instance();
+        // Called with a table's id after it was added or removed, outside
+        // any lock: what was rendered with or without it is out of date.
+        void onChange(std::function<void(const std::string &id)> listener);
 
         // Creates the table when it is missing and makes this store what
         // LutLibrary loads from.
@@ -147,6 +150,8 @@ namespace MediaDedup::Adjustments
     private:
         mutable std::mutex mutex_;
         std::shared_ptr<MediaDedup::DatabaseManager> db_;
+        std::function<void(const std::string &id)> listener_;
+        void changed(const std::string &id) const;
         std::shared_ptr<MediaDedup::DatabaseManager> db() const;
     };
 

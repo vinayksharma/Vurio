@@ -439,6 +439,39 @@ namespace MediaDedup::Adjustments
             MediaGenerationFailures::instance().recordSuccess(file_path, type);
     }
 
+    int AdjustmentStore::onLutLibraryChanged(const std::string &lut_id)
+    {
+        if (lut_id.empty())
+            return 0;
+        std::vector<ImageAdjustmentRow> rows;
+        {
+            std::shared_lock<std::shared_mutex> lock(mutex_);
+            if (!initialized_)
+                return 0;
+            for (const auto &[path, entry] : entries_)
+                if (entry.row.document.find(lut_id) != std::string::npos)
+                    rows.push_back(entry.row);
+        }
+        int changed = 0;
+        for (ImageAdjustmentRow &row : rows)
+        {
+            AdjustmentDocument doc;
+            RenderPlan plan;
+            std::string error;
+            if (!parseRow(row, doc, error) || !doc.compile(ToolRegistry::instance(), plan, error))
+                continue;
+            if (plan.revision() == row.render_revision)
+                continue;
+            row.render_revision = plan.revision();
+            const DisplayDims base = baseDimsFor(row.file_path);
+            storeEntry(row, plan, plan.displayDims(base.width, base.height));
+            ++changed;
+        }
+        if (changed > 0)
+            log().information("LUT %s changed in the library: %d edited files re-keyed", lut_id, changed);
+        return changed;
+    }
+
     void AdjustmentStore::publish(const std::string &file_path, int revision, const DisplayDims &dims)
     {
         MediaReadyBus::Event ev;
