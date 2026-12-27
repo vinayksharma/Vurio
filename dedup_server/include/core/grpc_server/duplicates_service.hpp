@@ -241,17 +241,33 @@ public:
     // short TTL — this ran a full user_settings scan (plus a pool lease) on
     // EVERY list RPC; ejection paths change only via the settings UI, and the
     // frontend reloads its views after changing them anyway.
+    struct EjectionPathsCache {
+        std::mutex mutex;
+        std::vector<std::string> paths;
+        std::chrono::steady_clock::time_point at{};
+    };
+    static EjectionPathsCache& ejectionPathsCache() {
+        static EjectionPathsCache cache;
+        return cache;
+    }
+    // A location's ejection root is stored at its first eject. The list
+    // read before that eject must not answer for the seconds that follow:
+    // the photo just ejected would be listed as not ejected.
+    static void forgetEjectionPaths() {
+        auto& cache = ejectionPathsCache();
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        cache.at = {};
+    }
+
     std::vector<std::string> loadEjectionPaths() {
-        static std::mutex cache_mutex;
-        static std::vector<std::string> cached;
-        static std::chrono::steady_clock::time_point cached_at{};
+        auto& cache = ejectionPathsCache();
         constexpr auto kTtl = std::chrono::seconds(5);
 
         const auto now_tp = std::chrono::steady_clock::now();
         {
-            std::lock_guard<std::mutex> lock(cache_mutex);
-            if (cached_at != std::chrono::steady_clock::time_point{} && now_tp - cached_at < kTtl)
-                return cached;
+            std::lock_guard<std::mutex> lock(cache.mutex);
+            if (cache.at != std::chrono::steady_clock::time_point{} && now_tp - cache.at < kTtl)
+                return cache.paths;
         }
 
         auto user_settings = MediaDedup::UserSettingsOps::list(*db_);
@@ -265,9 +281,9 @@ public:
         }
 
         {
-            std::lock_guard<std::mutex> lock(cache_mutex);
-            cached = ejection_paths;
-            cached_at = now_tp;
+            std::lock_guard<std::mutex> lock(cache.mutex);
+            cache.paths = ejection_paths;
+            cache.at = now_tp;
         }
         return ejection_paths;
     }
@@ -852,6 +868,7 @@ public:
         // single batched transaction) used by the HTTP handler too.
         std::vector<std::string> paths(request->file_paths().begin(), request->file_paths().end());
         auto r = MediaDedup::Services::bulkEject(*db_, paths, context ? context->peer() : "");
+        forgetEjectionPaths();
         reply->set_success(r.successCount > 0 || (r.failureCount == 0 && r.skippedUnavailable > 0));
         reply->set_success_count(r.successCount);
         reply->set_failure_count(r.failureCount);
