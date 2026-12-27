@@ -63,6 +63,19 @@ namespace MediaDedup::Adjustments
             return cv::Rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
         }
 
+        // §10: a run as it was executed, `run[M C]`.
+        std::string runToken(const std::vector<Op> &ops)
+        {
+            std::string out = "run[";
+            for (const Op &op : ops)
+            {
+                if (out.back() != '[')
+                    out += ' ';
+                out += op.kind == Op::Kind::Matrix ? 'M' : op.kind == Op::Kind::EncAffine ? 'A' : op.kind == Op::Kind::EncCurve ? 'C' : 'K';
+            }
+            return out + "]";
+        }
+
         void mixMasked(cv::Mat &trunk, const cv::Mat &blended, double strength, const cv::Mat &coverage)
         {
             cv::Mat weight = coverage * strength; // CV_32FC1
@@ -333,8 +346,24 @@ namespace MediaDedup::Adjustments
         // lane inside them), so the kept pictures are neither read nor
         // written while one is on.
         LaneCache *steps_cache = options.any() ? nullptr : cache;
+        if (timings)
+            timings->note("split{");
+        // (Closes the split's part of the plan line on every way out.)
+        struct CloseNote
+        {
+            RenderTimings *t;
+            ~CloseNote()
+            {
+                if (t)
+                    t->note("}");
+            }
+        } close_note{timings};
+        bool first_lane = true;
         for (const Lane &lane : node.lanes)
         {
+            if (timings && !first_lane)
+                timings->note("|");
+            first_lane = false;
             // The mask first: the lanes inside this one are held to it.
             cv::Mat coverage;
             MaskContext ctx;
@@ -374,7 +403,11 @@ namespace MediaDedup::Adjustments
                 StageTimer timer(timings, "lane box", inner);
                 box = reachedBox(effective);
                 if (box.area() == 0)
+                {
+                    if (timings)
+                        timings->note("-");
                     continue; // reaches nothing
+                }
                 if (box.area() * 10 >= frame.pixels.cols * frame.pixels.rows * 9)
                     box = cv::Rect(0, 0, frame.pixels.cols, frame.pixels.rows); // nearly all of it: no gain
                 else if (has_steps)
@@ -393,7 +426,12 @@ namespace MediaDedup::Adjustments
                                                       "," + std::to_string(box.width) + "," + std::to_string(box.height)
                                                 : std::string();
                 cv::Mat part;
-                if (box_key.empty() || !cache->get(box_key, part))
+                if (!box_key.empty() && cache->get(box_key, part))
+                {
+                    if (timings)
+                        timings->note("kept");
+                }
+                else
                 {
                     StageTimer timer(timings, "lane steps", inner);
                     Frame region;
@@ -436,8 +474,15 @@ namespace MediaDedup::Adjustments
             {
                 // Nothing changes the fork: read it where it is.
                 laneOut.pixels = fork.pixels;
+                if (timings)
+                    timings->note("-");
             }
-            else if (steps_key.empty() || !steps_cache->get(steps_key, laneOut.pixels))
+            else if (!steps_key.empty() && steps_cache->get(steps_key, laneOut.pixels))
+            {
+                if (timings)
+                    timings->note("kept");
+            }
+            else
             {
                 StageTimer timer(timings, "lane steps", inner);
                 const size_t pending_before = options.pending_lanes ? options.pending_lanes->size() : 0;
@@ -545,6 +590,7 @@ namespace MediaDedup::Adjustments
             cv::Rect box;
         };
         std::vector<Pass> passes;
+        std::string noted = "split{";
         // The masks are read from the split's input, which the frame still
         // is: nothing is merged until every mask is known.
         Frame fork;
@@ -569,22 +615,33 @@ namespace MediaDedup::Adjustments
             }
             if (ctx.pending && options.pending_lanes)
                 options.pending_lanes->push_back(lane.id);
+            if (&lane != &node.lanes.front())
+                noted += " | ";
             if (lane.no_op)
+            {
+                noted += "-";
                 continue; // merges nothing
+            }
             pass.box = all;
             if (options.lane_regions && !ctx.pending)
             {
                 StageTimer timer(timings, "lane box", inner);
                 pass.box = reachedBox(options.parent_coverage ? cv::Mat(pass.coverage.mul(*options.parent_coverage)) : pass.coverage);
                 if (pass.box.area() == 0)
+                {
+                    noted += "-";
                     continue; // reaches nothing
+                }
             }
             if (lane.steps)
                 for (const Node &n : lane.steps->nodes())
                     Compiled::lowerNode(*n.tool, *n.state, n.blend, n.strength, pass.ops);
             Compiled::optimise(pass.ops);
+            noted += runToken(pass.ops);
             passes.push_back(std::move(pass));
         }
+        if (timings)
+            timings->note(noted + "}");
         if (passes.empty())
             return true;
 
@@ -642,10 +699,14 @@ namespace MediaDedup::Adjustments
         {
             if (options.optimise)
                 Compiled::optimise(ops);
+            if (options.timings)
+                options.timings->note(runToken(ops));
             Compiled::run(ops, frame);
             return;
         }
         // Any other tool is handed the frame in the domain it declares.
+        if (options.timings)
+            options.timings->note(node.tool->id());
         const ToolDomain wants = node.tool->descriptor().domain;
         if (wants != ToolDomain::Either && frame.pixels.depth() == CV_32F)
             ChainEngine::ensure(frame, wants == ToolDomain::Linear ? Frame::Domain::Linear : Frame::Domain::Encoded);
@@ -711,6 +772,8 @@ namespace MediaDedup::Adjustments
             Compiled::lowerNode(*nodes_[i].tool, *nodes_[i].state, nodes_[i].blend, nodes_[i].strength, ops);
         if (options.optimise)
             Compiled::optimise(ops);
+        if (options.timings)
+            options.timings->note(runToken(ops));
         Compiled::run(ops, frame);
     }
 
@@ -817,7 +880,16 @@ namespace MediaDedup::Adjustments
                     StageTimer timer(options.timings.get(), "geometry x" + std::to_string(last - i + 1), options.timing_depth);
                     merged = applyGeometryRun(i, last, frame, ends ? options.fit_max_side : 0, fitted);
                     if (merged)
+                    {
                         ChainEngine::guard(frame);
+                        if (options.timings)
+                        {
+                            std::string token = "geometry[";
+                            for (size_t g = i; g <= last; ++g)
+                                token += (g > i ? " " : "") + nodes_[g].tool->id();
+                            options.timings->note(token + (fitted ? " fit]" : "]"));
+                        }
+                    }
                 }
                 if (merged)
                 {

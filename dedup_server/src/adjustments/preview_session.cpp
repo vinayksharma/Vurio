@@ -325,8 +325,8 @@ namespace MediaDedup::Adjustments
         // PIPE-OPT-1, step 1: every preview's stages, for whoever turns
         // debug logging on.
         if (log().debug())
-            log().debug("preview of %s at %d took %d ms: %s", file_path_, max_side,
-                        static_cast<int>(std::lround(timings->total())), timings->summary());
+            log().debug("preview of %s at %d took %d ms: %s; compiled to: %s", file_path_, max_side,
+                        static_cast<int>(std::lround(timings->total())), timings->summary(), timings->plan);
         if (out.jpeg.empty() && out.bgrx8.empty())
         {
             error = "preview frame could not be encoded";

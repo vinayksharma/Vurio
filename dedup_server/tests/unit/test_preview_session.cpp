@@ -441,6 +441,7 @@ namespace
             }
             const double tick = median(totals);
             std::printf("  %-15s drag %-26s cold %7.1f ms   tick %7.1f ms\n", chain.name.c_str(), chain.dragged.c_str(), cold, tick);
+            std::printf("      a tick was compiled to: %s\n", out.timings.plan.c_str());
             std::vector<std::pair<double, std::string>> ranked;
             for (const auto &[name, v] : stages)
                 ranked.push_back({median(v), name});
@@ -1694,6 +1695,37 @@ TEST(MaskedLanes, ALaneWithASpatialStepOrAViewKeepsItsFork)
     compile(colour).render(f, 0, nullptr, o);
     EXPECT_EQ(o.timings->summary().find("masked lanes"), std::string::npos) << o.timings->summary();
     EXPECT_EQ(f.domain, Frame::Domain::Encoded) << "a solo view is drawn on encoded values";
+}
+
+// ---- PIPE-COMPILE-1 §10: seeing what was compiled
+
+TEST(CompiledPlan, ARenderSaysWhatItWasCompiledTo)
+{
+    json curve = {{"rgb", json::array({json::array({0, 0.05}), json::array({0.5, 0.42}), json::array({1, 0.97})})}};
+    json chain = json::array({
+        tool("p1", "exposure", {{"ev", 0.5}}), tool("p2", "saturation", {{"amount", 0.3}}), tool("p3", "curves", curve),
+        tool("p4", "sharpen", {{"amount", 1.0}}), tool("p5", "exposure", {{"ev", -0.2}}),
+        {{"id", "p6"}, {"tool", "split"}, {"lanes", json::array({smallEllipse("pl_a", json::array({tool("p7", "curves", curve)})),
+                                                                smallEllipse("pl_b", json::array({tool("p8", "blur", {{"radius", 0.01}})}))})}},
+        {{"id", "p9"}, {"tool", "split"}, {"lanes", json::array({smallEllipse("pl_c", json::array({tool("p10", "curves", curve), tool("p11", "gamma", {{"gamma", 1.2}})})),
+                                                                smallEllipse("pl_d", json::array({tool("p12", "hue", {{"degrees", 20}})}))})}},
+        tool("p13", "rotate", {{"angle", 5.0}}), crop(0.2, 0.2, 0.6, 0.6, "p14")});
+    auto planOf = [&chain](bool optimise)
+    {
+        Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
+        f.resetAffine();
+        RenderPlan::RenderOptions o;
+        o.optimise = optimise;
+        o.timings = std::make_shared<RenderTimings>();
+        compile(chain).render(f, 0, nullptr, o);
+        return o.timings->plan;
+    };
+    // Two matrices are one, two curves one; a lane with a blur keeps its
+    // fork, a split of colour lanes does not; the straighten and its crop
+    // are one resampling.
+    EXPECT_EQ(planOf(true), "run[M C] sharpen run[M] split{run[C] | blur} split{run[C] | run[M]} geometry[rotate crop]");
+    // Unmerged: every op, every lane with its fork, every geometry node.
+    EXPECT_EQ(planOf(false), "run[M M C] sharpen run[M] split{run[C] | blur} split{run[C C] | run[M]} rotate crop");
 }
 
 // ---- PIPE-COMPILE-1 §7: geometry merge

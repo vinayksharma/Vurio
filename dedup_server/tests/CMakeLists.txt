@@ -108,6 +108,7 @@ set(UNIT_TEST_SOURCES
     unit/test_auto_enhance.cpp
     unit/test_condition.cpp
     unit/test_pipeline.cpp
+    unit/test_render_conformance.cpp
     unit/test_api_spec.cpp
     unit/test_lanes.cpp
     unit/test_catalogue.cpp
@@ -303,6 +304,12 @@ foreach(test_source ${UNIT_TEST_SOURCES})
         )
     elseif(${test_name} STREQUAL "test_condition")
         add_test(NAME ${test_name} COMMAND all_unit_tests --gtest_filter="ConditionTest.*")
+        set_tests_properties(${test_name} PROPERTIES
+            OUTPUT_FILE "${TEST_OUTPUT_DIRECTORY}/${test_name}.log"
+            TIMEOUT 300
+        )
+    elseif(${test_name} STREQUAL "test_render_conformance")
+        add_test(NAME ${test_name} COMMAND all_unit_tests --gtest_filter="RenderConformance.*")
         set_tests_properties(${test_name} PROPERTIES
             OUTPUT_FILE "${TEST_OUTPUT_DIRECTORY}/${test_name}.log"
             TIMEOUT 300
@@ -1215,6 +1222,7 @@ foreach(test_source ${UNIT_TEST_SOURCES})
       NOT ${test_name} STREQUAL "test_lanes" AND
       NOT ${test_name} STREQUAL "test_auto_enhance" AND
       NOT ${test_name} STREQUAL "test_condition" AND
+      NOT ${test_name} STREQUAL "test_render_conformance" AND
       NOT ${test_name} STREQUAL "test_pipeline" AND
       NOT ${test_name} STREQUAL "test_api_spec" AND
       NOT ${test_name} STREQUAL "test_catalogue")

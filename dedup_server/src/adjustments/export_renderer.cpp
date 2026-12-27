@@ -1209,6 +1209,9 @@ namespace MediaDedup::Adjustments
             result.timings = *timings;
             log().information("export of %s took %d ms: %s", request.file_path,
                               static_cast<int>(std::lround(timings->total())), timings->summary());
+            // PIPE-COMPILE-1 §10: what the chain was compiled to.
+            if (log().debug())
+                log().debug("export of %s was compiled to: %s", request.file_path, timings->plan);
             return finish(ExportResult::Outcome::Ok, "");
         }
         catch (const std::exception &e)

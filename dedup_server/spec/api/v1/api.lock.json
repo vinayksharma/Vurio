@@ -371,7 +371,9 @@
       "9": "pipeline_environment: string",
       "10": "pipeline_minor: int32",
       "11": "features: list of string",
-      "12": "export_formats: list of string"
+      "12": "export_formats: list of string",
+      "13": "working_space: string",
+      "14": "engine_epoch: int32"
     },
     "AdjustmentsFileRequest": {
       "1": "file_path: string"

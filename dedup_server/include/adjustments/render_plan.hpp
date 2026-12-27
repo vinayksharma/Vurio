@@ -36,6 +36,20 @@ namespace MediaDedup::Adjustments
             int depth = 0;
         };
         std::vector<Stage> stages;
+        // PIPE-COMPILE-1 §10: what the render was compiled to, in the
+        // order it ran: `run[M C] sharpen run[M] split{run[C] | kept}`.
+        // A run names its ops after merging (M a matrix, A an affine on
+        // encoded values, C a curve, K a kernel); `geometry[rotate crop]`
+        // is one resampling; in a split the lanes are parted by `|`, `-`
+        // is a lane with nothing to run and `kept` one whose picture was
+        // taken from the cache.
+        std::string plan;
+        void note(const std::string &token)
+        {
+            if (!plan.empty() && plan.back() != '{' && token != "}")
+                plan += ' ';
+            plan += token;
+        }
 
         void add(std::string name, double ms, int depth = 0) { stages.push_back({std::move(name), ms, depth}); }
         // The sum of the trunk stages.
