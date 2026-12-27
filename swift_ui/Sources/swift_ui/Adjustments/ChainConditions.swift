@@ -48,6 +48,14 @@ struct ConditionField: Identifiable, Equatable {
     /// What the list button writes. A time is not compared as it is: the
     /// usual question is the hour on the camera's clock (CAP-1a).
     var inserted: String { kind == "time" ? "\(path).getHours()" : path }
+
+    /// CAP-1b: a recipe's knobs as values a condition can read.
+    static func knobs(_ values: [String: Double]) -> [ConditionField] {
+        values.keys.sorted().map {
+            ConditionField(path: "params.\($0)", kind: "number", optional: false, hasValue: true,
+                           valueText: String(format: "%.2f", values[$0] ?? 0))
+        }
+    }
 }
 
 /// The server's verdict on an expression.
@@ -151,7 +159,11 @@ struct ConditionEditor: View {
     }
 
     /// The saved condition and the photo it is answered for.
-    private var refreshKey: String { "\(itemID)|\(condition ?? "")|\(model.filePath ?? "")" }
+    private var refreshKey: String {
+        // CAP-1b: a knob moved may change the answer.
+        let knobs = model.document.knobValues(forItem: itemID).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+        return "\(itemID)|\(condition ?? "")|\(model.filePath ?? "")|\(knobs.joined(separator: ","))"
+    }
 
     private var insertMenu: some View {
         Menu {
@@ -233,7 +245,8 @@ struct ConditionEditor: View {
     private func refresh() async {
         draft = condition ?? draft
         if condition != nil { adding = false; draftError = "" }
-        check = await RecipesModel.shared.checkCondition(condition ?? "", filePath: model.filePath)
+        check = await RecipesModel.shared.checkCondition(condition ?? "", filePath: model.filePath,
+                                                         parameters: model.document.knobValues(forItem: itemID))
     }
 
     private func cancel() {
@@ -263,7 +276,8 @@ struct ConditionEditor: View {
         busy = true
         let started = generation
         Task {
-            let result = await RecipesModel.shared.checkCondition(text, filePath: model.filePath)
+            let result = await RecipesModel.shared.checkCondition(text, filePath: model.filePath,
+                                                                  parameters: model.document.knobValues(forItem: itemID))
             busy = false
             guard generation == started else { return }
             guard result.ok else {
