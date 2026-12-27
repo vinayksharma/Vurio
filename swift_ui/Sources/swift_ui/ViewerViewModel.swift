@@ -422,6 +422,100 @@ final class ViewerViewModel: ObservableObject {
 
     @Published private(set) var isRestoringFolded = false
 
+    /// EJECT-FOLD-2: the day of the photo in view and how many of its
+    /// ejected photos are shown on their own, which a fold would put away.
+    /// Counted here, not taken from the server's count: the viewer holds
+    /// whole days, and a photo ejected a moment ago in this strip counts
+    /// before the server's rows are fetched again. nil outside the
+    /// timeline, during a search, or when the day has none.
+    var unfoldedOfSelectedDay: (day: String, count: Int)? {
+        guard !isGroupMode, searchQuery.isEmpty, filterClusterId == 0, let id = selectedID,
+              let day = days.first(where: { $0.files.contains { $0.id == id } }) else { return nil }
+        let count = day.files.filter { $0.isEjected && !$0.ejectedFolded }.count
+        return count > 0 ? (day.day, count) : nil
+    }
+
+    /// True when the day's folded photos may be unfolded from here: the
+    /// same days on which `foldedOfSelectedDay` offers the restore, outside
+    /// a search.
+    var canUnfoldSelectedDay: Bool {
+        foldedOfSelectedDay != nil && searchQuery.isEmpty && filterClusterId == 0
+    }
+
+    @Published private(set) var isFolding = false
+
+    /// Fold the ejected photos of the selected photo's day into its tile
+    /// (they leave the strip), or put the folded ones back in the strip.
+    /// Runs after any eject still on its way, so that one is folded too.
+    /// If the fold hides the photo in view, the nearest photo still shown
+    /// is selected.
+    func setFoldOfSelectedDay(_ folded: Bool) {
+        guard !isFolding, !isRestoringFolded,
+              let dayKey = (folded ? unfoldedOfSelectedDay?.day : foldedOfSelectedDay?.day) else { return }
+        isFolding = true
+        enqueue { [self] in
+            defer { isFolding = false }
+            do {
+                guard let client = VurioGrpcClient.shared.duplicates else { return }
+                let response = try await client.setDayEjectFold(.with { $0.day = dayKey; $0.folded = folded })
+                if let note = DuplicatesCoordinator.unfoldDidNotHold(folded: folded, response: response) { MessageCenter.shared.post(note) }
+                await refetchDaysKeepingSelection()
+                NotificationCenter.default.post(name: .ejectFoldChanged, object: self)
+            } catch {
+                MessageCenter.shared.post("\(folded ? "Fold" : "Unfold") failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Take the server's rows for the days held. A selected photo that is
+    /// no longer in the strip (folded away) hands the selection to the
+    /// nearest photo that is: the next one first, then the one before.
+    private func refetchDaysKeepingSelection() async {
+        guard !isGroupMode, !days.isEmpty else { return }
+        let before = images.map(\.id)
+        guard let fetched = await fetchDays(offset: Int32(windowStart), limit: Int32(days.count)), !fetched.isEmpty else { return }
+        days = fetched
+        for pending in pendingEjects { markEjectedInDays(pending, isEjected: true) }
+        rebuildItems()
+        let shown = Set(images.map(\.id))
+        selection = selection.intersection(shown)
+        guard let id = selectedID, !shown.contains(id) else { return }
+        let next = Self.nearestShown(to: id, in: before, shown: shown) ?? images.first?.id
+        selectedID = next
+        if let next {
+            scrollTarget = ScrollTarget(id: next, anchor: .center, animated: true)
+        }
+    }
+
+    /// The id nearest to `id` in `order` that is in `shown`: at equal
+    /// distance the later one. nil when `id` is not in `order` or nothing
+    /// of `order` is shown.
+    nonisolated static func nearestShown(to id: String, in order: [String], shown: Set<String>) -> String? {
+        guard let at = order.firstIndex(of: id) else { return nil }
+        var distance = 1
+        while at + distance < order.count || at - distance >= 0 {
+            if at + distance < order.count, shown.contains(order[at + distance]) { return order[at + distance] }
+            if at - distance >= 0, shown.contains(order[at - distance]) { return order[at - distance] }
+            distance += 1
+        }
+        return nil
+    }
+
+    /// EJECT-FOLD-2: VU or Settings changed what is folded while this
+    /// strip was held; take the server's rows. Our own changes are skipped.
+    private var foldObserver: NSObjectProtocol?
+
+    func observeFoldChanges() {
+        guard foldObserver == nil else { return }
+        foldObserver = NotificationCenter.default.addObserver(forName: .ejectFoldChanged, object: nil, queue: .main) { [weak self] note in
+            let sender = note.object as AnyObject?
+            Task { @MainActor [weak self] in
+                guard let self, sender !== self else { return }
+                self.enqueue { [weak self] in await self?.refetchDaysKeepingSelection() }
+            }
+        }
+    }
+
     /// Restore every folded ejected photo of the selected photo's day. They
     /// come back into the strip at their places; the selection stays.
     func restoreFoldedOfSelectedDay() {
@@ -443,7 +537,7 @@ final class ViewerViewModel: ObservableObject {
                     for pending in pendingEjects { markEjectedInDays(pending, isEjected: true) }
                     rebuildItems()
                 }
-                NotificationCenter.default.post(name: .ejectFoldChanged, object: nil)
+                NotificationCenter.default.post(name: .ejectFoldChanged, object: self)
             } catch {
                 MessageCenter.shared.post("Restore failed: \(error.localizedDescription)")
             }

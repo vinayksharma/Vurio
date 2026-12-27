@@ -805,6 +805,8 @@ struct VurioDuplicatesView: View {
                         },
                         onRestoreFolded: { coordinator.restoreFolded(day: dayGroup.day) },
                         isRestoringFolded: coordinator.restoringFoldedDays.contains(dayGroup.day),
+                        onSetFold: { folded in coordinator.setFold(day: dayGroup.day, folded: folded) },
+                        isFolding: coordinator.foldingDays.contains(dayGroup.day),
                         showSearchBadges: allViewModel.isSearchActive,
                         rowIndex: index
                     )

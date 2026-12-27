@@ -32,22 +32,42 @@ namespace MediaDedup
             Poco::Logger::get("EjectedFilesOps").warning("Failed to create index (may already exist): " + std::string(e.what()));
         }
 
+        // EJECT-FOLD-2: two columns added since the table first shipped;
+        // "duplicate column" is the normal case on every start after the first.
+        for (const auto &alter : {SQL::kAddEjectedManualFoldColumn, SQL::kAddEjectedUnfoldedAtColumn})
+        {
+            try
+            {
+                auto lease = db.acquireSessionLease();
+                lease.get() << std::string(alter), Poco::Data::Keywords::now;
+            }
+            catch (const Poco::Exception &e)
+            {
+                if (e.displayText().find("duplicate column") == std::string::npos)
+                {
+                    Poco::Logger::get("EjectedFilesOps").error("ejected_files_history fold columns: " + e.displayText());
+                    return false;
+                }
+            }
+        }
+
         if (!AuditOps::ensureTable(db))
             Poco::Logger::get("EjectedFilesOps").warning("Failed to ensure the audit_events table");
 
         return true;
     }
 
-    std::vector<FoldedEjected> EjectedFilesOps::folded(DatabaseManager &db, int after_hours)
+    std::vector<FoldedEjected> EjectedFilesOps::foldStates(DatabaseManager &db, bool auto_fold, int after_hours)
     {
         std::vector<FoldedEjected> out;
         try
         {
             auto lease = db.acquireSessionLease();
             Poco::Data::Session &sess = lease.get();
+            int auto_val = auto_fold ? 1 : 0;
             std::string modifier = "-" + std::to_string(std::max(0, after_hours)) + " hours";
             Statement stmt(sess);
-            stmt << std::string(SQL::kSelectFoldedEjected), Keywords::use(modifier);
+            stmt << std::string(SQL::kSelectEjectedFoldStates), Keywords::use(auto_val), Keywords::use(modifier);
             stmt.execute();
             RecordSet rs(stmt);
             for (auto &row : rs)
@@ -58,14 +78,61 @@ namespace MediaDedup
                 f.file_id = row[0].convert<int>();
                 f.ejected_path = row[1].convert<std::string>();
                 f.day = row[2].convert<std::string>();
+                f.folded = row[3].convert<int>() != 0;
                 out.push_back(std::move(f));
             }
         }
         catch (const std::exception &e)
         {
-            Poco::Logger::get("EjectedFilesOps").error("Failed to list folded ejected files: " + std::string(e.what()));
+            Poco::Logger::get("EjectedFilesOps").error("Failed to list the fold state of ejected files: " + std::string(e.what()));
         }
         return out;
+    }
+
+    std::vector<FoldedEjected> EjectedFilesOps::folded(DatabaseManager &db, int after_hours, bool auto_fold)
+    {
+        std::vector<FoldedEjected> out = foldStates(db, auto_fold, after_hours);
+        out.erase(std::remove_if(out.begin(), out.end(), [](const FoldedEjected &f) { return !f.folded; }), out.end());
+        return out;
+    }
+
+    int EjectedFilesOps::setFolded(DatabaseManager &db, const std::vector<int> &file_ids, bool folded)
+    {
+        if (file_ids.empty())
+            return 0;
+        int changed = 0;
+        try
+        {
+            auto lease = db.acquireSessionLease();
+            Poco::Data::Session &sess = lease.get();
+            // The ids are integers of ours, so they are written into the
+            // statement; in slices, to stay under SQLite's limits.
+            const std::size_t kSlice = 500;
+            for (std::size_t start = 0; start < file_ids.size(); start += kSlice)
+            {
+                std::string ids;
+                const std::size_t end = std::min(file_ids.size(), start + kSlice);
+                for (std::size_t i = start; i < end; ++i)
+                {
+                    if (!ids.empty())
+                        ids += ",";
+                    ids += std::to_string(file_ids[i]);
+                }
+                Statement stmt(sess);
+                stmt << std::string(folded
+                                        ? "UPDATE ejected_files_history SET manual_fold = 1 WHERE file_id IN ("
+                                        : "UPDATE ejected_files_history SET manual_fold = 0, "
+                                          "unfolded_at = datetime('now') WHERE file_id IN (") +
+                            ids + ")";
+                changed += static_cast<int>(stmt.execute());
+            }
+        }
+        catch (const std::exception &e)
+        {
+            Poco::Logger::get("EjectedFilesOps").error("Failed to set the fold state of ejected files: " + std::string(e.what()));
+            return -1;
+        }
+        return changed;
     }
 
     bool EjectedFilesOps::insert(DatabaseManager &db, const EjectedFileHistory &history)
