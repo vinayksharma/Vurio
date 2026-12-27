@@ -41,6 +41,14 @@ Things to know when driving it:
   wheel. Take a screenshot before the first click: coordinates are
   window-relative only if the window is where `start` put it.
 - Two trials can run at once under different names.
+- **A locked screen stops every app check.** While the Mac's screen is
+  locked the window server gives no picture of a window and takes no
+  clicks, and only the owner can unlock it. `start` then still runs
+  the pair and exits 3; `shot` and `click` refuse with exit 3;
+  `scripts/trial.sh locked` asks. What can still be checked is the
+  server's side: `<trial>/server.log` and the catalogue's database
+  (`sqlite3 -readonly <trial>/home/catalogues/default/catalogue.db`).
+  An app check that could not be done is written down as not done.
 
 ## What the exports set holds
 

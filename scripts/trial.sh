@@ -16,6 +16,7 @@
 #   scripts/trial.sh coverage          what the exports set holds, as markdown
 #   scripts/trial.sh click [name] x y [double]   a click at a window point
 #   scripts/trial.sh tools             builds the drag and scroll helpers
+#   scripts/trial.sh locked            exit 3 when the screen is locked
 #
 # The build used is this checkout's (dedup_server/build, swift_ui/.build).
 set -u
@@ -39,7 +40,7 @@ CAT="$HOME_DIR/catalogues/default"
 GROUP="trial-$name"
 
 say() { print -r -- "trial[$name]: $*"; }
-die() { print -ru2 -- "trial[$name]: $*"; exit 1; }
+die() { print -ru2 -- "trial[$name]: $1"; exit ${2:-1}; }
 
 alive() { [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null; }
 
@@ -68,6 +69,19 @@ server_stop() {
 }
 
 app_pid() { cat "$T/app.pid" 2>/dev/null; }
+
+# True while the Mac's screen is locked. A locked screen hands out no
+# window pictures and takes no clicks; only the owner can unlock it.
+screen_locked() {
+  ioreg -n Root -d1 -a 2>/dev/null | python3 -c '
+import plistlib, sys
+try:
+    users = plistlib.loads(sys.stdin.buffer.read()).get("IOConsoleUsers", [])
+    sys.exit(0 if any(u.get("CGSSessionScreenIsLocked") for u in users) else 1)
+except Exception:
+    sys.exit(1)'
+}
+need_screen() { screen_locked && die "the screen is locked: no screenshots or clicks until the owner unlocks it (exit 3)" 3; }
 
 window() {  # runs an AppleScript line against the trial app's process
   osascript -e "tell application \"System Events\" to tell (first process whose unix id is $(app_pid)) to $1" 2>/dev/null
@@ -103,13 +117,14 @@ make)
     [[ "$d" == [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] ]] || d=$(date -r "$1" +%Y-%m-%d)
     print -r -- "$d"
   }
-  put() { # put <source> [new name]: copy into its day's folder
-    local day; day=$(day_of "$1"); local dest="$CAT/vurio/$day"
+  put() { # put <source> [new name] [made from]: copy into its day's folder
+    local from="${3:-$1}"
+    local day; day=$(day_of "$from"); local dest="$CAT/vurio/$day"
     mkdir -p "$dest"
     cp -p "$1" "$dest/${2:-${1:t}}"
-    print -r -- "${day}\t${2:-${1:t}}\t$1" >> "$T/photos.tsv"
+    print -r -- "${day}"$'\t'"${2:-${1:t}}"$'\t'"$from" >> "$T/photos.tsv"
   }
-  print -r -- "day\tname\tcopied from" > "$T/photos.tsv"
+  print -r -- "day"$'\t'"name"$'\t'"copied from" > "$T/photos.tsv"
   jpegs=("$SOURCE"/*.(jpg|jpeg|JPG|JPEG)(N.on))
   chosen=("${(@f)$(pick $photos $jpegs)}")
   for f in $chosen; do put "$f"; done
@@ -121,7 +136,7 @@ make)
     put "$f" "${f:t:r}-copy.${f:e}"
     tmp="$T/near-$k.jpg"
     sips -Z 1600 -s format jpeg -s formatOptions 70 "$f" --out "$tmp" >/dev/null 2>&1 &&
-      { touch -r "$f" "$tmp"; put "$tmp" "${f:t:r}-small.jpg"; rm -f "$tmp"; }
+      { touch -r "$f" "$tmp"; put "$tmp" "${f:t:r}-small.jpg" "$f"; rm -f "$tmp"; }
   done
   if (( raws > 0 )); then
     rawfiles=("$SOURCE"/raw/*/*(N.on))
@@ -141,6 +156,15 @@ start)
   server_start
   VURIO_INSTANCE_GROUP="$GROUP" "$APP_BIN" >>"$T/app.log" 2>&1 &
   echo $! > "$T/app.pid"
+  if screen_locked; then
+    # The pair still runs and can be checked from the server's side (its
+    # log, the catalogue's database), but nothing of the window.
+    sleep 3
+    alive "$T/app.pid" || die "the app exited; see $T/app.log"
+    say "server pid $(cat "$T/server.pid"), app pid $(app_pid)"
+    say "THE SCREEN IS LOCKED: the window cannot be placed, pictured or clicked"
+    exit 3
+  fi
   for i in {1..60}; do
     [ "$(window 'count of windows')" -ge 1 ] 2>/dev/null && break
     alive "$T/app.pid" || die "the app exited; see $T/app.log"
@@ -166,8 +190,13 @@ stop)
   say "stopped"
   ;;
 
+locked)
+  if screen_locked; then say "the screen is locked"; exit 3; else say "the screen is unlocked"; fi
+  ;;
+
 shot)
   alive "$T/app.pid" || die "not running"
+  need_screen
   out="${1:-$T/shots/$(date +%Y%m%d-%H%M%S).png}"
   mkdir -p "${out:h}"
   # Wherever the window is now.
@@ -201,6 +230,7 @@ click)
   # click <x> <y> [double]: a click at a point of the WINDOW (points from
   # its top left), so a script does not depend on where the window is.
   alive "$T/app.pid" || die "not running"
+  need_screen
   pos=$(window 'get position of window 1'); [ -n "$pos" ] || die "the app has no window"
   wx=${pos%%,*}; wy=${pos##*, }
   x=$(( wx + ${1:?x} )); y=$(( wy + ${2:?y} ))
@@ -264,7 +294,7 @@ PY
   ;;
 
 *)
-  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
   ;;
 esac

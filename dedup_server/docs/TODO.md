@@ -111,6 +111,16 @@ as well, whatever their "Depends on" column says.
 
 Each with what has to be said before it can be built.
 
+- **An unlocked screen (found 2026-12-27, blocks every app check).**
+  The Mac locks its screen when the owner leaves; a locked screen gives
+  no picture of a window and takes no clicks, and the agent does not
+  and must not get past the lock. Until the screen stays unlocked
+  while the run works (the lock turned off for the run, or a second
+  user session or machine kept for it), rule 2's app check cannot be
+  done: containers are built, tested and pushed, and wait unmerged
+  with "app check not done: screen locked" in their pull request.
+  `scripts/trial.sh locked` tells (exit 3 when locked).
+
 - **SEARCH-1.** What is wrong with search today, with examples of
   queries and what they should have found.
 - **EXPORT-2.** What to make faster or smaller: one photo, a day, the AI
@@ -141,7 +151,7 @@ One row per container; the agent keeps it current (rule 3).
 
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
-| 0 | `run/trial-harness` | to do | | |
+| 0 | `run/trial-harness` | parked | #101 | Built and pushed 2026-12-27. Checked from the server's side (58 files scanned, 9 duplicate groups, thumbnails, the app paired). The window half (place, screenshot, click) could not be run: the screen was locked. Merge once `scripts/trial.sh start && scripts/trial.sh shot` gives a picture. |
 | 1 | `run/verify-built` | to do | | |
 | 2 | `eject-fold-manual` | to do | | |
 | 3 | `audit-trail` | to do | | |
