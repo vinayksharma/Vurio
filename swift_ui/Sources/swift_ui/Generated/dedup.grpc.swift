@@ -5103,8 +5103,10 @@ extension Vurio_Dedup_RecipesServiceClientProtocol {
 
   /// CAP-1b: moves the knobs of one applied recipe. The values are written
   /// into the drivers that follow those parameters and the values the
-  /// drivers give are written into their steps; nothing else in the chain
-  /// changes and nothing is saved. The answer also lists the recipe's
+  /// drivers give are written into their steps; a step or branch of that
+  /// recipe whose condition reads a parameter is switched on or off by the
+  /// condition's new answer; nothing else in the chain changes and nothing
+  /// is saved. The answer also lists the recipe's
   /// parameters as they now stand; with no `values` it only lists them.
   ///
   /// - Parameters:
@@ -9824,8 +9826,10 @@ internal protocol Vurio_Dedup_RecipesServiceProvider: CallHandlerProvider {
 
   /// CAP-1b: moves the knobs of one applied recipe. The values are written
   /// into the drivers that follow those parameters and the values the
-  /// drivers give are written into their steps; nothing else in the chain
-  /// changes and nothing is saved. The answer also lists the recipe's
+  /// drivers give are written into their steps; a step or branch of that
+  /// recipe whose condition reads a parameter is switched on or off by the
+  /// condition's new answer; nothing else in the chain changes and nothing
+  /// is saved. The answer also lists the recipe's
   /// parameters as they now stand; with no `values` it only lists them.
   func setChainParameters(request: Vurio_Dedup_SetChainParametersRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_SetChainParametersResponse>
 }
@@ -10083,8 +10087,10 @@ internal protocol Vurio_Dedup_RecipesServiceAsyncProvider: CallHandlerProvider, 
 
   /// CAP-1b: moves the knobs of one applied recipe. The values are written
   /// into the drivers that follow those parameters and the values the
-  /// drivers give are written into their steps; nothing else in the chain
-  /// changes and nothing is saved. The answer also lists the recipe's
+  /// drivers give are written into their steps; a step or branch of that
+  /// recipe whose condition reads a parameter is switched on or off by the
+  /// condition's new answer; nothing else in the chain changes and nothing
+  /// is saved. The answer also lists the recipe's
   /// parameters as they now stand; with no `values` it only lists them.
   func setChainParameters(
     request: Vurio_Dedup_SetChainParametersRequest,

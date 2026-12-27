@@ -12,6 +12,7 @@
 #include "adjustments/auto_enhance.hpp"
 #include "adjustments/condition.hpp"
 #include "adjustments/conditions.hpp"
+#include "adjustments/pipeline_requirements.hpp"
 #include <cstdio>
 #include "adjustments/recipe_store.hpp"
 #include "adjustments/scene_signals.hpp"
@@ -122,7 +123,14 @@ public:
         using namespace MediaDedup::Adjustments;
         const auto& engine = ConditionEngine::instance();
         const bool has_file = !request->file_path().empty();
-        const nlohmann::json values = has_file ? Conditions::bindingsFor(request->file_path()) : nlohmann::json::object();
+        nlohmann::json values = has_file ? Conditions::bindingsFor(request->file_path()) : nlohmann::json::object();
+        // CAP-1b: what `params.<id>` reads, from the caller (the knobs of
+        // the recipe the condition belongs to).
+        {
+            nlohmann::json params = nlohmann::json::object();
+            for (const auto& [id, value] : request->parameters()) params[id] = value;
+            values[ConditionEngine::kParams] = std::move(params);
+        }
         for (const auto& field : engine.fields()) {
             auto* f = reply->add_fields();
             f->set_path(field.path);
@@ -145,6 +153,11 @@ public:
         std::string error;
         if (!engine.check(request->expression(), error)) {
             reply->set_error_message(error);
+            return grpc::Status::OK;
+        }
+        for (const auto& id : PipelineRequirements::parametersRead(request->expression())) {
+            if (request->parameters().count(id)) continue;
+            reply->set_error_message("the condition reads the parameter '" + id + "', which the recipe does not have");
             return grpc::Status::OK;
         }
         reply->set_ok(true);
@@ -177,7 +190,8 @@ public:
         nlohmann::json chain;
         std::string error;
         if (!RecipeStore::parseChain(request->chain_json(), chain, error) ||
-            !Drivers::validate(chain, ToolRegistry::instance(), error)) {
+            !Drivers::validate(chain, ToolRegistry::instance(), error) ||
+            !Conditions::validate(chain, error)) {
             reply->set_ok(false);
             reply->set_error_message(error);
             return grpc::Status::OK;
@@ -190,6 +204,17 @@ public:
             reply->set_ok(false);
             reply->set_error_message(error);
             return grpc::Status::OK;
+        }
+        // A condition that reads a knob is answered again where the knob now stands.
+        if (!values.empty() && Conditions::hasAny(chain)) {
+            std::vector<std::string> failures;
+            if (request->file_path().empty()) {
+                reply->set_conditions_changed(Conditions::answerParameters(chain, nullptr, scope, &failures));
+            } else {
+                const nlohmann::json bindings = Conditions::bindingsFor(request->file_path());
+                reply->set_conditions_changed(Conditions::answerParameters(chain, &bindings, scope, &failures));
+            }
+            for (const auto& failure : failures) reply->add_condition_errors(failure);
         }
         reply->set_ok(true);
         reply->set_chain_json(chain.dump());

@@ -12,6 +12,7 @@
 //   signal.<id>       the scene signal a driven value follows
 //   field.<path>      the value a condition reads ("field.source.iso")
 //   spec.parameters   the pipeline has parameters its values follow (CAP-1b)
+//   spec.parameters.conditions   a condition reads a parameter (params.<id>)
 // A build has a tool or mask source at every version up to its own.
 //
 // A pipeline file may list its requirements (`requires`); export writes
@@ -32,6 +33,8 @@ namespace MediaDedup::Adjustments::PipelineRequirements
 
     // CAP-1b: the pipeline declares parameters and has values that follow them.
     constexpr const char *kParametersFeature = "spec.parameters";
+    // CAP-1b: a condition reads one of them.
+    constexpr const char *kParameterConditionsFeature = "spec.parameters.conditions";
 
     // Everything this build has, sorted. Tools and mask sources are listed
     // at their current version.
@@ -53,4 +56,10 @@ namespace MediaDedup::Adjustments::PipelineRequirements
 
     // The values a condition reads: "source.iso", "scene.noise".
     std::vector<std::string> fieldsRead(const std::string &condition);
+
+    // CAP-1b: the recipe parameters a condition reads as `params.<id>`,
+    // each id once; and whether it names `params` at all (`'x' in params`
+    // and `params['x']` read it without an id this can see).
+    std::vector<std::string> parametersRead(const std::string &condition);
+    bool usesParameters(const std::string &condition);
 }

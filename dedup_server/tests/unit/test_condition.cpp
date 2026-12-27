@@ -121,3 +121,27 @@ TEST(ConditionTest, TheFieldsAreTheEnvironmentsDeclarations)
     EXPECT_TRUE(raw);
     EXPECT_TRUE(faces);
 }
+
+// CAP-1b: a condition reads a recipe parameter as params.<id>.
+TEST(ConditionTest, AParameterIsReadByItsId)
+{
+    const auto &engine = ConditionEngine::instance();
+    std::string error;
+    bool answer = false;
+    ASSERT_TRUE(engine.check("params.warmth > 0", error)) << error;
+    ASSERT_TRUE(engine.evaluate("params.warmth > 0", json{{"params", {{"warmth", 0.25}}}}, answer, error)) << error;
+    EXPECT_TRUE(answer);
+    ASSERT_TRUE(engine.evaluate("params.warmth > 0", json{{"params", {{"warmth", -0.5}}}}, answer, error)) << error;
+    EXPECT_FALSE(answer);
+    // One that is not bound has no answer: an error, as any failure while running.
+    EXPECT_FALSE(engine.evaluate("params.warmth > 0", json{{"params", json::object()}}, answer, error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(engine.evaluate("params.warmth > 0", json::object(), answer, error));
+    // Its values are numbers and nothing else.
+    EXPECT_FALSE(engine.evaluate("true", json{{"params", {{"warmth", "warm"}}}}, answer, error));
+    EXPECT_NE(error.find("warmth"), std::string::npos) << error;
+    EXPECT_FALSE(engine.evaluate("true", json{{"params", 3}}, answer, error));
+    // The fields list is the environment's fixed values: no parameter in it.
+    for (const auto &f : engine.fields())
+        EXPECT_NE(f.path.rfind("params.", 0), 0u) << f.path;
+}

@@ -78,6 +78,13 @@ development library: contrast 0.35 to 0.91 (5th to 95th percentile,
 median 0.70), colourfulness 0.15 to 0.81 (median 0.40), shadows above
 zero on a third.
 
+Added by CAP-1b (2026-12-27): `params`, a map from a recipe parameter's
+id to the number its knob stands at (§5d). `params.warmth > 0` reads one;
+`has(params.tone)` or `'tone' in params` asks whether it is there. It is
+a CEL map (`map(string, double)`), not a message: the ids are the
+recipe's, so the environment cannot list them. What an id must be is
+checked against the recipe, not by CEL (§5d).
+
 `layers` and `group` (LAYER-1, LAYER-2) are not in v1: nothing computes
 them yet.
 
@@ -98,7 +105,7 @@ Rules every implementation follows:
 
 ### 4.2 Conformance cases
 
-`conformance.json` holds 42 cases (26 from SPEC-1, 16 added with CAP-1a) as `{name, when, bindings, expect}`,
+`conformance.json` holds 51 cases (26 from SPEC-1, 16 added with CAP-1a, 9 with CAP-1b for `params`) as `{name, when, bindings, expect}`,
 where `expect` is `true`, `false`, or `"rejected"`. The server's unit test
 `ConditionTest.EveryConformanceCaseGivesThePublishedAnswer` runs them. An
 implementation in another stack runs the same file.
@@ -259,6 +266,7 @@ handled honestly by a build from today.
 | `signal.<id>` | the scene signal a driven value follows |
 | `field.<path>` | the value a condition reads: `field.source.iso` |
 | `spec.parameters` | the pipeline has parameters that its values follow (§5d) |
+| `spec.parameters.conditions` | a condition reads a parameter, `params.<id>` (§5d) |
 
 A build has a tool or a mask source at every version up to its own.
 
@@ -390,9 +398,37 @@ at the next start, as for any change to a packaged recipe; an edited one
 is left alone. Photographs a recipe was applied to before keep their
 chain as it is, without knobs.
 
-Not built: a condition reading a parameter (`params.warmth > 0`), making
-or editing parameters in the app (they come from a pipeline file), and
-the knobs on the recipe browser before applying.
+**A condition that reads a knob** (2026-12-27). A step or a branch may
+act only where a knob stands somewhere: `"when": "params.grain > 0"`, or
+with the photograph, `"when": "params.clean >= 0.5 && source.iso >= 1600"`.
+
+- `params.<id>` is the knob's value, a number. The scope is the same as
+  for a driver: the knobs of the recipe the step belongs to.
+- A recipe is refused (import, save, update) when a condition reads
+  `params.<id>` and the recipe has no parameter of that id. The message
+  names the step and the parameter. `params['x']` and `'x' in params` are
+  not checked this way; a missing key read with `[]` fails while running
+  and counts as no (§4.1 rule 5).
+- *Apply*: the knobs are set first, then the conditions are answered, so
+  a condition sees the values the recipe is applied with.
+- *Moving a knob* (`SetChainParameters`): the conditions of that recipe
+  that read a parameter are answered again, on as well as off; the reply
+  says how many steps changed (`conditions_changed`). A condition that
+  reads no parameter is left as it stands, because the knob cannot have
+  changed its answer and the user may have switched its step by hand.
+  With `file_path` the photograph's values are bound too; without it a
+  condition that also reads the photograph is left alone.
+- A step switched by hand whose condition reads a knob goes back to the
+  condition's answer when a knob of its recipe is next moved.
+- `CheckCondition.parameters` gives the knobs to check and answer a
+  condition against; a `params.<id>` not among them is refused.
+- A recipe with such a condition requires `spec.parameters.conditions`,
+  so a build from before refuses it by name rather than failing on an
+  unknown variable.
+- Identity: the condition text is already in the recipe's hash.
+
+Not built: making or editing parameters in the app (they come from a
+pipeline file), and the knobs on the recipe browser before applying.
 
 ## 6. Parts
 

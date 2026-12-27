@@ -1786,6 +1786,12 @@ struct Vurio_Dedup_SetChainParametersRequest: Sendable {
   /// recipe's own chain, before it is applied).
   var wholeChain: Bool = false
 
+  /// The photograph the chain is on. A condition of that recipe that
+  /// reads a parameter (`params.<id>`) is answered again and its step
+  /// switched on or off; with "" only the conditions that read nothing of
+  /// the photograph are.
+  var filePath: String = String()
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -1812,6 +1818,12 @@ struct Vurio_Dedup_SetChainParametersResponse: Sendable {
 
   /// The recipe's parameters as they now stand.
   var parameters: [Vurio_Dedup_RecipeParameter] = []
+
+  /// How many steps and branches a condition switched on or off.
+  var conditionsChanged: Int32 = 0
+
+  /// Conditions that had no answer; their steps are as they were.
+  var conditionErrors: [String] = []
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2162,6 +2174,11 @@ struct Vurio_Dedup_CheckConditionRequest: Sendable {
 
   /// Answer it for this photograph; "" = check it without answering.
   var filePath: String = String()
+
+  /// The parameters of the recipe the condition belongs to, by id, each at
+  /// the value its knob stands at: what `params.<id>` reads. A condition
+  /// that reads one not listed here is refused.
+  var parameters: Dictionary<String,Double> = [:]
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -2885,6 +2902,14 @@ struct Vurio_Dedup_ToolDescriptors: Sendable {
   /// them: "jpeg", "png", "tiff", then "heic", "webp" and "avif" when the
   /// server's encoders have them.
   var exportFormats: [String] = []
+
+  /// The space a chain's steps work in: "linear-srgb", linear light with
+  /// the sRGB primaries (spec/pipeline/v1/rendering.md).
+  var workingSpace: String = String()
+
+  /// Raised whenever what a chain does to pixels changes. A render kept
+  /// under another epoch is stale.
+  var engineEpoch: Int32 = 0
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -6683,7 +6708,7 @@ extension Vurio_Dedup_RecipeParameter: SwiftProtobuf.Message, SwiftProtobuf._Mes
 
 extension Vurio_Dedup_SetChainParametersRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".SetChainParametersRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}chain_json\0\u{3}group_id\0\u{1}values\0\u{3}whole_chain\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}chain_json\0\u{3}group_id\0\u{1}values\0\u{3}whole_chain\0\u{3}file_path\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -6695,6 +6720,7 @@ extension Vurio_Dedup_SetChainParametersRequest: SwiftProtobuf.Message, SwiftPro
       case 2: try { try decoder.decodeSingularStringField(value: &self.groupID) }()
       case 3: try { try decoder.decodeMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufDouble>.self, value: &self.values) }()
       case 4: try { try decoder.decodeSingularBoolField(value: &self.wholeChain) }()
+      case 5: try { try decoder.decodeSingularStringField(value: &self.filePath) }()
       default: break
       }
     }
@@ -6713,6 +6739,9 @@ extension Vurio_Dedup_SetChainParametersRequest: SwiftProtobuf.Message, SwiftPro
     if self.wholeChain != false {
       try visitor.visitSingularBoolField(value: self.wholeChain, fieldNumber: 4)
     }
+    if !self.filePath.isEmpty {
+      try visitor.visitSingularStringField(value: self.filePath, fieldNumber: 5)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -6721,6 +6750,7 @@ extension Vurio_Dedup_SetChainParametersRequest: SwiftProtobuf.Message, SwiftPro
     if lhs.groupID != rhs.groupID {return false}
     if lhs.values != rhs.values {return false}
     if lhs.wholeChain != rhs.wholeChain {return false}
+    if lhs.filePath != rhs.filePath {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -6728,7 +6758,7 @@ extension Vurio_Dedup_SetChainParametersRequest: SwiftProtobuf.Message, SwiftPro
 
 extension Vurio_Dedup_SetChainParametersResponse: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".SetChainParametersResponse"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ok\0\u{3}error_message\0\u{3}chain_json\0\u{1}resolved\0\u{1}parameters\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}ok\0\u{3}error_message\0\u{3}chain_json\0\u{1}resolved\0\u{1}parameters\0\u{3}conditions_changed\0\u{3}condition_errors\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -6741,6 +6771,8 @@ extension Vurio_Dedup_SetChainParametersResponse: SwiftProtobuf.Message, SwiftPr
       case 3: try { try decoder.decodeSingularStringField(value: &self.chainJson) }()
       case 4: try { try decoder.decodeSingularInt32Field(value: &self.resolved) }()
       case 5: try { try decoder.decodeRepeatedMessageField(value: &self.parameters) }()
+      case 6: try { try decoder.decodeSingularInt32Field(value: &self.conditionsChanged) }()
+      case 7: try { try decoder.decodeRepeatedStringField(value: &self.conditionErrors) }()
       default: break
       }
     }
@@ -6762,6 +6794,12 @@ extension Vurio_Dedup_SetChainParametersResponse: SwiftProtobuf.Message, SwiftPr
     if !self.parameters.isEmpty {
       try visitor.visitRepeatedMessageField(value: self.parameters, fieldNumber: 5)
     }
+    if self.conditionsChanged != 0 {
+      try visitor.visitSingularInt32Field(value: self.conditionsChanged, fieldNumber: 6)
+    }
+    if !self.conditionErrors.isEmpty {
+      try visitor.visitRepeatedStringField(value: self.conditionErrors, fieldNumber: 7)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -6771,6 +6809,8 @@ extension Vurio_Dedup_SetChainParametersResponse: SwiftProtobuf.Message, SwiftPr
     if lhs.chainJson != rhs.chainJson {return false}
     if lhs.resolved != rhs.resolved {return false}
     if lhs.parameters != rhs.parameters {return false}
+    if lhs.conditionsChanged != rhs.conditionsChanged {return false}
+    if lhs.conditionErrors != rhs.conditionErrors {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -7387,7 +7427,7 @@ extension Vurio_Dedup_ValidateChainResponse: SwiftProtobuf.Message, SwiftProtobu
 
 extension Vurio_Dedup_CheckConditionRequest: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".CheckConditionRequest"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}expression\0\u{3}file_path\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}expression\0\u{3}file_path\0\u{1}parameters\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -7397,6 +7437,7 @@ extension Vurio_Dedup_CheckConditionRequest: SwiftProtobuf.Message, SwiftProtobu
       switch fieldNumber {
       case 1: try { try decoder.decodeSingularStringField(value: &self.expression) }()
       case 2: try { try decoder.decodeSingularStringField(value: &self.filePath) }()
+      case 3: try { try decoder.decodeMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufDouble>.self, value: &self.parameters) }()
       default: break
       }
     }
@@ -7409,12 +7450,16 @@ extension Vurio_Dedup_CheckConditionRequest: SwiftProtobuf.Message, SwiftProtobu
     if !self.filePath.isEmpty {
       try visitor.visitSingularStringField(value: self.filePath, fieldNumber: 2)
     }
+    if !self.parameters.isEmpty {
+      try visitor.visitMapField(fieldType: SwiftProtobuf._ProtobufMap<SwiftProtobuf.ProtobufString,SwiftProtobuf.ProtobufDouble>.self, value: self.parameters, fieldNumber: 3)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
   static func ==(lhs: Vurio_Dedup_CheckConditionRequest, rhs: Vurio_Dedup_CheckConditionRequest) -> Bool {
     if lhs.expression != rhs.expression {return false}
     if lhs.filePath != rhs.filePath {return false}
+    if lhs.parameters != rhs.parameters {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
@@ -8601,7 +8646,7 @@ extension Vurio_Dedup_ToolDescriptor: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ToolDescriptors"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}tools\0\u{3}document_version\0\u{3}blend_modes\0\u{3}mask_sources\0\u{3}export_default_format\0\u{3}export_default_quality\0\u{3}export_denoise_available\0\u{3}export_upscale_available\0\u{3}pipeline_environment\0\u{3}pipeline_minor\0\u{1}features\0\u{3}export_formats\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}tools\0\u{3}document_version\0\u{3}blend_modes\0\u{3}mask_sources\0\u{3}export_default_format\0\u{3}export_default_quality\0\u{3}export_denoise_available\0\u{3}export_upscale_available\0\u{3}pipeline_environment\0\u{3}pipeline_minor\0\u{1}features\0\u{3}export_formats\0\u{3}working_space\0\u{3}engine_epoch\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -8621,6 +8666,8 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
       case 10: try { try decoder.decodeSingularInt32Field(value: &self.pipelineMinor) }()
       case 11: try { try decoder.decodeRepeatedStringField(value: &self.features) }()
       case 12: try { try decoder.decodeRepeatedStringField(value: &self.exportFormats) }()
+      case 13: try { try decoder.decodeSingularStringField(value: &self.workingSpace) }()
+      case 14: try { try decoder.decodeSingularInt32Field(value: &self.engineEpoch) }()
       default: break
       }
     }
@@ -8663,6 +8710,12 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if !self.exportFormats.isEmpty {
       try visitor.visitRepeatedStringField(value: self.exportFormats, fieldNumber: 12)
     }
+    if !self.workingSpace.isEmpty {
+      try visitor.visitSingularStringField(value: self.workingSpace, fieldNumber: 13)
+    }
+    if self.engineEpoch != 0 {
+      try visitor.visitSingularInt32Field(value: self.engineEpoch, fieldNumber: 14)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -8679,6 +8732,8 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.pipelineMinor != rhs.pipelineMinor {return false}
     if lhs.features != rhs.features {return false}
     if lhs.exportFormats != rhs.exportFormats {return false}
+    if lhs.workingSpace != rhs.workingSpace {return false}
+    if lhs.engineEpoch != rhs.engineEpoch {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

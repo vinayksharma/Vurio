@@ -351,7 +351,7 @@ namespace MediaDedup::Adjustments
         }
         Validation v = validate(ready.dump());
         if (v.ok)
-            v.ok = Drivers::validateParameters(ready, v.error);
+            v.ok = Drivers::validateParameters(ready, v.error) && Conditions::validateParameters(ready, v.error);
         if (!v.ok)
         {
             r.outcome = Outcome::Invalid;
@@ -422,7 +422,7 @@ namespace MediaDedup::Adjustments
             nlohmann::json ready = prepared(chain, true);
             Validation v = validate(ready.dump());
             if (v.ok)
-                v.ok = Drivers::validateParameters(ready, v.error);
+                v.ok = Drivers::validateParameters(ready, v.error) && Conditions::validateParameters(ready, v.error);
             if (!v.ok)
             {
                 r.outcome = Outcome::Invalid;
@@ -806,7 +806,7 @@ namespace MediaDedup::Adjustments
             nlohmann::json ready = prepared(entry.chain, true);
             Validation v = validate(ready.dump());
             if (v.ok)
-                v.ok = Drivers::validateParameters(ready, v.error);
+                v.ok = Drivers::validateParameters(ready, v.error) && Conditions::validateParameters(ready, v.error);
             if (!v.ok)
             {
                 o.outcome = "error";

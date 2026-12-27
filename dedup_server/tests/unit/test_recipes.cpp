@@ -1008,6 +1008,81 @@ TEST_F(RecipeStoreTest, SetChainParametersMovesOneRecipesKnobsAndListsThem)
     EXPECT_FALSE(reply.ok());
 }
 
+// CAP-1b: a condition that reads a knob is answered where the knob stands:
+// when the recipe is applied, and again when the knob is moved.
+TEST_F(RecipeStoreTest, AConditionOnAKnobFollowsTheKnob)
+{
+    auto &store = RecipeStore::instance();
+    const std::string recipe_chain = R"([
+      {"tool":"grain","params":{"version":1,"amount":0.3},
+       "drivers":{"amount":{"param":"strength","points":[[0,0],[1,0.6]],
+                  "declaration":{"label":"Strength","min":0,"max":1,"default":0.5}}}},
+      {"tool":"vignette","params":{"version":1,"amount":0.3},"when":"params.strength >= 0.7"}
+    ])";
+    auto saved = store.save("Knob", "", recipe_chain, "", false);
+    ASSERT_EQ(saved.outcome, RecipeStore::Outcome::Ok) << saved.error;
+
+    // One that reads a parameter the recipe does not have is not saved.
+    auto refused = store.save("Typo", "", R"([
+      {"tool":"grain","params":{"version":1,"amount":0.3},"when":"params.strength >= 0.7"}])", "", false);
+    EXPECT_EQ(refused.outcome, RecipeStore::Outcome::Invalid);
+    EXPECT_NE(refused.error.find("strength"), std::string::npos) << refused.error;
+
+    // Applied at the default the step is off; applied with the knob high it is on.
+    ASSERT_EQ(store.apply(asset_, saved.recipe->id, RecipeStore::ApplyMode::Replace, 0).outcome, AdjustmentStore::Outcome::Ok);
+    json chain = json::parse(AdjustmentStore::instance().documentJsonFor(asset_))["chain"];
+    ASSERT_EQ(chain.size(), 2u);
+    EXPECT_FALSE(chain[1].value("enabled", true));
+    ASSERT_EQ(store.apply(asset_, saved.recipe->id, RecipeStore::ApplyMode::Replace, 0, {{"strength", 0.9}}).outcome,
+              AdjustmentStore::Outcome::Ok);
+    chain = json::parse(AdjustmentStore::instance().documentJsonFor(asset_))["chain"];
+    EXPECT_TRUE(chain[1].value("enabled", true));
+    EXPECT_EQ(chain[1]["when"], "params.strength >= 0.7");
+
+    // The knob moved down on the photograph: the step goes off, and the reply says one changed.
+    const std::string group = chain[0]["group"]["id"].get<std::string>();
+    MediaDedup::Core::RecipesServiceImpl service;
+    vurio::dedup::SetChainParametersRequest request;
+    request.set_chain_json(chain.dump());
+    request.set_group_id(group);
+    (*request.mutable_values())["strength"] = 0.2;
+    vurio::dedup::SetChainParametersResponse reply;
+    ASSERT_TRUE(service.SetChainParameters(nullptr, &request, &reply).ok());
+    ASSERT_TRUE(reply.ok()) << reply.error_message();
+    EXPECT_EQ(reply.conditions_changed(), 1);
+    EXPECT_EQ(reply.condition_errors_size(), 0);
+    json moved = json::parse(reply.chain_json());
+    EXPECT_FALSE(moved[1].value("enabled", true));
+    // And up again.
+    request.set_chain_json(moved.dump());
+    (*request.mutable_values())["strength"] = 0.7;
+    reply.Clear();
+    ASSERT_TRUE(service.SetChainParameters(nullptr, &request, &reply).ok());
+    EXPECT_EQ(reply.conditions_changed(), 1);
+    EXPECT_TRUE(json::parse(reply.chain_json())[1].value("enabled", true));
+
+    // The export lists what the file needs, and the file comes back in as it left.
+    const json file = json::parse(store.exportJson({saved.recipe->id}));
+    const auto needs = file["pipelines"][0]["requires"].get<std::vector<std::string>>();
+    EXPECT_NE(std::find(needs.begin(), needs.end(), "spec.parameters.conditions"), needs.end());
+    ASSERT_TRUE(store.remove(saved.recipe->id));
+    auto imported = store.importJson(file.dump(), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_TRUE(imported.ok) << imported.error;
+    EXPECT_EQ(imported.imported, 1) << (imported.outcomes.empty() ? "" : imported.outcomes[0].message);
+
+    // CheckCondition answers with the values the caller gives, and refuses a parameter not given.
+    vurio::dedup::CheckConditionRequest check;
+    check.set_expression("params.strength >= 0.7");
+    vurio::dedup::CheckConditionResponse checked;
+    ASSERT_TRUE(service.CheckCondition(nullptr, &check, &checked).ok());
+    EXPECT_FALSE(checked.ok());
+    EXPECT_NE(checked.error_message().find("strength"), std::string::npos);
+    (*check.mutable_parameters())["strength"] = 0.9;
+    checked.Clear();
+    ASSERT_TRUE(service.CheckCondition(nullptr, &check, &checked).ok());
+    EXPECT_TRUE(checked.ok()) << checked.error_message();
+}
+
 // CAP-1b: the packaged recipes have knobs, and at their defaults each gives
 // exactly the values the recipe shipped with before it had any (the files
 // keep those values in `params` and `merge`).

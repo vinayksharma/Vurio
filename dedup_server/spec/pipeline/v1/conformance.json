@@ -80,6 +80,22 @@
     {"name": "scanned, no faces", "when": "has(content.faces) && content.faces == 0.0",
      "bindings": {"content": {"faces": 0}}, "expect": true},
     {"name": "not scanned for faces", "when": "has(content.faces)",
-     "bindings": {"content": {}}, "expect": false}
+     "bindings": {"content": {}}, "expect": false},
+    {"name": "a parameter is a number", "when": "params.warmth > 0",
+     "bindings": {"params": {"warmth": 0.25}}, "expect": true},
+    {"name": "a parameter at zero", "when": "params.warmth > 0",
+     "bindings": {"params": {"warmth": 0}}, "expect": false},
+    {"name": "a parameter beside a scene value", "when": "params.grain > 0.5 && scene.noise < 0.5",
+     "bindings": {"params": {"grain": 1}, "scene": {"noise": 0.2}}, "expect": true},
+    {"name": "a parameter against an integer literal", "when": "params.strength >= 1",
+     "bindings": {"params": {"strength": 1.0}}, "expect": true},
+    {"name": "arithmetic on parameters", "when": "params.a + params.b > 1.0",
+     "bindings": {"params": {"a": 0.75, "b": 0.5}}, "expect": true},
+    {"name": "is the parameter there", "when": "'tone' in params",
+     "bindings": {"params": {"strength": 1}}, "expect": false},
+    {"name": "has() on a parameter", "when": "has(params.tone) && params.tone > 0.0",
+     "bindings": {"params": {"tone": 0.5}}, "expect": true},
+    {"name": "a parameter is not text", "when": "params.warmth == 'warm'", "expect": "rejected"},
+    {"name": "a parameter alone is not an answer", "when": "params.warmth", "expect": "rejected"}
   ]
 }

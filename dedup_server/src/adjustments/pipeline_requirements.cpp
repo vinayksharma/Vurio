@@ -81,9 +81,13 @@ namespace MediaDedup::Adjustments::PipelineRequirements
 
         void condition(const json &holder, std::set<std::string> &out)
         {
-            if (holder.contains("when") && holder["when"].is_string())
-                for (const auto &path : fieldsRead(holder["when"].get<std::string>()))
-                    out.insert("field." + path);
+            if (!holder.contains("when") || !holder["when"].is_string())
+                return;
+            const std::string when = holder["when"].get<std::string>();
+            for (const auto &path : fieldsRead(when))
+                out.insert("field." + path);
+            if (usesParameters(when))
+                out.insert(kParameterConditionsFeature);
         }
 
         void drivers(const json &holder, std::set<std::string> &out)
@@ -168,7 +172,7 @@ namespace MediaDedup::Adjustments::PipelineRequirements
                 return SceneSignals::find(p.name) != nullptr;
             if (p.kind == "field")
                 return hasField(p.name);
-            if (requirement == kParametersFeature)
+            if (requirement == kParametersFeature || requirement == kParameterConditionsFeature)
                 return true;
             return false;
         }
@@ -209,6 +213,8 @@ namespace MediaDedup::Adjustments::PipelineRequirements
                 return "the condition value '" + p.name + "'";
             if (requirement == kParametersFeature)
                 return "recipe parameters";
+            if (requirement == kParameterConditionsFeature)
+                return "conditions that read a recipe parameter";
             return "'" + requirement + "'";
         }
     }
@@ -228,6 +234,7 @@ namespace MediaDedup::Adjustments::PipelineRequirements
         for (const auto &field : ConditionEngine::instance().fields())
             out.insert("field." + field.path);
         out.insert(kParametersFeature);
+        out.insert(kParameterConditionsFeature);
         return {out.begin(), out.end()};
     }
 
@@ -287,7 +294,12 @@ namespace MediaDedup::Adjustments::PipelineRequirements
         return error.empty();
     }
 
-    std::vector<std::string> fieldsRead(const std::string &text)
+    namespace
+    {
+    // Every `root.segment(.segment)*` in a condition whose root is one of
+    // `wanted`, each once, in the order met. A root named alone (no
+    // segment after it) is reported as the root itself when `bare` is set.
+    std::vector<std::string> pathsRead(const std::string &text, const std::set<std::string> &wanted, bool bare = false)
     {
         std::vector<std::string> out;
         const auto ident_start = [](unsigned char c) { return std::isalpha(c) || c == '_'; };
@@ -334,7 +346,7 @@ namespace MediaDedup::Adjustments::PipelineRequirements
                 else
                     break;
             }
-            if (segments.size() >= 2 && roots().count(segments[0]))
+            if (!segments.empty() && wanted.count(segments[0]) && (segments.size() >= 2 || bare))
             {
                 std::string path = segments[0];
                 for (size_t s = 1; s < segments.size(); ++s)
@@ -345,5 +357,30 @@ namespace MediaDedup::Adjustments::PipelineRequirements
             i = std::max(j, i + 1);
         }
         return out;
+    }
+    }
+
+    std::vector<std::string> fieldsRead(const std::string &text)
+    {
+        return pathsRead(text, roots());
+    }
+
+    std::vector<std::string> parametersRead(const std::string &text)
+    {
+        std::vector<std::string> out;
+        const std::string prefix = std::string(ConditionEngine::kParams) + ".";
+        for (const auto &path : pathsRead(text, {ConditionEngine::kParams}))
+        {
+            // params.warmth, never deeper: a parameter is a number.
+            const std::string id = path.substr(prefix.size(), path.find('.', prefix.size()) - prefix.size());
+            if (std::find(out.begin(), out.end(), id) == out.end())
+                out.push_back(id);
+        }
+        return out;
+    }
+
+    bool usesParameters(const std::string &text)
+    {
+        return !pathsRead(text, {ConditionEngine::kParams}, true).empty();
     }
 }

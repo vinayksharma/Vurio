@@ -1,8 +1,11 @@
 #include "adjustments/conditions.hpp"
 
 #include "adjustments/condition.hpp"
+#include "adjustments/drivers.hpp"
+#include "adjustments/pipeline_requirements.hpp"
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <mutex>
 
 namespace MediaDedup::Adjustments::Conditions
@@ -35,29 +38,75 @@ namespace MediaDedup::Adjustments::Conditions
         // Calls `visit(item, what)` for every node and lane, depth first, in
         // chain order. `visit` returns false to stop.
         template <typename Json, typename Visit>
+        bool walk(Json &chain, Visit &&visit);
+
+        template <typename Json, typename Visit>
+        bool walkNode(Json &node, Visit &&visit)
+        {
+            if (!node.is_object())
+                return true;
+            if (!visit(node, "step"))
+                return false;
+            if (!node.contains("lanes") || !node["lanes"].is_array())
+                return true;
+            for (auto &lane : node["lanes"])
+            {
+                if (!lane.is_object())
+                    continue;
+                if (!visit(lane, "branch"))
+                    return false;
+                if (lane.contains("steps") && !walk(lane["steps"], visit))
+                    return false;
+            }
+            return true;
+        }
+
+        template <typename Json, typename Visit>
         bool walk(Json &chain, Visit &&visit)
         {
             if (!chain.is_array())
                 return true;
             for (auto &node : chain)
+                if (!walkNode(node, visit))
+                    return false;
+            return true;
+        }
+
+        std::string groupOf(const nlohmann::json &node)
+        {
+            if (node.is_object() && node.contains("group") && node["group"].is_object())
+                return node["group"].value("id", std::string());
+            return {};
+        }
+
+        // CAP-1b: calls `visit(node, values)` for each top-level node, where
+        // `values` is `bindings` with `params` set to the knobs of the
+        // node's applied recipe. `only`: the nodes of that group alone.
+        template <typename Visit>
+        void eachScope(nlohmann::json &chain, const nlohmann::json &bindings, const std::string *only, Visit &&visit)
+        {
+            if (!chain.is_array())
+                return;
+            std::map<std::string, nlohmann::json> scopes;
+            for (auto &node : chain)
             {
                 if (!node.is_object())
                     continue;
-                if (!visit(node, "step"))
-                    return false;
-                if (!node.contains("lanes") || !node["lanes"].is_array())
+                const std::string group = groupOf(node);
+                if (only && group != *only)
                     continue;
-                for (auto &lane : node["lanes"])
+                auto it = scopes.find(group);
+                if (it == scopes.end())
                 {
-                    if (!lane.is_object())
-                        continue;
-                    if (!visit(lane, "branch"))
-                        return false;
-                    if (lane.contains("steps") && !walk(lane["steps"], visit))
-                        return false;
+                    nlohmann::json values = bindings.is_object() ? bindings : nlohmann::json::object();
+                    nlohmann::json params = nlohmann::json::object();
+                    for (const auto &p : Drivers::parameters(chain, &group))
+                        params[p.value("id", std::string())] = p.value("value", 0.0);
+                    values[ConditionEngine::kParams] = std::move(params);
+                    it = scopes.emplace(group, std::move(values)).first;
                 }
+                visit(node, it->second);
             }
-            return true;
         }
     }
 
@@ -77,6 +126,25 @@ namespace MediaDedup::Adjustments::Conditions
                 error = labelOf(item, what) + ": condition refused: " + reason;
                 return false;
             }
+            return true;
+        });
+    }
+
+    bool validateParameters(const nlohmann::json &chain, std::string &error)
+    {
+        std::vector<std::string> have;
+        for (const auto &p : Drivers::parameters(chain))
+            have.push_back(p.value("id", std::string()));
+        return walk(chain, [&](const nlohmann::json &item, const char *what) {
+            if (!item.contains(kKey) || !item[kKey].is_string())
+                return true;
+            for (const auto &id : PipelineRequirements::parametersRead(item[kKey].get<std::string>()))
+                if (std::find(have.begin(), have.end(), id) == have.end())
+                {
+                    error = labelOf(item, what) + ": the condition reads the parameter '" + id +
+                            "', which the recipe does not have (a parameter is one that a value follows)";
+                    return false;
+                }
             return true;
         });
     }
@@ -170,43 +238,46 @@ namespace MediaDedup::Adjustments::Conditions
         return bindings(SignalService::instance().forFile(file_path), facts);
     }
 
-    int resolve(nlohmann::json &chain, const nlohmann::json &values, std::vector<std::string> *errors)
+    int resolve(nlohmann::json &chain, const nlohmann::json &bindings, std::vector<std::string> *errors)
     {
         int switched_off = 0;
-        walk(chain, [&](nlohmann::json &item, const char *what) {
-            if (!item.contains(kKey) || !item[kKey].is_string())
+        eachScope(chain, bindings, nullptr, [&](nlohmann::json &top, const nlohmann::json &values) {
+            walkNode(top, [&](nlohmann::json &item, const char *what) {
+                if (!item.contains(kKey) || !item[kKey].is_string())
+                    return true;
+                bool answer = false;
+                std::string reason;
+                if (!ConditionEngine::instance().evaluate(item[kKey].get<std::string>(), values, answer, reason))
+                {
+                    answer = false;
+                    if (errors)
+                        errors->push_back(labelOf(item, what) + ": " + reason);
+                }
+                if (!answer && item.value("enabled", true))
+                {
+                    item["enabled"] = false;
+                    ++switched_off;
+                }
                 return true;
-            bool answer = false;
-            std::string reason;
-            if (!ConditionEngine::instance().evaluate(item[kKey].get<std::string>(), values, answer, reason))
-            {
-                answer = false;
-                if (errors)
-                    errors->push_back(labelOf(item, what) + ": " + reason);
-            }
-            if (!answer && item.value("enabled", true))
-            {
-                item["enabled"] = false;
-                ++switched_off;
-            }
-            return true;
+            });
         });
         return switched_off;
     }
 
-    int answer(nlohmann::json &chain, const nlohmann::json &values, std::vector<std::string> *errors)
+    namespace
     {
-        int changed = 0;
-        walk(chain, [&](nlohmann::json &item, const char *what) {
-            if (!item.contains(kKey) || !item[kKey].is_string())
-                return true;
+        // Switch `item` to its condition's answer, on as well as off.
+        // False when the condition has no answer (reported).
+        bool switchTo(nlohmann::json &item, const char *what, const nlohmann::json &values, int &changed,
+                      std::vector<std::string> *errors)
+        {
             bool yes = false;
             std::string reason;
             if (!ConditionEngine::instance().evaluate(item[kKey].get<std::string>(), values, yes, reason))
             {
                 if (errors)
                     errors->push_back(labelOf(item, what) + ": " + reason);
-                return true;
+                return false;
             }
             if (item.value("enabled", true) != yes)
             {
@@ -218,7 +289,40 @@ namespace MediaDedup::Adjustments::Conditions
                 ++changed;
             }
             return true;
+        }
+    }
+
+    int answer(nlohmann::json &chain, const nlohmann::json &bindings, std::vector<std::string> *errors)
+    {
+        int changed = 0;
+        eachScope(chain, bindings, nullptr, [&](nlohmann::json &top, const nlohmann::json &values) {
+            walkNode(top, [&](nlohmann::json &item, const char *what) {
+                if (item.contains(kKey) && item[kKey].is_string())
+                    switchTo(item, what, values, changed, errors);
+                return true;
+            });
         });
+        return changed;
+    }
+
+    int answerParameters(nlohmann::json &chain, const nlohmann::json *bindings, const std::string *group,
+                         std::vector<std::string> *errors)
+    {
+        int changed = 0;
+        eachScope(chain, bindings ? *bindings : nlohmann::json::object(), group,
+                  [&](nlohmann::json &top, const nlohmann::json &values) {
+                      walkNode(top, [&](nlohmann::json &item, const char *what) {
+                          if (!item.contains(kKey) || !item[kKey].is_string())
+                              return true;
+                          const std::string when = item[kKey].get<std::string>();
+                          if (!PipelineRequirements::usesParameters(when))
+                              return true;
+                          if (!bindings && !PipelineRequirements::fieldsRead(when).empty())
+                              return true;
+                          switchTo(item, what, values, changed, errors);
+                          return true;
+                      });
+                  });
         return changed;
     }
 

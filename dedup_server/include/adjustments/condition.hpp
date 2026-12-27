@@ -37,14 +37,22 @@ namespace MediaDedup::Adjustments
         };
         std::vector<Field> fields() const;
 
+        // CAP-1b: the one variable that is not a fixed set of fields. A
+        // condition reads a recipe parameter as `params.<id>`, a number;
+        // which ids there are depends on the recipe, so the checker
+        // accepts any and the chain validation holds them to the recipe's
+        // own (Conditions::validateParameters). Reading an id that is not
+        // bound fails while running.
+        static constexpr const char *kParams = "params";
+
         // The condition parses, uses only declared variables and fields with
         // matching types, and returns a bool. `error` is the checker's
         // message, with the position in the expression.
         bool check(const std::string &expression, std::string &error) const;
 
         // The answer for one photograph. `bindings` is an object keyed by
-        // variable name ({"source": {...}, "scene": {...}}); a variable or
-        // field left out is absent. False with `error` when the condition
+        // variable name ({"source": {...}, "scene": {...}, "params":
+        // {"warmth": 0.25}}); a variable or field left out is absent. False with `error` when the condition
         // does not check, a binding names something undeclared, or the
         // evaluation itself fails (division by zero).
         bool evaluate(const std::string &expression, const nlohmann::json &bindings, bool &answer,
