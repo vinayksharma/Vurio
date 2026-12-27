@@ -202,7 +202,7 @@ goes on when a parked row is checked on the screen and merged.
 | 8 | `processing-pipe-optimization` | merged | #105 | Merged 2026-12-27. Checked in the trial app on a RAW file: the picture follows a slow drag of the exposure slider and is sharp at rest. Not seen: the drag size stepping along its ladder (nothing in the app shows it), and an export's timing line (unit test only). Not done: visible-region rendering, showing the stages in the app. |
 | 8a | `pipe-compile` | merged | #109 | Merged 2026-12-27 by the owner's interactive session. §11 steps 1 to 8 built; 954 unit tests pass. Measured against §12: first of six colour steps dragged 4.6 ms a tick at 2560 (was 7.4), no benchmark chain more than 10 % slower, export and preview within one level, packaged recipes within 3.6 levels of the old engine on 119 photographs. Checked on the trial catalogue: each packaged recipe on ten photographs and five RAW files (server renders, contact sheets), then in the trial app on a RAW file: a three-lane split, each of the four recipes clicked on, a recipe knob dragged, an export with ⇧⌘E written to the trial's export folder. One fault found there and fixed: an export with lanes and a size limit failed. Not done: formulas for the spatial tools in `rendering.md`. |
 | 9 | `auto-tune` | merged | #111 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 967 unit tests pass, the app builds. App check in the trial app, all six steps of #111, on copies of the photographs it names: the lawn, Auto twice, the dark-room DNG, Auto after each of two recipes, a strip selection with two unopened RAF files, a black frame. Seen and left: Auto's messages are behind the viewer (the status bar); an Adobe RGB JPEG changes colour as soon as any chain renders it (noted under CATCHUP-6); VU kept three JPEGs under the import day after the viewer showed their capture days. The question about Auto and a look stays under "Needs the owner". Rows that waited for none of this are unchanged. |
-| 10 | `cap-language` | parked | #112 | Parked 2026-12-27, waiting for the owner's screen (as rows 2, 4 and 9): only the app check is left. Built: a condition reads a recipe parameter (`params.<id>`), choose-one branches (`"choose": "first"`), a recipe runs another by name (the tool `recipe`), and in the app the knob mark on a slider, the knobs in the condition editor and the import result that says which recipes need a newer Vurio. Tried on a trial server with ten copied photographs: all as expected. Not seen on the screen: every app part. Not built: an app control for choose-one or for adding a call. |
+| 10 | `cap-language` | merged | #112 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 973 unit tests pass, the app builds. App check in the trial app on copies of real photographs: the example file and a file needing a later Vurio imported together (the result names each file, the refused one marked "newer" with its reason in full); "Finish by light" applied, its steps shown (the called recipe's two steps, one branch of three chosen, the vignette off at 0.5); the Look knob dragged to 0.9 and back to 0.2 (the vignette on and off, the saturation following); the dial mark on the saturation slider names the knob and offers "Stop following"; the condition editor shows `params.look > 0.5`, its answer, and lists `params.look` with its value. Not seen: the "Dark scene" branch (no dark photograph in the set), a file from a later minor version. Row 11 is free to start. |
 | 11 | `cap-conditions` | to do | | after 10 |
 | 12 | `local-tone` | parked | #113 | Parked 2026-12-27, waiting for the owner's screen (as rows 2, 4, 9 and 10): only the app check is left. Built: two chain tools, `local_tone` (Shadows & Highlights: shadows, highlights, whites, blacks) and `texture`, with formulas in the rendering specification, 4 unit tests and 4 render vectors (none changed). Tried on a trial server with 18 copied photographs, looked at before and after: no halos, texture does not ring. Not seen on the screen: the tools' sliders in the app (they are drawn from the descriptors like every tool). |
 | 13 | `lut-and-icc` | to do | | after 12 |
@@ -861,7 +861,9 @@ goes on when a parked row is checked on the screen and merged.
   changing the specification (additive minor versions, optional condition
   values, no change of output under one parameter version, v2 only for a
   break, vectors never edited, the API lock) are written down. In the app,
-  built 2026-12-27 and not run on the screen: the import result names
+  built 2026-12-27 and seen in the trial app the same day (two files
+  imported at once, one of them needing a tool and a feature this build
+  lacks): the import result names
   each file, shows a refused recipe's reason in full, and marks the ones
   refused for something the server's `features` lack as needing a newer
   Vurio (read from the file's `requires`); a file written for a later
@@ -929,7 +931,10 @@ goes on when a parked row is checked on the screen and merged.
       moved (`SetChainParameters`, which now takes the photograph).
       Requirement name `spec.parameters.conditions`; 9 conformance cases
       added.*
-    - *In the app, built 2026-12-27, not run on the screen: a slider
+    - *In the app, built 2026-12-27 and seen in the trial app the same
+      day on "Finish by light" from the example file (the vignette came
+      on with the Look knob past the middle and went off again below it,
+      the saturation followed the knob): a slider
       whose value follows a knob carries a dial mark naming the knob,
       with "Stop following"; the condition editor lists the recipe's
       knobs as `params.<id>` and answers again when a knob moves.*
