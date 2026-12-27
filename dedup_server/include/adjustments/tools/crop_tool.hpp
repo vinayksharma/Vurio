@@ -40,6 +40,7 @@ namespace MediaDedup::Adjustments
         // RenderPlan::validate).
         bool validate(const ToolState &state, Size input, std::string &error) const override;
         void apply(const ToolState &state, Frame &io, const RenderContext &ctx) const override;
+        bool warp(const ToolState &state, cv::Size input, Warp &out) const override;
         // Pixel rectangle of the crop on a canvas: the same rounding the
         // engine cuts with and displaySize() predicts.
         static cv::Rect pixelRect(const NormRect &rect, int width, int height);

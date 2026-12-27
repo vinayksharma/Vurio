@@ -159,11 +159,62 @@ namespace MediaDedup::Adjustments
         m.at<double>(0, 2) += cw / 2.0 - turned.width / 2.0;
         m.at<double>(1, 2) += ch / 2.0 - turned.height / 2.0;
         cv::Mat out;
-        cv::warpAffine(io.pixels, out, m, cv::Size(cw, ch), cv::INTER_CUBIC, cv::BORDER_CONSTANT,
+        // PIPE-COMPILE-1 §7: Lanczos-4 (bicubic before), the filter of
+        // the merged resampling, so alone or merged it is one picture.
+        cv::warpAffine(io.pixels, out, m, cv::Size(cw, ch), cv::INTER_LANCZOS4, cv::BORDER_CONSTANT,
                        cv::Scalar(0, 0, 0));
         io.pixels = out;
         io.composeAffine(cv::Matx23d(m.at<double>(0, 0), m.at<double>(0, 1), m.at<double>(0, 2),
                                      m.at<double>(1, 0), m.at<double>(1, 1), m.at<double>(1, 2)));
+    }
+
+    bool RotateTool::warp(const ToolState &state, cv::Size input, Warp &out) const
+    {
+        // The same maps as apply(), which stays the reference: quarter
+        // turns move whole pixels, the fine angle turns about the centre
+        // into the canvas rotatedBounds predicts.
+        const RotateState &s = as(state);
+        out = Warp();
+        out.size = input;
+        if (isIdentity(s) || input.area() == 0)
+            return true;
+        const double w0 = input.width, h0 = input.height;
+        switch (s.quarter_turns)
+        {
+        case 1: // pixel (x, y) → (h0 − 1 − y, x)
+            out.pixels = cv::Matx33d(0, -1, h0 - 1, 1, 0, 0, 0, 0, 1);
+            out.canvas = cv::Matx33d(0, -1, h0, 1, 0, 0, 0, 0, 1);
+            out.size = cv::Size(input.height, input.width);
+            break;
+        case 2:
+            out.pixels = cv::Matx33d(-1, 0, w0 - 1, 0, -1, h0 - 1, 0, 0, 1);
+            out.canvas = cv::Matx33d(-1, 0, w0, 0, -1, h0, 0, 0, 1);
+            break;
+        case 3: // pixel (x, y) → (y, w0 − 1 − x)
+            out.pixels = cv::Matx33d(0, 1, 0, -1, 0, w0 - 1, 0, 0, 1);
+            out.canvas = cv::Matx33d(0, 1, 0, -1, 0, w0, 0, 0, 1);
+            out.size = cv::Size(input.height, input.width);
+            break;
+        default: break;
+        }
+        if (std::fabs(s.angle) < 1e-9)
+            return true;
+        const Size turned{static_cast<double>(out.size.width), static_cast<double>(out.size.height)};
+        const Size canvas = rotatedBounds(turned, s.angle);
+        const int cw = static_cast<int>(std::lround(canvas.width));
+        const int ch = static_cast<int>(std::lround(canvas.height));
+        cv::Mat m = cv::getRotationMatrix2D(cv::Point2f(static_cast<float>(turned.width / 2.0),
+                                                        static_cast<float>(turned.height / 2.0)),
+                                            -s.angle, 1.0);
+        m.at<double>(0, 2) += cw / 2.0 - turned.width / 2.0;
+        m.at<double>(1, 2) += ch / 2.0 - turned.height / 2.0;
+        const cv::Matx33d fine(m.at<double>(0, 0), m.at<double>(0, 1), m.at<double>(0, 2), m.at<double>(1, 0), m.at<double>(1, 1),
+                               m.at<double>(1, 2), 0, 0, 1);
+        out.pixels = fine * out.pixels;
+        out.canvas = fine * out.canvas;
+        out.size = cv::Size(cw, ch);
+        out.exact = false;
+        return true;
     }
 
     Size RotateTool::transformSize(const ToolState &state, Size input) const

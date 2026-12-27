@@ -1611,6 +1611,259 @@ TEST(CompiledOps, ARunCutAnywhereIsTheSamePicture)
     EXPECT_LE(cv::norm(f.pixels, whole, cv::NORM_INF), 1e-4);
 }
 
+// ---- PIPE-COMPILE-1 §7: masked lanes
+
+namespace
+{
+    struct Rendered
+    {
+        cv::Mat encoded;
+        std::string stages;
+    };
+
+    Rendered renderOptimised(const json &chain, bool optimise)
+    {
+        Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
+        f.resetAffine();
+        RenderPlan::RenderOptions o;
+        o.optimise = optimise;
+        o.timings = std::make_shared<RenderTimings>();
+        compile(chain).render(f, 0, nullptr, o);
+        ChainEngine::ensure(f, Frame::Domain::Encoded);
+        return {f.pixels, o.timings->summary()};
+    }
+}
+
+TEST(MaskedLanes, ASplitOfColourLanesIsThePictureOfTheForkAndMergePath)
+{
+    // (Node ids are unique in a document, so each lane gets its own.)
+    auto colourSteps = [](const std::string &p)
+    {
+        return json::array({tool((p + "1").c_str(), "exposure", {{"ev", 0.7}}), tool((p + "2").c_str(), "saturation", {{"amount", 0.5}}),
+                            tool((p + "3").c_str(), "curves",
+                                 {{"rgb", json::array({json::array({0, 0.05}), json::array({0.5, 0.42}), json::array({1, 0.97})})}})});
+    };
+    json warm = json::array({tool("m4", "white_balance", {{"temperature", 0.3}}), tool("m5", "bright_contrast", {{"contrast", 0.3}})});
+    auto withMerge = [](json l, const char *blend, double strength)
+    {
+        l["merge"] = {{"blend", blend}, {"strength", strength}};
+        return l;
+    };
+    json bright = lane("ml_lum", "luminance", {{"lo", 0.35}, {"hi", 1.0}, {"knee", 0.2}}, warm);
+    json left = lane("ml_lin", "linear", {{"x0", 0.2}, {"y0", 0.5}, {"x1", 0.8}, {"y1", 0.5}}, colourSteps("ma"));
+    json spot = smallEllipse("ml_spot", colourSteps("mb"));
+    json bare = withMerge(lane("ml_bare", "radial", {{"cx", 0.7}, {"cy", 0.6}, {"rx", 0.2}, {"ry", 0.3}, {"softness", 0.4}}, json::array()), "linear_add", 0.5);
+    auto split = [](const char *id, json lanes) { return json{{"id", id}, {"tool", "split"}, {"lanes", std::move(lanes)}}; };
+
+    std::vector<std::pair<std::string, json>> cases = {
+        {"one lane", json::array({split("ms1", json::array({left}))})},
+        {"a lane in a small box", json::array({split("ms2", json::array({spot}))})},
+        {"a blend and a strength", json::array({split("ms3", json::array({withMerge(left, "screen", 0.6)}))})},
+        {"three lanes: each starts from the split's input, each merges over the one before",
+         json::array({split("ms4", json::array({bright, withMerge(left, "multiply", 0.8), spot}))})},
+        {"a lane with no steps that adds the picture to itself", json::array({split("ms5", json::array({left, bare}))})},
+        {"steps before and after the split",
+         json::array({tool("m6", "exposure", {{"ev", -0.4}}), split("ms6", json::array({bright, spot})), tool("m7", "saturation", {{"amount", -0.3}})})},
+        {"a split of colour lanes inside a lane", nestedChain(2)},
+        {"three levels", nestedChain(3)},
+    };
+    const Rendered untouched = renderOptimised(json::array(), true);
+    for (const auto &[name, chain] : cases)
+    {
+        const Rendered on = renderOptimised(chain, true), off = renderOptimised(chain, false);
+        EXPECT_LE(cv::norm(on.encoded, off.encoded, cv::NORM_INF), 1e-4) << name;
+        EXPECT_GT(cv::norm(on.encoded, untouched.encoded, cv::NORM_INF), 0.02) << name << ": the chain did nothing";
+        EXPECT_NE(on.stages.find("masked lanes"), std::string::npos) << name << ": " << on.stages;
+        EXPECT_EQ(off.stages.find("masked lanes"), std::string::npos) << name << ": " << off.stages;
+    }
+}
+
+TEST(MaskedLanes, ALaneWithASpatialStepOrAViewKeepsItsFork)
+{
+    // A blur needs the pixels around a strip; a soloed lane needs the
+    // lane's own picture. Neither split is rendered as masked lanes.
+    json blurred = json::array({{{"id", "mv1"}, {"tool", "split"}, {"lanes", json::array({smallEllipse("mv_a", json::array({tool("mv2", "blur", {{"radius", 0.01}})}))})}}});
+    EXPECT_EQ(renderOptimised(blurred, true).stages.find("masked lanes"), std::string::npos);
+
+    json colour = json::array({{{"id", "mv3"}, {"tool", "split"}, {"lanes", json::array({smallEllipse("mv_b", json::array({tool("mv4", "exposure", {{"ev", 1.0}})}))})}}});
+    Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
+    f.resetAffine();
+    RenderPlan::RenderOptions o;
+    o.solo_lane_id = "mv_b";
+    o.timings = std::make_shared<RenderTimings>();
+    compile(colour).render(f, 0, nullptr, o);
+    EXPECT_EQ(o.timings->summary().find("masked lanes"), std::string::npos) << o.timings->summary();
+    EXPECT_EQ(f.domain, Frame::Domain::Encoded) << "a solo view is drawn on encoded values";
+}
+
+// ---- PIPE-COMPILE-1 §7: geometry merge
+
+namespace
+{
+    // Fine detail everywhere (two-pixel checks over a ramp), so that a
+    // resampling shows.
+    cv::Mat detailedBase(int w = 640, int h = 480)
+    {
+        cv::Mat img = rampBase(w, h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+                if (((x / 2) + (y / 2)) % 2 == 0)
+                    img.at<cv::Vec3b>(y, x) += cv::Vec3b(70, 70, 70);
+        return img;
+    }
+
+    // `detailed`: with the checks. A check is two pixels, and a warp
+    // places its samples to 1/32 of a pixel, so two routes to one picture
+    // may differ there by more than they do on the ramp alone.
+    // Two routes to one picture agree to this, not to the 1e-4 of the
+    // colour passes: a warp reads its samples from a table of 32 positions
+    // a pixel, and a map composed differently rounds into it differently.
+    // A quarter of an 8-bit level.
+    constexpr double kSameWarp = 1e-3;
+
+    Frame renderGeometry(const json &chain, bool optimise, int fit = 0, bool detailed = false, cv::Size size = cv::Size(640, 480))
+    {
+        Frame f = ChainEngine::fromBgr8(detailed ? detailedBase(size.width, size.height) : rampBase(size.width, size.height));
+        f.resetAffine();
+        RenderPlan::RenderOptions o;
+        o.optimise = optimise;
+        o.fit_max_side = fit;
+        compile(chain).render(f, 0, nullptr, o);
+        ChainEngine::ensure(f, Frame::Domain::Encoded);
+        return f;
+    }
+
+    json cropOf(const char *id, double left, double top, double width, double height)
+    {
+        return tool(id, "crop", {{"left", left}, {"top", top}, {"width", width}, {"height", height}});
+    }
+
+}
+
+TEST(GeometryMerge, AStraightenAndItsCropAreOneResamplingAndTheSamePicture)
+{
+    // One of the nodes resamples: merged, the picture is warped straight
+    // into the crop, and is the picture of warping and then cutting.
+    for (int quarter = 0; quarter <= 3; ++quarter)
+    {
+        json chain = json::array({tool("g1", "rotate", {{"quarter_turns", quarter}, {"angle", 6.5}}), cropOf("g2", 0.2, 0.2, 0.6, 0.6)});
+        Frame on = renderGeometry(chain, true), off = renderGeometry(chain, false);
+        ASSERT_EQ(on.pixels.size(), off.pixels.size()) << quarter;
+        EXPECT_LE(cv::norm(on.pixels, off.pixels, cv::NORM_INF), kSameWarp) << "quarter turns " << quarter;
+        EXPECT_LE(cv::norm(on.base_to_canvas, off.base_to_canvas, cv::NORM_INF), 1e-9) << quarter;
+        EXPECT_GT(on.pixels.cols, 100);
+    }
+}
+
+TEST(GeometryMerge, TwoResamplingsBecomeOne)
+{
+    json chain = json::array({tool("g3", "rotate", {{"angle", 5.0}}), tool("g4", "perspective", {{"vertical", 0.3}}),
+                              cropOf("g5", 0.15, 0.15, 0.7, 0.7)});
+    Frame on = renderGeometry(chain, true, 0, true), off = renderGeometry(chain, false, 0, true);
+    ASSERT_EQ(on.pixels.size(), off.pixels.size());
+    EXPECT_LE(cv::norm(on.base_to_canvas, off.base_to_canvas, cv::NORM_INF), 1e-9);
+    // The same picture, to within what a second resampling does to it.
+    cv::Mat diff;
+    cv::absdiff(on.pixels, off.pixels, diff);
+    EXPECT_LT(cv::mean(diff)[1], 0.03);
+    EXPECT_GT(cv::norm(on.pixels, off.pixels, cv::NORM_INF), 1e-3) << "nothing was merged";
+}
+
+TEST(GeometryMerge, OneResamplingIsCloserToThePictureThanTwo)
+{
+    // Turned five degrees and turned back: merged, the two are one map
+    // that only moves the picture, and what comes out is nearer the
+    // source than the picture resampled twice. (A size is looked for at
+    // which the move is a whole number of pixels, so the source can be
+    // laid over the result.)
+    json chain = json::array({tool("g17", "rotate", {{"angle", 5.0}}), tool("g18", "rotate", {{"angle", -5.0}})});
+    bool found = false;
+    for (int w = 640; w < 660 && !found; ++w)
+        for (int h = 480; h < 500 && !found; ++h)
+        {
+            const cv::Size size(w, h);
+            Frame on = renderGeometry(chain, true, 0, true, size);
+            const double tx = on.base_to_canvas(0, 2), ty = on.base_to_canvas(1, 2);
+            if (std::fabs(tx - std::round(tx)) > 1e-6 || std::fabs(ty - std::round(ty)) > 1e-6)
+                continue;
+            found = true;
+            Frame off = renderGeometry(chain, false, 0, true, size);
+            ASSERT_EQ(on.pixels.size(), off.pixels.size());
+            Frame source = ChainEngine::fromBgr8(detailedBase(w, h));
+            ChainEngine::ensure(source, Frame::Domain::Encoded);
+            const cv::Rect middle(w / 4, h / 4, w / 2, h / 2);
+            const cv::Rect moved = middle + cv::Point(static_cast<int>(std::lround(tx)), static_cast<int>(std::lround(ty)));
+            cv::Mat one, two;
+            cv::absdiff(on.pixels(moved), source.pixels(middle), one);
+            cv::absdiff(off.pixels(moved), source.pixels(middle), two);
+            const double merged = cv::mean(one)[1], twice = cv::mean(two)[1];
+            EXPECT_LT(merged, 0.002) << "one map that moves whole pixels leaves the picture as it was";
+            EXPECT_GT(twice, merged * 4) << "two resamplings: " << twice << ", one: " << merged;
+        }
+    EXPECT_TRUE(found) << "no size between 640x480 and 660x500 turns there and back onto whole pixels";
+}
+
+TEST(GeometryMerge, CropsAndQuarterTurnsMoveWholePixels)
+{
+    // Nothing to resample: the pixels are the ones that were there.
+    json chain = json::array({tool("g6", "rotate", {{"quarter_turns", 1}}), cropOf("g7", 0.1, 0.2, 0.5, 0.5), cropOf("g8", 0.25, 0.25, 0.5, 0.5)});
+    Frame on = renderGeometry(chain, true), off = renderGeometry(chain, false);
+    ASSERT_EQ(on.pixels.size(), off.pixels.size());
+    EXPECT_EQ(cv::norm(on.pixels, off.pixels, cv::NORM_INF), 0.0);
+    // And they are the source's own: a quarter turn of the middle.
+    cv::Mat source = ChainEngine::fromBgr8(detailedBase()).pixels;
+    ChainEngine::toEncoded(source);
+    cv::Mat turned;
+    cv::rotate(source, turned, cv::ROTATE_90_CLOCKWISE);
+    const cv::Vec3f got = on.pixels.at<cv::Vec3f>(0, 0);
+    const int x = static_cast<int>(std::lround(0.1 * 480)) + static_cast<int>(std::lround(0.25 * std::lround(0.5 * 480)));
+    const int y = static_cast<int>(std::lround(0.2 * 640)) + static_cast<int>(std::lround(0.25 * std::lround(0.5 * 640)));
+    EXPECT_LE(cv::norm(got - turned.at<cv::Vec3f>(y, x)), 1e-6);
+}
+
+TEST(GeometryMerge, TheFitIsTakenIntoAChainsClosingGeometry)
+{
+    json chain = json::array({tool("g9", "exposure", {{"ev", 0.3}}), tool("g10", "rotate", {{"angle", 4.0}}), cropOf("g11", 0.1, 0.1, 0.8, 0.8)});
+    // No more than a halving: one resampling for the straighten and the fit.
+    Frame on = renderGeometry(chain, true, 400, true), off = renderGeometry(chain, false, 400, true);
+    EXPECT_EQ(std::max(on.pixels.cols, on.pixels.rows), 400);
+    ASSERT_EQ(on.pixels.size(), off.pixels.size());
+    EXPECT_LE(cv::norm(on.base_to_canvas, off.base_to_canvas, cv::NORM_INF), 1e-9);
+    cv::Mat diff;
+    cv::absdiff(on.pixels, off.pixels, diff);
+    EXPECT_LT(cv::mean(diff)[1], 0.03);
+    EXPECT_GT(cv::norm(on.pixels, off.pixels, cv::NORM_INF), 1e-3) << "the fit was a resampling of its own";
+
+    // More than a halving wants the area filter: the fit stays a step of
+    // its own, and the picture is the unmerged one.
+    Frame small_on = renderGeometry(chain, true, 150), small_off = renderGeometry(chain, false, 150);
+    EXPECT_EQ(std::max(small_on.pixels.cols, small_on.pixels.rows), 150);
+    ASSERT_EQ(small_on.pixels.size(), small_off.pixels.size());
+    EXPECT_LE(cv::norm(small_on.pixels, small_off.pixels, cv::NORM_INF), kSameWarp);
+
+    // A chain that ends in colour is fitted after it.
+    json colour_last = json::array({tool("g12", "rotate", {{"angle", 4.0}}), cropOf("g13", 0.1, 0.1, 0.8, 0.8), tool("g14", "exposure", {{"ev", 0.3}})});
+    Frame a = renderGeometry(colour_last, true, 400), b = renderGeometry(colour_last, false, 400);
+    ASSERT_EQ(a.pixels.size(), b.pixels.size());
+    EXPECT_LE(cv::norm(a.pixels, b.pixels, cv::NORM_INF), kSameWarp);
+}
+
+TEST(GeometryMerge, TheRunIsCutInFrontOfTheNodeBeingChanged)
+{
+    // Dragging the crop behind a straighten: the rotation is handed to
+    // the observer (the preview keeps it) and the crop is cut from it.
+    json chain = json::array({tool("g15", "rotate", {{"angle", 6.5}}), cropOf("g16", 0.2, 0.2, 0.6, 0.6)});
+    Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
+    f.resetAffine();
+    RenderPlan::RenderOptions o;
+    o.fuse_break_before = 1;
+    std::vector<size_t> seen;
+    compile(chain).render(f, 0, [&](size_t i, const Frame &) { seen.push_back(i); }, o);
+    EXPECT_EQ(seen, (std::vector<size_t>{0, 1}));
+    ChainEngine::ensure(f, Frame::Domain::Encoded);
+    EXPECT_LE(cv::norm(f.pixels, renderGeometry(chain, true).pixels, cv::NORM_INF), kSameWarp);
+}
+
 // ---- PIPE-COMPILE-1 §8: the tool that refits a recipe after the maths changed
 //
 // Not a test. Renders a chain on a set of photographs and writes the

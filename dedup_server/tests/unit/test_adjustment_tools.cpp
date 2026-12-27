@@ -549,7 +549,9 @@ TEST(RenderPlanTest, RenderMatchesDisplaySizeAndSupportsResume)
     Size predicted = plan.displaySize({1000, 800});
     EXPECT_EQ(f.width(), static_cast<int>(std::lround(predicted.width)));
     EXPECT_EQ(f.height(), static_cast<int>(std::lround(predicted.height)));
-    ASSERT_EQ(seen.size(), 2u);
+    // PIPE-COMPILE-1 §7: the straighten and its crop are one map and one
+    // resampling; like a colour run, only its result is handed on.
+    ASSERT_EQ(seen, (std::vector<size_t>{1}));
     // Inside the content the colour survives the resampling.
     cv::Vec3f c = f.pixels.at<cv::Vec3f>(f.height() / 2, f.width() / 2);
     EXPECT_NEAR(c[0], 0.2f, 1e-3);

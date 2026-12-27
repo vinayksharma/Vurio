@@ -80,6 +80,27 @@ namespace MediaDedup::Adjustments
             return false;
         }
 
+        // PIPE-COMPILE-1 §7, geometry merge: what a geometry tool does to
+        // the picture as one map, so a row of them is resampled once.
+        struct Warp
+        {
+            // Input pixel index → output pixel index (what cv::warp* takes).
+            cv::Matx33d pixels = cv::Matx33d::eye();
+            // What the tool composes onto Frame::base_to_canvas.
+            cv::Matx33d canvas = cv::Matx33d::eye();
+            cv::Size size;     // the canvas it leaves
+            bool exact = true; // moves whole pixels (a crop, quarter turns): nothing is resampled
+        };
+        // False: the tool is not a map of the canvas (every tool that is
+        // not geometry). `input` is the canvas it receives, in pixels.
+        virtual bool warp(const ToolState &state, cv::Size input, Warp &out) const
+        {
+            (void)state;
+            (void)input;
+            (void)out;
+            return false;
+        }
+
         // The canvas after this tool, from the canvas it receives. Identity
         // for every non-geometry tool.
         virtual Size transformSize(const ToolState &state, Size input) const = 0;

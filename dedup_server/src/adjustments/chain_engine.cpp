@@ -294,7 +294,9 @@ namespace MediaDedup::Adjustments::ChainEngine
             frame.domain = Frame::Domain::Linear;
         }
         cv::Mat out;
-        cv::resize(source, out, cv::Size(nw, nh), 0, 0, scale < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR);
+        // §7: area when shrinking by more than 2 (every source pixel
+        // counts once), else Lanczos-4.
+        cv::resize(source, out, cv::Size(nw, nh), 0, 0, scale < 0.5 ? cv::INTER_AREA : cv::INTER_LANCZOS4);
         double sx = static_cast<double>(nw) / frame.width(), sy = static_cast<double>(nh) / frame.height();
         frame.pixels = out;
         frame.composeAffine(cv::Matx23d(sx, 0, 0, 0, sy, 0));

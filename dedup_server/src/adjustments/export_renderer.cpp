@@ -1082,16 +1082,13 @@ namespace MediaDedup::Adjustments
             options.file_path = request.file_path;
             options.inline_masks = true; // an export waits for its masks
             options.timings = timings;
-            plan.render(frame, 0, nullptr, options);
             // CHAIN-7h: the long-side limit first, then denoise, then
             // upscale: the models only see the pixels that stay ("limit to
             // 2048 and ×2" gives 4096), and noise is removed before it
-            // could be enlarged.
-            if (request.max_side > 0)
-            {
-                StageTimer timer(timings.get(), "fit");
-                ChainEngine::fitFrame(frame, request.max_side);
-            }
+            // could be enlarged. PIPE-COMPILE-1 §7: the render does the
+            // fit, in one resampling with a chain's closing geometry.
+            options.fit_max_side = request.max_side > 0 ? request.max_side : 0;
+            plan.render(frame, 0, nullptr, options);
             // PIPE-COMPILE-1 §4: the finishing models and the encoders take
             // encoded values (a chain with no step leaves the frame linear).
             ChainEngine::ensure(frame, Frame::Domain::Encoded);

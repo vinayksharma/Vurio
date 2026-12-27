@@ -148,6 +148,20 @@ namespace MediaDedup::Adjustments
             // The preview sets it to the node being changed, so the next
             // tick resumes right before it. Not passed down into lanes.
             size_t fuse_break_before = static_cast<size_t>(-1);
+            // PIPE-COMPILE-1 §10: off = the lowered plan as it stands,
+            // nothing merged: every op of a run on its own, every lane
+            // with its fork and its picture, every geometry node with its
+            // own resampling. The tests' reference; there is no switch
+            // back to the maths before the compile work.
+            bool optimise = true;
+            // §7: when above 0 the render ends by fitting the picture's
+            // long side to this, so that a chain ending in geometry is
+            // resampled once for both (a shrink by more than 2 stays a
+            // step of its own: it wants the area filter). The observer
+            // then sees the last node's frame already fitted, so a
+            // caller that keeps what the observer hands it leaves this 0
+            // and fits itself.
+            int fit_max_side = 0;
             RenderOptions() : inline_masks(true) {}
             bool any() const { return !solo_lane_id.empty() || !overlay_lane_id.empty() || !focus_lane_id.empty(); }
 
@@ -238,10 +252,21 @@ namespace MediaDedup::Adjustments
         // `scope` names the frame entering the node, for the lane cache.
         static void applyNode(const Node &node, Frame &frame, const RenderOptions &options, const std::string &scope);
         static void applySplit(const Node &node, Frame &frame, const RenderOptions &options, const std::string &scope);
+        // PIPE-COMPILE-1 §7, masked lanes: a split whose lanes are all
+        // colour runs is rendered strip by strip with no fork and no lane
+        // picture. False when the split does not qualify (nothing done).
+        static bool applyMaskedLanes(const Node &node, Frame &frame, const RenderOptions &options, const std::string &scope);
         // PIPE-OPT-1, step 3: nodes [first, last], all point-wise, as one
         // pass: each strip of rows goes through every node while it sits
         // in the processor's cache, strips in parallel.
         void applyPointwiseRun(size_t first, size_t last, Frame &frame, const RenderOptions &options) const;
+        // PIPE-COMPILE-1 §7: geometry nodes [first, last] as one map and
+        // one resampling. `fit` (0 = none) is a long side to fit as part
+        // of it. False: not merged, nothing done (the nodes only move
+        // whole pixels, or one of them is no map); `fitted` says whether
+        // the fit was taken in.
+        bool applyGeometryRun(size_t first, size_t last, Frame &frame, int fit, bool &fitted) const;
+        static bool isGeometry(const Node &node);
         static bool isPointwise(const Node &node);
         std::vector<Node> nodes_;
         int revision_ = 0;

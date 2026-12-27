@@ -121,9 +121,31 @@ namespace MediaDedup::Adjustments
             for (int j = 0; j < 3; ++j)
                 m.at<double>(i, j) = hm(i, j);
         cv::Mat out;
-        cv::warpPerspective(io.pixels, out, m, cv::Size(io.width(), io.height()), cv::INTER_CUBIC, cv::BORDER_CONSTANT,
+        // PIPE-COMPILE-1 §7: Lanczos-4 (bicubic before), as the merged
+        // resampling uses.
+        cv::warpPerspective(io.pixels, out, m, cv::Size(io.width(), io.height()), cv::INTER_LANCZOS4, cv::BORDER_CONSTANT,
                             cv::Scalar(0, 0, 0));
         io.pixels = out;
         io.composeHomography(hm);
+    }
+
+    bool PerspectiveTool::warp(const ToolState &state, cv::Size input, Warp &out) const
+    {
+        const ParamState &s = as(state);
+        out = Warp();
+        out.size = input;
+        const double v = s.number("vertical"), hz = s.number("horizontal");
+        if ((std::fabs(v) < 1e-9 && std::fabs(hz) < 1e-9) || input.area() == 0)
+            return true;
+        const double w = input.width, h = input.height;
+        cv::Matx33d hm = keystone(w, h, v, hz);
+        if (s.number("auto_fill", 1) != 0)
+        {
+            const double k = 1.0 / fillScale(w, h, hm);
+            hm = cv::Matx33d(k, 0, w / 2 - k * w / 2, 0, k, h / 2 - k * h / 2, 0, 0, 1) * hm;
+        }
+        out.pixels = out.canvas = hm;
+        out.exact = false;
+        return true;
     }
 }

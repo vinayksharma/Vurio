@@ -314,6 +314,8 @@ namespace MediaDedup::Adjustments
         // are linear light; a tonal mask reads an encoded copy of the fork
         // (masks.cpp) and the view aids are drawn on encoded values.
         ChainEngine::ensure(frame, Frame::Domain::Linear);
+        if (applyMaskedLanes(node, frame, options, scope))
+            return;
         Frame fork;
         {
             StageTimer timer(timings, "fork", inner);
@@ -519,6 +521,113 @@ namespace MediaDedup::Adjustments
         }
     }
 
+    bool RenderPlan::applyMaskedLanes(const Node &node, Frame &frame, const RenderOptions &options, const std::string &scope)
+    {
+        // Every lane's steps must compile to one run, and nothing may be
+        // looking at a lane (a view needs the lane's picture).
+        if (!options.optimise || !options.fuse_pointwise || options.any() ||
+            frame.pixels.type() != CV_32FC3)
+            return false;
+        for (const Lane &lane : node.lanes)
+            if (lane.steps)
+                for (const Node &n : lane.steps->nodes())
+                    if (!isPointwise(n))
+                        return false;
+
+        RenderTimings *timings = options.timings.get();
+        const int inner = options.timing_depth + 1;
+        LaneCache *cache = options.lane_cache;
+        struct Pass
+        {
+            const Lane *lane;
+            std::vector<Op> ops;
+            cv::Mat coverage;
+            cv::Rect box;
+        };
+        std::vector<Pass> passes;
+        // The masks are read from the split's input, which the frame still
+        // is: nothing is merged until every mask is known.
+        Frame fork;
+        fork.pixels = frame.pixels;
+        fork.base_to_canvas = frame.base_to_canvas;
+        fork.domain = frame.domain;
+        const cv::Rect all(0, 0, frame.pixels.cols, frame.pixels.rows);
+        for (const Lane &lane : node.lanes)
+        {
+            Pass pass;
+            pass.lane = &lane;
+            MaskContext ctx;
+            ctx.file_path = options.file_path;
+            ctx.inline_detection = options.inline_masks;
+            const std::string mask_key = cache && !lane.mask_hash.empty() ? scope + "|m" + lane.mask_hash : std::string();
+            if (mask_key.empty() || !cache->get(mask_key, pass.coverage))
+            {
+                StageTimer timer(timings, "lane mask", inner);
+                lane.mask.coverage(fork, pass.coverage, ctx);
+                if (!mask_key.empty() && !ctx.pending)
+                    cache->put(mask_key, pass.coverage);
+            }
+            if (ctx.pending && options.pending_lanes)
+                options.pending_lanes->push_back(lane.id);
+            if (lane.no_op)
+                continue; // merges nothing
+            pass.box = all;
+            if (options.lane_regions && !ctx.pending)
+            {
+                StageTimer timer(timings, "lane box", inner);
+                pass.box = reachedBox(options.parent_coverage ? cv::Mat(pass.coverage.mul(*options.parent_coverage)) : pass.coverage);
+                if (pass.box.area() == 0)
+                    continue; // reaches nothing
+            }
+            if (lane.steps)
+                for (const Node &n : lane.steps->nodes())
+                    Compiled::lowerNode(*n.tool, *n.state, n.blend, n.strength, pass.ops);
+            Compiled::optimise(pass.ops);
+            passes.push_back(std::move(pass));
+        }
+        if (passes.empty())
+            return true;
+
+        // Strip by strip, every lane in order while the rows sit in a
+        // core's cache: lane = run(input), trunk += coverage·strength·
+        // (blend(trunk, lane) − trunk). A second lane starts from the
+        // split's input, not from the first lane's merge, so the strip's
+        // input is kept aside when there is more than one.
+        StageTimer timer(timings, "masked lanes x" + std::to_string(passes.size()), inner);
+        const int rows = frame.pixels.rows;
+        const size_t row_bytes = static_cast<size_t>(frame.pixels.cols) * frame.pixels.elemSize();
+        const int strip = std::max(4, static_cast<int>((512 * 1024) / std::max<size_t>(1, row_bytes)));
+        const int strips = (rows + strip - 1) / strip;
+        cv::Mat &pixels = frame.pixels;
+        const bool keep_input = passes.size() > 1;
+        cv::parallel_for_(cv::Range(0, strips), [&](const cv::Range &range)
+        {
+            for (int s = range.start; s < range.end; ++s)
+            {
+                const int y0 = s * strip, y1 = std::min(rows, y0 + strip);
+                cv::Mat trunk = pixels.rowRange(y0, y1);
+                cv::Mat input = keep_input ? trunk.clone() : trunk;
+                for (const Pass &pass : passes)
+                {
+                    const int r0 = std::max(y0, pass.box.y), r1 = std::min(y1, pass.box.y + pass.box.height);
+                    if (r0 >= r1)
+                        continue;
+                    const cv::Rect in_strip(pass.box.x, r0 - y0, pass.box.width, r1 - r0);
+                    Frame lane;
+                    lane.pixels = input(in_strip).clone();
+                    lane.domain = Frame::Domain::Linear;
+                    Compiled::execute(pass.ops, lane.pixels, lane.domain);
+                    ChainEngine::ensure(lane, Frame::Domain::Linear);
+                    ChainEngine::guard(lane); // §2: at the end of a lane's steps
+                    cv::Mat into = trunk(in_strip);
+                    mergeLane(into, lane.pixels, pass.lane->blend, pass.lane->strength,
+                              pass.coverage(cv::Rect(pass.box.x, r0, pass.box.width, r1 - r0)));
+                }
+            }
+        });
+        return true;
+    }
+
     void RenderPlan::applyNode(const Node &node, Frame &frame, const RenderOptions &options, const std::string &scope)
     {
         if (node.isSplit())
@@ -531,7 +640,8 @@ namespace MediaDedup::Adjustments
         std::vector<Op> ops;
         if (frame.pixels.type() == CV_32FC3 && Compiled::lowerNode(*node.tool, *node.state, node.blend, node.strength, ops))
         {
-            Compiled::optimise(ops);
+            if (options.optimise)
+                Compiled::optimise(ops);
             Compiled::run(ops, frame);
             return;
         }
@@ -596,16 +706,72 @@ namespace MediaDedup::Adjustments
         // ops in order, what changes nothing dropped, neighbours merged
         // (six colour steps are often two or three ops), then strip by
         // strip on every core.
-        (void)options;
         std::vector<Op> ops;
         for (size_t i = first; i <= last; ++i)
             Compiled::lowerNode(*nodes_[i].tool, *nodes_[i].state, nodes_[i].blend, nodes_[i].strength, ops);
-        Compiled::optimise(ops);
+        if (options.optimise)
+            Compiled::optimise(ops);
         Compiled::run(ops, frame);
+    }
+
+    bool RenderPlan::isGeometry(const Node &node)
+    {
+        return !node.isSplit() && node.tool && node.tool->category() == ToolCategory::Geometry;
+    }
+
+    bool RenderPlan::applyGeometryRun(size_t first, size_t last, Frame &frame, int fit, bool &fitted) const
+    {
+        fitted = false;
+        if (frame.pixels.depth() != CV_32F)
+            return false;
+        cv::Matx33d pixels = cv::Matx33d::eye(), canvas = cv::Matx33d::eye();
+        cv::Size size(frame.width(), frame.height());
+        bool exact = true;
+        for (size_t i = first; i <= last; ++i)
+        {
+            AdjustmentTool::Warp w;
+            if (!nodes_[i].tool->warp(*nodes_[i].state, size, w) || w.size.area() == 0)
+                return false;
+            pixels = w.pixels * pixels;
+            canvas = w.canvas * canvas;
+            size = w.size;
+            exact = exact && w.exact;
+        }
+        // Crops and quarter turns move whole pixels: nothing to merge, and
+        // a crop alone stays a view of what it was cut from.
+        if (exact)
+            return false;
+        // The fit, when it is no more than a halving.
+        const int longest = std::max(size.width, size.height);
+        if (fit > 0 && longest > fit && fit * 2 >= longest)
+        {
+            const double scale = static_cast<double>(fit) / longest;
+            const int nw = std::max(1, static_cast<int>(std::lround(size.width * scale)));
+            const int nh = std::max(1, static_cast<int>(std::lround(size.height * scale)));
+            const double sx = static_cast<double>(nw) / size.width, sy = static_cast<double>(nh) / size.height;
+            // A resize puts the centre of pixel x at (x + ½)·s − ½.
+            pixels = cv::Matx33d(sx, 0, 0.5 * sx - 0.5, 0, sy, 0.5 * sy - 0.5, 0, 0, 1) * pixels;
+            canvas = cv::Matx33d(sx, 0, 0, 0, sy, 0, 0, 0, 1) * canvas;
+            size = cv::Size(nw, nh);
+            fitted = true;
+        }
+        // §4: light is what is averaged.
+        ChainEngine::ensure(frame, Frame::Domain::Linear);
+        cv::Mat out;
+        const bool affine = std::fabs(pixels(2, 0)) < 1e-12 && std::fabs(pixels(2, 1)) < 1e-12 && std::fabs(pixels(2, 2) - 1.0) < 1e-12;
+        if (affine)
+            cv::warpAffine(frame.pixels, out, cv::Matx23d(pixels(0, 0), pixels(0, 1), pixels(0, 2), pixels(1, 0), pixels(1, 1), pixels(1, 2)),
+                           size, cv::INTER_LANCZOS4, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+        else
+            cv::warpPerspective(frame.pixels, out, pixels, size, cv::INTER_LANCZOS4, cv::BORDER_CONSTANT, cv::Scalar(0, 0, 0));
+        frame.pixels = out;
+        frame.composeHomography(canvas);
+        return true;
     }
 
     void RenderPlan::render(Frame &frame, size_t first, const Observer &observer, const RenderOptions &options) const
     {
+        bool fitted = false;
         // PIPE-COMPILE-1: the frame is in whatever domain the last segment
         // left it (its tag says which); each segment brings it to the one
         // it needs, so neighbours in one domain share a conversion. (The
@@ -635,6 +801,32 @@ namespace MediaDedup::Adjustments
                     observer(i, frame);
                 continue;
             }
+            if (options.optimise && isGeometry(nodes_[i]))
+            {
+                // §7: this geometry node and the ones after it as one map.
+                // Cut, like a colour run, in front of the node being
+                // changed: dragging a crop behind a straighten then moves
+                // a view over the kept rotation and resamples nothing.
+                size_t last = i;
+                while (last + 1 < nodes_.size() && last + 1 != options.fuse_break_before && isGeometry(nodes_[last + 1]))
+                    ++last;
+                const bool ends = last + 1 == nodes_.size();
+                bool merged = false;
+                if (last > i || (ends && options.fit_max_side > 0))
+                {
+                    StageTimer timer(options.timings.get(), "geometry x" + std::to_string(last - i + 1), options.timing_depth);
+                    merged = applyGeometryRun(i, last, frame, ends ? options.fit_max_side : 0, fitted);
+                    if (merged)
+                        ChainEngine::guard(frame);
+                }
+                if (merged)
+                {
+                    i = last;
+                    if (observer)
+                        observer(i, frame);
+                    continue;
+                }
+            }
             {
                 // PIPE-OPT-1: the node alone; what the observer does with
                 // its output (the preview's cache) is timed by the caller.
@@ -653,6 +845,11 @@ namespace MediaDedup::Adjustments
             }
             if (observer)
                 observer(i, frame);
+        }
+        if (options.fit_max_side > 0 && !fitted && !frame.empty())
+        {
+            StageTimer timer(options.timings.get(), "fit", options.timing_depth);
+            ChainEngine::fitFrame(frame, options.fit_max_side);
         }
     }
 

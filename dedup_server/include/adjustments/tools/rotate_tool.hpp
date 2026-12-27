@@ -32,6 +32,7 @@ namespace MediaDedup::Adjustments
         bool isIdentity(const ToolState &state) const override;
         bool validate(const ToolState &state, Size input, std::string &error) const override;
         void apply(const ToolState &state, Frame &io, const RenderContext &ctx) const override;
+        bool warp(const ToolState &state, cv::Size input, Warp &out) const override;
         Size transformSize(const ToolState &state, Size input) const override;
 
         // Total rotation, degrees clockwise.
