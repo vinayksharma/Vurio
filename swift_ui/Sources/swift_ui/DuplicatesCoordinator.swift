@@ -46,9 +46,11 @@ final class DuplicatesCoordinator: ObservableObject {
         }
         // EJECT-FOLD-1: the fold setting changed, or the viewer restored a
         // day's folded photos: which tiles show is the server's to say.
-        subscribe(NotificationCenter.default, .ejectFoldChanged) { [weak self] _ in
-            await self?.days.reloadLoadedPages()
-            await self?.binned.reloadLoadedPages()
+        subscribe(NotificationCenter.default, .ejectFoldChanged) { [weak self] note in
+            // Our own fold or unfold has taken the server's rows already.
+            guard let self, (note.object as AnyObject?) !== self else { return }
+            await self.days.reloadLoadedPages()
+            await self.binned.reloadLoadedPages()
         }
         subscribe(NotificationCenter.default, .configSaved) { [weak self] _ in
             await self?.configSaved()
@@ -219,6 +221,28 @@ final class DuplicatesCoordinator: ObservableObject {
                 await appState?.fetchStatus()
             } catch {
                 MessageCenter.shared.post("Restore error: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// EJECT-FOLD-2: days whose ejected photos are being folded or unfolded.
+    @Published private(set) var foldingDays: Set<String> = []
+
+    /// VU: fold the ejected photos of `day` into its tail tile, or put the
+    /// folded ones back in the reel. Moves no file; BINNED is unchanged.
+    func setFold(day: String, folded: Bool) {
+        guard !foldingDays.contains(day), !restoringFoldedDays.contains(day) else { return }
+        foldingDays.insert(day)
+        Task {
+            defer { foldingDays.remove(day) }
+            guard let client = VurioGrpcClient.shared.duplicates else { return }
+            do {
+                _ = try await client.setDayEjectFold(.with { $0.day = day; $0.folded = folded })
+                await days.reloadLoadedPages()
+                // The viewer shows the same days.
+                NotificationCenter.default.post(name: .ejectFoldChanged, object: self)
+            } catch {
+                MessageCenter.shared.post("\(folded ? "Fold" : "Unfold") error: \(error.localizedDescription)")
             }
         }
     }
