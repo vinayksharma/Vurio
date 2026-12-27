@@ -14,8 +14,10 @@
 
 #include "adjustments/adjustment_store.hpp"
 #include "core/grpc_server/adjustments_service.hpp"
+#include "core/grpc_server/advanced_settings_service.hpp"
 #include "adjustments/sidecar_store.hpp"
 #include "core/media_ready_bus.hpp"
+#include "database/audit_ops.hpp"
 #include "database/adjustments_ops.hpp"
 #include "database/database_manager.hpp"
 #include "database/scanned_files_ops.hpp"
@@ -324,6 +326,150 @@ TEST_F(AdjustmentStoreTest, SnapshotsSaveRestoreRenameDeleteAndSurviveTheStack)
     ASSERT_EQ(doc.snapshots().size(), 2u);
     EXPECT_EQ(doc.snapshots()[0].name, "two");
     EXPECT_FALSE(doc.isEmpty()) << "snapshots alone keep the row";
+}
+
+// AUDIT-1: every commit of a photograph's chain leaves a row saying what
+// kind of change it was; a commit that stores nothing leaves none.
+TEST_F(AdjustmentStoreTest, EditsAreAudited)
+{
+    ASSERT_TRUE(AuditOps::ensureTable(*db_));
+    auto &store = AdjustmentStore::instance();
+    const int file_id = ScannedFilesOps::getByPath(*db_, asset_).value().id;
+
+    // Nothing edited, nothing stored: not an edit.
+    ASSERT_EQ(store.setDocument(asset_, kIdentity, "Nothing").outcome, AdjustmentStore::Outcome::Ok);
+    EXPECT_EQ(AuditOps::count(*db_), 0);
+    // Refused: not an edit either.
+    EXPECT_EQ(store.setDocument(asset_, "{not json", "Broken").outcome, AdjustmentStore::Outcome::Invalid);
+    EXPECT_EQ(AuditOps::count(*db_), 0);
+
+    MediaDedup::Core::AdjustmentsServiceImpl service;
+    vurio::dedup::SetAdjustmentsRequest set;
+    set.set_file_path(asset_);
+    set.set_document_json(kRotate90);
+    set.set_step_label("Rotate right");
+    vurio::dedup::SetAdjustmentsResponse set_reply;
+    {
+        Audit::ActorScope who("viewer"); // the handler opens its own: no context, no actor
+        ASSERT_TRUE(service.SetAdjustments(nullptr, &set, &set_reply).ok());
+    }
+    auto events = AuditOps::list(*db_);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].event, "edit");
+    EXPECT_EQ(events[0].file_path, asset_);
+    EXPECT_EQ(events[0].file_id, file_id);
+    EXPECT_EQ(events[0].actor, "");
+    auto detail = nlohmann::json::parse(events[0].detail);
+    EXPECT_EQ(detail.value("step", ""), "Rotate right");
+    EXPECT_EQ(detail.value("revision", 0), set_reply.render_revision());
+    EXPECT_EQ(detail.value("nodes", 0), 1);
+
+    {
+        Audit::ActorScope who("viewer");
+        ASSERT_EQ(store.setDocument(asset_, kRotate180, "Rotate 180").outcome, AdjustmentStore::Outcome::Ok);
+        // Undo names the step the photograph is back at.
+        ASSERT_EQ(store.stepHistory(asset_, -1, false, 0).outcome, AdjustmentStore::Outcome::Ok);
+        // Out of range: nothing happened.
+        ASSERT_EQ(store.stepHistory(asset_, 99, true, 99).outcome, AdjustmentStore::Outcome::OutOfRange);
+        ASSERT_EQ(store.snapshotHistory(asset_, "save", " Quarter ", "").outcome, AdjustmentStore::Outcome::Ok);
+    }
+    events = AuditOps::list(*db_);
+    ASSERT_EQ(events.size(), 4u);
+    EXPECT_EQ(events[0].actor, "viewer");
+    detail = nlohmann::json::parse(events[0].detail);
+    EXPECT_EQ(detail.value("snapshot", ""), "save");
+    EXPECT_EQ(detail.value("name", ""), "Quarter");
+    detail = nlohmann::json::parse(events[1].detail);
+    EXPECT_EQ(detail.value("history", -1), 1);
+    EXPECT_EQ(detail.value("step", ""), "Rotate right");
+    EXPECT_EQ(nlohmann::json::parse(events[2].detail).value("step", ""), "Rotate 180");
+
+    // The edits folder of the location, through the service.
+    const std::string edits = (base_ / "edits").string();
+    fs::create_directories(edits);
+    vurio::dedup::SetEditsRootRequest root;
+    root.set_location_path(root_);
+    root.set_edits_root(edits);
+    vurio::dedup::SetEditsRootResponse root_reply;
+    ASSERT_TRUE(service.SetEditsRoot(nullptr, &root, &root_reply).ok());
+    ASSERT_TRUE(root_reply.success()) << root_reply.error_message();
+    auto moved = AuditOps::list(*db_, "edits.root");
+    ASSERT_EQ(moved.size(), 1u);
+    EXPECT_EQ(moved[0].file_path, root_);
+    detail = nlohmann::json::parse(moved[0].detail);
+    EXPECT_EQ(detail.value("to", ""), edits);
+    EXPECT_EQ(detail.value("moved", 0), 1);
+    EXPECT_EQ(AuditOps::count(*db_, "edit"), 4) << "moving the edit files is not an edit";
+}
+
+// AUDIT-1: the call the app reads the trail with. Two trails, pages,
+// a filter, and the kinds of event for the filter's menu.
+TEST_F(AdjustmentStoreTest, TheTrailIsReadAPageAtATime)
+{
+    ASSERT_TRUE(AuditOps::ensureTable(*db_));
+    auto app_db = std::make_shared<DatabaseManager>((base_ / "data" / "app.db").string());
+    ASSERT_TRUE(app_db->initialize());
+    ASSERT_TRUE(AuditOps::ensureTable(*app_db));
+    for (int i = 0; i < 5; ++i)
+        ASSERT_TRUE(AuditOps::record(*db_, i == 2 ? Audit::kExport : Audit::kEdit, asset_,
+                                     nlohmann::json{{"n", i}}.dump(), 7));
+    {
+        Audit::ActorScope who("the menu");
+        ASSERT_TRUE(AuditOps::record(*app_db, Audit::kCatalogueCreate, "/somewhere/Trips", R"({"name":"Trips"})"));
+    }
+
+    MediaDedup::Core::AdvancedSettingsServiceImpl service(db_, nullptr, nullptr, nullptr, nullptr, nullptr);
+    vurio::dedup::ListAuditEventsRequest ask;
+    vurio::dedup::ListAuditEventsResponse page;
+    ask.set_limit(2);
+    ASSERT_TRUE(service.ListAuditEvents(nullptr, &ask, &page).ok());
+    ASSERT_EQ(page.events_size(), 2);
+    EXPECT_EQ(page.total(), 5);
+    EXPECT_TRUE(page.has_more());
+    EXPECT_EQ(page.kinds_size(), 2);
+    EXPECT_EQ(nlohmann::json::parse(page.events(0).detail_json()).value("n", -1), 4) << "newest first";
+    EXPECT_EQ(page.events(0).file_path(), asset_);
+    EXPECT_EQ(page.events(0).file_id(), 7);
+    // UTC, ISO 8601, whatever form the database hands the column back in.
+    const std::string at = page.events(0).occurred_at();
+    ASSERT_EQ(at.size(), 20u) << at;
+    EXPECT_EQ(at[10], 'T');
+    EXPECT_EQ(at.back(), 'Z');
+
+    ask.set_before_id(page.events(1).id());
+    ask.set_limit(3);
+    vurio::dedup::ListAuditEventsResponse rest;
+    ASSERT_TRUE(service.ListAuditEvents(nullptr, &ask, &rest).ok());
+    ASSERT_EQ(rest.events_size(), 3);
+    EXPECT_FALSE(rest.has_more()) << "exactly the last three";
+    EXPECT_EQ(nlohmann::json::parse(rest.events(2).detail_json()).value("n", -1), 0);
+
+    vurio::dedup::ListAuditEventsRequest exports;
+    exports.set_event("export");
+    vurio::dedup::ListAuditEventsResponse only;
+    ASSERT_TRUE(service.ListAuditEvents(nullptr, &exports, &only).ok());
+    ASSERT_EQ(only.events_size(), 1);
+    EXPECT_EQ(only.total(), 1);
+    EXPECT_EQ(only.kinds_size(), 2) << "the menu lists every kind, whatever the filter";
+
+    // The app's trail: empty until the service has the app database.
+    vurio::dedup::ListAuditEventsRequest app;
+    app.set_app(true);
+    vurio::dedup::ListAuditEventsResponse apps;
+    ASSERT_TRUE(service.ListAuditEvents(nullptr, &app, &apps).ok());
+    EXPECT_EQ(apps.events_size(), 0);
+    service.setAppDatabase(app_db);
+    ASSERT_TRUE(service.ListAuditEvents(nullptr, &app, &apps).ok());
+    ASSERT_EQ(apps.events_size(), 1);
+    EXPECT_EQ(apps.events(0).event(), "catalogue.create");
+    EXPECT_EQ(apps.events(0).actor(), "the menu");
+    EXPECT_EQ(apps.events(0).file_id(), 0);
+
+    app.set_limit(501);
+    EXPECT_EQ(service.ListAuditEvents(nullptr, &app, &apps).error_code(), grpc::StatusCode::INVALID_ARGUMENT);
+    app.set_limit(0);
+    app.set_before_id(-1);
+    EXPECT_EQ(service.ListAuditEvents(nullptr, &app, &apps).error_code(), grpc::StatusCode::INVALID_ARGUMENT);
 }
 
 TEST_F(AdjustmentStoreTest, FormatOneRowsAreRekeyedOnStartup)

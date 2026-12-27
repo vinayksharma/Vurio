@@ -54,6 +54,39 @@ public:
         return grpc::Status::OK;
     }
 
+    // AUDIT-1: a page of one of the two trails. Reading only.
+    grpc::Status ListAuditEvents(grpc::ServerContext*, const vurio::dedup::ListAuditEventsRequest* request,
+                                 vurio::dedup::ListAuditEventsResponse* reply) override {
+        if (request->limit() < 0 || request->limit() > 500)
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "limit must be between 1 and 500");
+        if (request->before_id() < 0)
+            return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, "before_id cannot be negative");
+        // The app's trail is in the app database; without one (a server
+        // not started on a catalogue) there is no such trail to read.
+        DatabaseManager* db = request->app() ? app_db_.get() : db_;
+        if (!db)
+            return grpc::Status::OK;
+        const int limit = request->limit() == 0 ? 100 : request->limit();
+        // One more than asked for says whether there is a next page.
+        auto rows = MediaDedup::AuditOps::list(*db, request->event(), limit + 1, request->before_id());
+        reply->set_has_more(static_cast<int>(rows.size()) > limit);
+        if (reply->has_more())
+            rows.resize(static_cast<size_t>(limit));
+        for (const auto& e : rows) {
+            auto* out = reply->add_events();
+            out->set_id(e.id);
+            out->set_event(e.event);
+            out->set_file_id(e.file_id);
+            out->set_file_path(e.file_path);
+            out->set_detail_json(e.detail);
+            out->set_actor(e.actor);
+            out->set_occurred_at(e.occurred_at);
+        }
+        reply->set_total(MediaDedup::AuditOps::count(*db, request->event()));
+        for (const auto& kind : MediaDedup::AuditOps::kinds(*db)) reply->add_kinds(kind);
+        return grpc::Status::OK;
+    }
+
     // AR-2: category ejects + purge delegate to the shared eject service —
     // the previous inline clones lacked filename-collision handling, ignored
     // DB-write failures (still deleting sources), and skipped row/history
@@ -72,6 +105,7 @@ public:
     grpc::Status EjectErrors(grpc::ServerContext* context, const vurio::dedup::Empty* request,
                              vurio::dedup::AdvancedActionResponse* reply) override {
         try {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
             fillBulkReply(reply, MediaDedup::Services::ejectErrored(*db_));
         } catch (const std::exception& e) {
             reply->set_success(false);
@@ -83,6 +117,7 @@ public:
     grpc::Status UndoEjectErrors(grpc::ServerContext* context, const vurio::dedup::Empty* request,
                                  vurio::dedup::AdvancedActionResponse* reply) override {
         try {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
             fillBulkReply(reply, MediaDedup::Services::undoEjectErrored(*db_));
         } catch (const std::exception& e) {
             reply->set_success(false);
@@ -94,6 +129,7 @@ public:
     grpc::Status EjectIgnored(grpc::ServerContext* context, const vurio::dedup::Empty* request,
                               vurio::dedup::AdvancedActionResponse* reply) override {
         try {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
             fillBulkReply(reply, MediaDedup::Services::ejectIgnored(*db_));
         } catch (const std::exception& e) {
             reply->set_success(false);
@@ -105,6 +141,7 @@ public:
     grpc::Status UndoEjectIgnored(grpc::ServerContext* context, const vurio::dedup::Empty* request,
                                   vurio::dedup::AdvancedActionResponse* reply) override {
         try {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
             fillBulkReply(reply, MediaDedup::Services::undoEjectIgnored(*db_));
         } catch (const std::exception& e) {
             reply->set_success(false);
@@ -116,6 +153,7 @@ public:
     grpc::Status PurgeEjectedAndErrored(grpc::ServerContext* context, const vurio::dedup::Empty* request,
                                         vurio::dedup::AdvancedActionResponse* reply) override {
         try {
+            MediaDedup::Audit::ActorScope who(actorOf(context));
             fillBulkReply(reply, MediaDedup::Services::purgeEjected(*db_, config_));
         } catch (const std::exception& e) {
             reply->set_success(false);

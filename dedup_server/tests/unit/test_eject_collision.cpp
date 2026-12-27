@@ -763,6 +763,96 @@ TEST_F(EjectCollisionTest, EjectAndRestoreAreAuditedAndOldEjectsFold) {
     EXPECT_EQ(AuditOps::list(*db_manager_, "eject").size(), 1u);
 }
 
+// AUDIT-1: the category ejects, their undo and the purge leave a row per
+// file, saying which category, with the actor of the request that asked.
+#include <nlohmann/json.hpp>
+
+TEST_F(EjectServiceTest, CategoryEjectsTheirUndoAndThePurgeAreAudited)
+{
+    const std::string bad = addFile("a/bad.jpg", "bad", -1);
+    const std::string ignored = addFile("a/ignored.jpg", "ignored", 3);
+    const std::string kept = addFile("a/kept.jpg", "kept", -1);
+    const int bad_id = ScannedFilesOps::getByPath(*db_, bad).value().id;
+
+    {
+        Audit::ActorScope who("the settings window");
+        EXPECT_EQ(Audit::ActorScope::current(), "the settings window");
+        ASSERT_EQ(ejectErrored(*db_).successCount, 2);
+        {
+            Audit::ActorScope inner("someone else");
+            ASSERT_EQ(ejectIgnored(*db_).successCount, 1);
+        }
+        EXPECT_EQ(Audit::ActorScope::current(), "the settings window") << "a scope ends where it began";
+    }
+    EXPECT_EQ(Audit::ActorScope::current(), "");
+
+    auto events = AuditOps::list(*db_);
+    ASSERT_EQ(events.size(), 3u);
+    EXPECT_EQ(AuditOps::count(*db_), 3);
+    // Newest first: the ignored one, then the two errored.
+    EXPECT_EQ(events[0].event, "eject");
+    EXPECT_EQ(events[0].file_path, ignored);
+    EXPECT_EQ(events[0].actor, "someone else");
+    auto detail = nlohmann::json::parse(events[0].detail);
+    EXPECT_EQ(detail.value("category", ""), "ignored");
+    EXPECT_NE(detail.value("to", "").find("/ignored_"), std::string::npos);
+    for (size_t i = 1; i < 3; ++i)
+    {
+        EXPECT_EQ(events[i].actor, "the settings window");
+        detail = nlohmann::json::parse(events[i].detail);
+        EXPECT_EQ(detail.value("category", ""), "errored");
+        EXPECT_TRUE(fs::exists(detail.value("to", ""))) << "the trail says where the file went";
+    }
+
+    // Ejecting again moves nothing and so records nothing.
+    ASSERT_EQ(ejectErrored(*db_).successCount, 2);
+    EXPECT_EQ(AuditOps::count(*db_), 3);
+
+    // One errored file comes back by its own undo; its row names the path
+    // it was ejected to and the one it is restored at.
+    const std::string errored_folder = setting(std::string("ejectionPathErrored:") + kLocation);
+    fs::remove(fs::path(errored_folder) / "kept.jpg"); // gone by hand: cannot be restored
+    auto undone = undoEjectErrored(*db_);
+    EXPECT_EQ(undone.successCount, 1);
+    EXPECT_EQ(undone.failureCount, 1);
+    auto restores = AuditOps::list(*db_, "restore");
+    ASSERT_EQ(restores.size(), 1u) << "only what was restored";
+    EXPECT_EQ(restores[0].file_id, bad_id);
+    EXPECT_EQ(restores[0].actor, "") << "no request, no actor";
+    detail = nlohmann::json::parse(restores[0].detail);
+    EXPECT_EQ(detail.value("to", ""), bad);
+    EXPECT_EQ(detail.value("category", ""), "errored");
+    (void)kept;
+
+    // The purge forgets the ignored file, which is still set aside.
+    {
+        Audit::ActorScope who("purger");
+        auto purged = purgeEjected(*db_, nullptr);
+        EXPECT_EQ(purged.successCount, 1);
+    }
+    auto purges = AuditOps::list(*db_, "purge");
+    ASSERT_EQ(purges.size(), 1u);
+    EXPECT_EQ(purges[0].actor, "purger");
+    EXPECT_NE(purges[0].file_path.find("/ignored_"), std::string::npos);
+    EXPECT_TRUE(fs::exists(purges[0].file_path)) << "a purge removes records, not the file";
+    EXPECT_EQ(nlohmann::json::parse(purges[0].detail).value("original", ""), ignored);
+
+    // Pages: newest first, continued below the last row of the page before.
+    EXPECT_EQ(AuditOps::count(*db_), 5);
+    EXPECT_EQ(AuditOps::count(*db_, "eject"), 3);
+    EXPECT_EQ(AuditOps::kinds(*db_), (std::vector<std::string>{"eject", "purge", "restore"}));
+    auto page = AuditOps::list(*db_, "", 2);
+    ASSERT_EQ(page.size(), 2u);
+    EXPECT_EQ(page[0].event, "purge");
+    auto next = AuditOps::list(*db_, "", 2, page.back().id);
+    ASSERT_EQ(next.size(), 2u);
+    EXPECT_LT(next[0].id, page.back().id);
+    auto last = AuditOps::list(*db_, "", 2, next.back().id);
+    ASSERT_EQ(last.size(), 1u);
+    EXPECT_TRUE(AuditOps::list(*db_, "", 2, last.back().id).empty());
+    EXPECT_EQ(AuditOps::list(*db_, "eject", 2, events[0].id).size(), 2u) << "a filter and a page together";
+}
+
 // EJECT-FOLD-2: a day's ejects folded and unfolded by hand. The state is
 // two columns of the photo's row in ejected_files_history.
 namespace {

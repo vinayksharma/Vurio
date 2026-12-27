@@ -108,6 +108,9 @@ struct SettingsView: View {
                 .cornerRadius(10)
                 .shadow(color: Color.black.opacity(0.3), radius: 10, x: 0, y: 5)
                 
+                // AUDIT-1: what was done to the library, to read.
+                AuditSection()
+
                 AdvancedSection(viewModel: viewModel)
                 
             }

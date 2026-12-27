@@ -640,6 +640,55 @@ service AdvancedSettingsService {
   
   rpc GetUserTheme(Empty) returns (GetUserThemeResponse);
   rpc SetUserTheme(SetUserThemeRequest) returns (AdvancedActionResponse);
+
+  // AUDIT-1: read the audit trail, newest first, a page at a time. There
+  // are two trails: the open catalogue's own (ejects, restores, purges,
+  // exports, edits, photographs added, locations, recipes) and the app's
+  // (what was done to a catalogue as a whole), which outlives a catalogue.
+  // Rows are only ever added; nothing here changes or removes one.
+  rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse);
+}
+
+message ListAuditEventsRequest {
+  // false: the open catalogue's trail. true: the app's.
+  bool app = 1;
+  // Only this kind of event ("eject", "edit", "catalogue.rename", ...);
+  // empty for every kind.
+  string event = 2;
+  // Continue below the row with this id (the last one of the page
+  // before); 0 starts at the newest.
+  int64 before_id = 3;
+  // Rows wanted: 1 to 500, 100 when 0.
+  int32 limit = 4;
+}
+
+message AuditEventRecord {
+  int64 id = 1;
+  string event = 2;
+  // The file the event is about, as the catalogue numbered it then; 0
+  // when the event is not about one file. Not a reference: the row
+  // outlives the file.
+  int32 file_id = 3;
+  // The path before the event (a file, a location, a catalogue's folder);
+  // empty when there is none (a recipe).
+  string file_path = 4;
+  // A JSON object; its keys depend on `event`.
+  string detail_json = 5;
+  // Who asked: the client's address today; empty when the server acted on
+  // its own.
+  string actor = 6;
+  // UTC, ISO 8601: "YYYY-MM-DDTHH:MM:SSZ".
+  string occurred_at = 7;
+}
+
+message ListAuditEventsResponse {
+  repeated AuditEventRecord events = 1;
+  // Rows the trail holds for this filter, whatever the page.
+  int64 total = 2;
+  // True when rows older than the last one here exist.
+  bool has_more = 3;
+  // Every kind of event the trail holds, for a filter.
+  repeated string kinds = 4;
 }
 
 // Nothing: a call that takes or returns no data.

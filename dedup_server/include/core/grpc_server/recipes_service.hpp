@@ -31,32 +31,56 @@ public:
         return grpc::Status::OK;
     }
 
-    grpc::Status SaveRecipe(grpc::ServerContext*, const vurio::dedup::SaveRecipeRequest* request,
+    // AUDIT-1: a recipe saved, changed, archived, deleted or imported, in
+    // the trail of the catalogue that holds it. file_path is empty: a
+    // recipe is not a file; it is named in the detail.
+    static void audit(grpc::ServerContext* context, const char* event, const MediaDedup::RecipeRow& recipe,
+                      nlohmann::json detail = nlohmann::json::object()) {
+        auto db = MediaDedup::Adjustments::AdjustmentStore::instance().database();
+        if (!db) return;
+        detail["id"] = recipe.id;
+        detail["name"] = recipe.name;
+        MediaDedup::Audit::ActorScope who(actorOf(context));
+        MediaDedup::AuditOps::record(*db, event, "", detail.dump());
+    }
+    static bool ok(const MediaDedup::Adjustments::RecipeStore::Result& r) {
+        return r.outcome == MediaDedup::Adjustments::RecipeStore::Outcome::Ok && r.recipe.has_value();
+    }
+
+    grpc::Status SaveRecipe(grpc::ServerContext* context, const vurio::dedup::SaveRecipeRequest* request,
                             vurio::dedup::RecipeResponse* reply) override {
         auto r = MediaDedup::Adjustments::RecipeStore::instance().save(
             request->name(), request->description(), request->chain_json(), request->from_file_path(),
             request->include_geometry());
+        if (ok(r)) audit(context, MediaDedup::Audit::kRecipeSave, *r.recipe, {{"from", request->from_file_path()}});
         return finish(r, reply);
     }
 
-    grpc::Status UpdateRecipe(grpc::ServerContext*, const vurio::dedup::UpdateRecipeRequest* request,
+    grpc::Status UpdateRecipe(grpc::ServerContext* context, const vurio::dedup::UpdateRecipeRequest* request,
                               vurio::dedup::RecipeResponse* reply) override {
+        auto before = MediaDedup::Adjustments::RecipeStore::instance().get(request->id());
         auto r = MediaDedup::Adjustments::RecipeStore::instance().update(
             request->id(), request->name(), request->description(), request->set_chain(), request->chain_json());
+        if (ok(r))
+            audit(context, MediaDedup::Audit::kRecipeUpdate, *r.recipe,
+                  {{"was_name", before ? before->name : std::string()}, {"chain", request->set_chain()}});
         return finish(r, reply);
     }
 
-    grpc::Status DeleteRecipe(grpc::ServerContext*, const vurio::dedup::RecipeIdRequest* request,
+    grpc::Status DeleteRecipe(grpc::ServerContext* context, const vurio::dedup::RecipeIdRequest* request,
                               vurio::dedup::Empty*) override {
-        if (!MediaDedup::Adjustments::RecipeStore::instance().get(request->id()))
+        auto recipe = MediaDedup::Adjustments::RecipeStore::instance().get(request->id());
+        if (!recipe)
             return grpc::Status(grpc::StatusCode::NOT_FOUND, "no recipe with id " + request->id());
-        MediaDedup::Adjustments::RecipeStore::instance().remove(request->id());
+        if (MediaDedup::Adjustments::RecipeStore::instance().remove(request->id()))
+            audit(context, MediaDedup::Audit::kRecipeDelete, *recipe, {{"source", recipe->source}});
         return grpc::Status::OK;
     }
 
-    grpc::Status SetRecipeArchived(grpc::ServerContext*, const vurio::dedup::SetRecipeArchivedRequest* request,
+    grpc::Status SetRecipeArchived(grpc::ServerContext* context, const vurio::dedup::SetRecipeArchivedRequest* request,
                                    vurio::dedup::RecipeResponse* reply) override {
         auto r = MediaDedup::Adjustments::RecipeStore::instance().setArchived(request->id(), request->archived());
+        if (ok(r)) audit(context, MediaDedup::Audit::kRecipeArchive, *r.recipe, {{"archived", request->archived()}});
         return finish(r, reply);
     }
 
@@ -174,8 +198,9 @@ public:
         return grpc::Status::OK;
     }
 
-    grpc::Status ApplyRecipe(grpc::ServerContext*, const vurio::dedup::ApplyRecipeRequest* request,
+    grpc::Status ApplyRecipe(grpc::ServerContext* context, const vurio::dedup::ApplyRecipeRequest* request,
                              vurio::dedup::SetAdjustmentsResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context)); // AUDIT-1: the commit below is an edit
         using Mode = MediaDedup::Adjustments::RecipeStore::ApplyMode;
         using Outcome = MediaDedup::Adjustments::AdjustmentStore::Outcome;
         Mode mode = request->mode() == "append" ? Mode::Append : request->mode() == "insert" ? Mode::Insert : Mode::Replace;
@@ -234,8 +259,9 @@ public:
         return grpc::Status::OK;
     }
 
-    grpc::Status AutoEnhance(grpc::ServerContext*, const vurio::dedup::AdjustmentsFileRequest* request,
+    grpc::Status AutoEnhance(grpc::ServerContext* context, const vurio::dedup::AdjustmentsFileRequest* request,
                              vurio::dedup::SetAdjustmentsResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         return finishCommit(MediaDedup::Adjustments::AutoEnhance::apply(request->file_path()), reply);
     }
 
@@ -280,10 +306,17 @@ public:
         return grpc::Status::OK;
     }
 
-    grpc::Status ImportRecipes(grpc::ServerContext*, const vurio::dedup::ImportRecipesRequest* request,
+    grpc::Status ImportRecipes(grpc::ServerContext* context, const vurio::dedup::ImportRecipesRequest* request,
                                vurio::dedup::ImportRecipesResult* reply) override {
         auto& store = MediaDedup::Adjustments::RecipeStore::instance();
         auto r = store.importJson(request->json(), MediaDedup::Adjustments::RecipeStore::policyFromString(request->conflict_policy()));
+        if (r.ok && (r.imported > 0 || r.replaced > 0)) {
+            nlohmann::json names = nlohmann::json::array();
+            for (const auto& o : r.outcomes)
+                if (o.outcome != "skipped" && o.outcome != "error" && names.size() < 50) names.push_back(o.name);
+            audit(context, MediaDedup::Audit::kRecipeImport, MediaDedup::RecipeRow{},
+                  {{"imported", r.imported}, {"replaced", r.replaced}, {"skipped", r.skipped}, {"names", names}});
+        }
         reply->set_success(r.ok);
         reply->set_error_message(r.error);
         reply->set_imported(r.imported);
