@@ -88,6 +88,8 @@ namespace MediaDedup::Adjustments
                 RenderContext ctx;
                 ctx.pixel_scale = frame.pixelScale();
                 tool->apply(*state, frame, ctx);
+                // What is measured next is measured on encoded values.
+                ChainEngine::ensure(frame, Frame::Domain::Encoded);
             }
             chain.push_back({{"tool", tool_id}, {"params", params}});
         }
@@ -132,8 +134,11 @@ namespace MediaDedup::Adjustments
             {
                 if (!castOf(frame.pixels, neutral, temperature, tint))
                     return;
-                temperature = std::clamp(temperature * 0.85, -0.3, 0.3);
-                tint = std::clamp(tint * 0.85, -0.3, 0.3);
+                // PIPE-COMPILE-1 §8: the gains act on light now, where the
+                // same cast is about 2.2 times the slider it was on encoded
+                // values; the limits moved with it (0.3 before).
+                temperature = std::clamp(temperature * 0.85, -0.66, 0.66);
+                tint = std::clamp(tint * 0.85, -0.66, 0.66);
             }
             else
             {
@@ -143,14 +148,14 @@ namespace MediaDedup::Adjustments
                     !castOf(frame.pixels, usable & (p.luma >= middle), bright_t, unused) ||
                     !castOf(frame.pixels, usable, temperature, unused))
                     return;
-                if (dark_t * bright_t <= 0 || std::min(std::abs(dark_t), std::abs(bright_t)) < 0.1)
+                if (dark_t * bright_t <= 0 || std::min(std::abs(dark_t), std::abs(bright_t)) < 0.22)
                     return;
-                temperature = std::clamp(temperature * 0.35, -0.12, 0.12);
+                temperature = std::clamp(temperature * 0.35, -0.26, 0.26);
                 tint = 0;
             }
             temperature = round2(temperature);
             tint = round2(tint);
-            if (std::abs(temperature) >= 0.02 || std::abs(tint) >= 0.02)
+            if (std::abs(temperature) >= 0.04 || std::abs(tint) >= 0.04)
                 take(chain, frame, "white_balance", {{"temperature", temperature}, {"tint", tint}});
         }
 
@@ -234,8 +239,12 @@ namespace MediaDedup::Adjustments
         nlohmann::json chain = nlohmann::json::array();
         if (picture_bgr8.empty())
             return chain;
-        Frame frame = ChainEngine::fromBgr8(picture_bgr8);
+        // The measurements and the trial applications below read encoded
+        // values (PIPE-COMPILE-1 §4: what reads the source does not change).
+        Frame frame = ChainEngine::fromBgr8(picture_bgr8, Frame::Domain::Encoded);
         ChainEngine::fitFrame(frame, kMeasureSide);
+        // (Shrinking averages light and hands the frame on linear.)
+        ChainEngine::ensure(frame, Frame::Domain::Encoded);
 
         whiteBalance(chain, frame);
         const double stretch = levels(chain, frame);

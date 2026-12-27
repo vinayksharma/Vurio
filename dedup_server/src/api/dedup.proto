@@ -1654,6 +1654,12 @@ message ToolDescriptors {
   // them: "jpeg", "png", "tiff", then "heic", "webp" and "avif" when the
   // server's encoders have them.
   repeated string export_formats = 12;
+  // The space a chain's steps work in: "linear-srgb", linear light with
+  // the sRGB primaries (spec/pipeline/v1/rendering.md).
+  string working_space = 13;
+  // Raised whenever what a chain does to pixels changes. A render kept
+  // under another epoch is stale.
+  int32 engine_epoch = 14;
 }
 
 // One photograph, by path.

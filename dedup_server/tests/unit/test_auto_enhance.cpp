@@ -46,7 +46,8 @@ namespace
     // they do not move what these tests measure).
     cv::Mat rendered(const cv::Mat &picture, const nlohmann::json &chain)
     {
-        Frame frame = ChainEngine::fromBgr8(picture);
+        // Tools are applied one by one here, on the encoded values they take.
+        Frame frame = ChainEngine::fromBgr8(picture, Frame::Domain::Encoded);
         for (const auto &n : chain)
         {
             const std::string id = n.value("tool", "");
@@ -126,7 +127,7 @@ TEST(AutoEnhanceTest, AColouredPictureWithoutGreysIsBarelyRebalanced)
     cv::Mat picture = scene(0.2, 0.8, 0.45, 0.8, 1.0);
     nlohmann::json chain = AutoEnhance::plan(picture, -1);
     if (const nlohmann::json *wb = nodeOf(chain, "white_balance"))
-        EXPECT_LE(std::abs((*wb)["params"]["temperature"].get<double>()), 0.12) << wb->dump();
+        EXPECT_LE(std::abs((*wb)["params"]["temperature"].get<double>()), 0.26) /* 0.12 when the gains were on encoded values */ << wb->dump();
 }
 
 TEST(AutoEnhanceTest, AGoodPictureIsLeftAloneApartFromALightSharpen)

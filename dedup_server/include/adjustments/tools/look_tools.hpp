@@ -45,6 +45,7 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kId = "channel_mixer";
         ChannelMixerTool();
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
     };
 
     // L' = L^(2^−balance); weights (1−L')², 2L'(1−L'), L'² for shadows,
@@ -57,5 +58,6 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kId = "color_grade";
         ColorGradeTool();
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
     };
 }

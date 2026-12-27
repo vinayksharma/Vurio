@@ -1176,8 +1176,8 @@
             "ev": {
               "title": "Exposure (EV)",
               "type": "number",
-              "minimum": -3.0,
-              "maximum": 3.0,
+              "minimum": -5.0,
+              "maximum": 5.0,
               "default": 0.0
             }
           },

@@ -20,6 +20,7 @@ namespace MediaDedup::Adjustments
         LevelsTool();
         bool validate(const ToolState &state, Size input, std::string &error) const override;
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
         static double map(double in, double ib, double iw, double gamma, double ob, double ow);
     };
 
@@ -33,6 +34,7 @@ namespace MediaDedup::Adjustments
         static constexpr int kLutSize = 4096;
         CurvesTool();
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
     };
 
     // Eight hue bands (red 0°, orange 30°, yellow 60°, green 120°, aqua

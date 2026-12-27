@@ -4,6 +4,7 @@
 #include "adjustments/masks.hpp"
 #include "adjustments/tools/layer_tools.hpp"
 #include "adjustments/tools/tone_tools.hpp"
+#include <cstdio>
 #include <algorithm>
 #include <cmath>
 #include <opencv2/imgproc.hpp>
@@ -14,7 +15,10 @@ namespace MediaDedup::Adjustments
     {
         constexpr float kLumB = 0.0722f, kLumG = 0.7152f, kLumR = 0.2126f;
 
-        void clamp(Frame &io)
+        // PIPE-COMPILE-1 §4: values are clipped once, at the end of the
+        // chain. A tool that needs 0..1 clips its own *input* with this
+        // and says so in its description; no tool clips its output.
+        [[maybe_unused]] void clipInput(Frame &io)
         {
             cv::min(io.pixels, 1.0f, io.pixels);
             cv::max(io.pixels, 0.0f, io.pixels);
@@ -31,6 +35,7 @@ namespace MediaDedup::Adjustments
         descriptor_.icon = "drop";
         descriptor_.summary = "{radius:.3f}";
         descriptor_.resolution_dependent = true;
+        descriptor_.domain = ToolDomain::Linear; // §4: light is what spreads
         number("radius", "Radius (of short side)", 0, 0.1, 0, 0.0005);
         flag("linear", "Blur as light (linear)", true);
     }
@@ -41,15 +46,16 @@ namespace MediaDedup::Adjustments
         const double sigma = s.number("radius") * ctx.pixel_scale;
         if (io.empty() || sigma < 0.05)
             return;
-        if (s.number("linear", 1) != 0)
-        {
-            Blend::toLinear(io.pixels);
-            io.pixels = ChainEngine::gaussianBlur(io.pixels, sigma);
-            Blend::toGamma(io.pixels);
-            return;
-        }
+        // The frame arrives linear. With the flag off the encoded values
+        // are blurred instead (the softer, darker-edged look of a blur
+        // done on a JPEG's numbers).
+        const bool as_light = s.number("linear", 1) != 0;
+        const bool linear_in = io.domain == Frame::Domain::Linear;
+        if (as_light != linear_in)
+            as_light ? ChainEngine::toLinear(io.pixels) : ChainEngine::toEncoded(io.pixels);
         io.pixels = ChainEngine::gaussianBlur(io.pixels, sigma);
-        clamp(io);
+        if (as_light != linear_in)
+            as_light ? ChainEngine::toEncoded(io.pixels) : ChainEngine::toLinear(io.pixels);
     }
 
     // ------------------------------------------------------------- luma key
@@ -136,18 +142,20 @@ namespace MediaDedup::Adjustments
         group(nullptr);
     }
 
-    void ChannelMixerTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void ChannelMixerTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool ChannelMixerTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         const ParamState &s = as(state);
         // Rows and columns in the frame's B, G, R order.
         const char *names[3] = {"blue", "green", "red"};
         const char from[3] = {'b', 'g', 'r'};
-        cv::Matx33f m;
+        Op op;
         for (int o = 0; o < 3; ++o)
             for (int i = 0; i < 3; ++i)
-                m(o, i) = static_cast<float>(s.number(std::string(names[o]) + "_" + from[i], o == i ? 1 : 0));
-        cv::transform(io.pixels, io.pixels, m);
-        clamp(io);
+                op.m[o][i] = s.number(std::string(names[o]) + "_" + from[i], o == i ? 1 : 0);
+        out.push_back(op); // the 3×3 as entered, on linear light
+        return true;
     }
 
     // --------------------------------------------------------- colour grade
@@ -179,37 +187,65 @@ namespace MediaDedup::Adjustments
         number("balance", "Balance", -1, 1, 0, 0.01);
     }
 
-    void ColorGradeTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void ColorGradeTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool ColorGradeTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         const ParamState &s = as(state);
         const char *ids[3] = {"shadows", "midtones", "highlights"};
-        cv::Vec3f tint[3];
-        float lift[3];
+        // What the kernel closes over, and so what its key is made of.
+        struct Grade
+        {
+            float tint[3][3];
+            float lift[3];
+            float power;
+        } g;
+        Op op;
+        op.kind = Op::Kind::Kernel;
+        op.kernel_domain = Frame::Domain::Encoded;
+        op.kernel_key = "grade:";
+        char buf[40];
+        auto note = [&op, &buf](double v) {
+            std::snprintf(buf, sizeof(buf), "%.12g,", v == 0 ? 0.0 : v);
+            op.kernel_key += buf;
+        };
         for (int r = 0; r < 3; ++r)
         {
             std::string base = ids[r];
             cv::Vec3f c = hsvToBgr(s.number(base + "_hue"), 1.0, 1.0);
             float lc = kLumB * c[0] + kLumG * c[1] + kLumR * c[2];
             float a = static_cast<float>(s.number(base + "_amount")) * 0.5f;
-            tint[r] = cv::Vec3f((c[0] - lc) * a, (c[1] - lc) * a, (c[2] - lc) * a);
-            lift[r] = static_cast<float>(s.number(base + "_lum")) * 0.25f;
-        }
-        const float power = static_cast<float>(std::pow(2.0, -s.number("balance")));
-        for (int y = 0; y < io.height(); ++y)
-        {
-            cv::Vec3f *row = io.pixels.ptr<cv::Vec3f>(y);
-            for (int x = 0; x < io.width(); ++x)
+            for (int ch = 0; ch < 3; ++ch)
             {
-                cv::Vec3f &p = row[x];
-                float L = std::min(1.0f, std::max(0.0f, kLumB * p[0] + kLumG * p[1] + kLumR * p[2]));
-                if (power != 1.0f)
-                    L = std::pow(L, power);
-                const float w[3] = {(1 - L) * (1 - L), 2 * L * (1 - L), L * L};
-                for (int r = 0; r < 3; ++r)
-                    for (int c = 0; c < 3; ++c)
-                        p[c] += w[r] * (tint[r][c] + lift[r]);
+                g.tint[r][ch] = (c[ch] - lc) * a;
+                note(g.tint[r][ch]);
             }
+            g.lift[r] = static_cast<float>(s.number(base + "_lum")) * 0.25f;
+            note(g.lift[r]);
         }
-        clamp(io);
+        g.power = static_cast<float>(std::pow(2.0, -s.number("balance")));
+        note(g.power);
+        // Three overlapping tone ranges weighted by encoded luma (clipped
+        // to 0..1): not separable per channel, so a kernel.
+        op.kernel = [g](cv::Mat &px)
+        {
+            for (int y = 0; y < px.rows; ++y)
+            {
+                cv::Vec3f *row = px.ptr<cv::Vec3f>(y);
+                for (int x = 0; x < px.cols; ++x)
+                {
+                    cv::Vec3f &p = row[x];
+                    float L = std::min(1.0f, std::max(0.0f, kLumB * p[0] + kLumG * p[1] + kLumR * p[2]));
+                    if (g.power != 1.0f)
+                        L = std::pow(L, g.power);
+                    const float w[3] = {(1 - L) * (1 - L), 2 * L * (1 - L), L * L};
+                    for (int r = 0; r < 3; ++r)
+                        for (int c = 0; c < 3; ++c)
+                            p[c] += w[r] * (g.tint[r][c] + g.lift[r]);
+                }
+            }
+        };
+        out.push_back(std::move(op));
+        return true;
     }
 }

@@ -8,7 +8,10 @@ namespace MediaDedup::Adjustments
 {
     namespace
     {
-        void clamp(Frame &io)
+        // PIPE-COMPILE-1 §4: values are clipped once, at the end of the
+        // chain. A tool that needs 0..1 clips its own *input* with this
+        // and says so in its description; no tool clips its output.
+        [[maybe_unused]] void clipInput(Frame &io)
         {
             cv::min(io.pixels, 1.0f, io.pixels);
             cv::max(io.pixels, 0.0f, io.pixels);
@@ -93,6 +96,7 @@ namespace MediaDedup::Adjustments
     LevelsTool::LevelsTool()
     {
         descriptor_.id = kId;
+        descriptor_.clips_input = true;
         descriptor_.pointwise = true;
         descriptor_.label = "Levels";
         descriptor_.category = ToolCategory::Layer;
@@ -124,16 +128,15 @@ namespace MediaDedup::Adjustments
         return std::min(1.0, std::max(0.0, ob + t * (ow - ob)));
     }
 
-    void LevelsTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void LevelsTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool LevelsTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         const ParamState &s = as(state);
         const double ib = s.number("in_black"), iw = s.number("in_white", 1), g = s.number("gamma", 1);
         const double ob = s.number("out_black"), ow = s.number("out_white", 1);
-        std::vector<float> lut(1024);
-        for (size_t k = 0; k < lut.size(); ++k)
-            lut[k] = static_cast<float>(map(static_cast<double>(k) / (lut.size() - 1), ib, iw, g, ob, ow));
-        applyLuts(io, lut, lut, lut);
-        clamp(io);
+        out.push_back(Op::curveOf([=](double v) { return map(v, ib, iw, g, ob, ow); }));
+        return true;
     }
 
     // --------------------------------------------------------------- curves
@@ -141,6 +144,7 @@ namespace MediaDedup::Adjustments
     CurvesTool::CurvesTool()
     {
         descriptor_.id = kId;
+        descriptor_.clips_input = true;
         descriptor_.pointwise = true;
         descriptor_.label = "Curves";
         descriptor_.category = ToolCategory::Layer;
@@ -159,24 +163,21 @@ namespace MediaDedup::Adjustments
         group(nullptr);
     }
 
-    void CurvesTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
+    void CurvesTool::apply(const ToolState &state, Frame &io, const RenderContext &) const { Compiled::apply(*this, state, io); }
+
+    bool CurvesTool::lower(const ToolState &state, std::vector<Op> &out) const
     {
         const ParamState &s = as(state);
-        CurvePoints master = CurvePoints::fromJson(s.array("rgb"));
+        const CurvePoints master = CurvePoints::fromJson(s.array("rgb"));
         const char *ids[3] = {"blue", "green", "red"};
-        std::vector<float> luts[3];
+        CurvePoints channel[3];
         for (int c = 0; c < 3; ++c)
-        {
-            CurvePoints channel = CurvePoints::fromJson(s.array(ids[c]));
-            luts[c].resize(kLutSize);
-            for (int k = 0; k < kLutSize; ++k)
-            {
-                double x = static_cast<double>(k) / (kLutSize - 1);
-                luts[c][static_cast<size_t>(k)] = static_cast<float>(channel.evaluate(master.evaluate(x)));
-            }
-        }
-        applyLuts(io, luts[0], luts[1], luts[2]);
-        clamp(io);
+            channel[c] = CurvePoints::fromJson(s.array(ids[c]));
+        auto through = [&master, &channel](int c) {
+            return [&master, &channel, c](double v) { return channel[c].evaluate(master.evaluate(v)); };
+        };
+        out.push_back(Op::curvesOf(through(0), through(1), through(2)));
+        return true;
     }
 
     // ------------------------------------------------------------------ hsl
@@ -188,6 +189,7 @@ namespace MediaDedup::Adjustments
     HslTool::HslTool()
     {
         descriptor_.id = kId;
+        descriptor_.clips_input = true;
         descriptor_.label = "Color Mixer";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "circle.hexagongrid.fill";
@@ -297,6 +299,7 @@ namespace MediaDedup::Adjustments
     {
         if (io.empty())
             return;
+        clipInput(io); // hue, saturation and value are defined on 0..1
         const ParamState &s = as(state);
         double hue[kBands], sat[kBands], lum[kBands];
         for (int b = 0; b < kBands; ++b)
@@ -396,6 +399,5 @@ namespace MediaDedup::Adjustments
             }
         }
         cv::cvtColor(hsv, io.pixels, cv::COLOR_HSV2BGR);
-        clamp(io);
     }
 }

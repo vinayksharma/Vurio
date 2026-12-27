@@ -17,6 +17,7 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kId = "exposure";
         ExposureTool();
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
     };
 
     // out = (in − 0.5)·c + 0.5 + brightness, c = 1 + contrast
@@ -26,6 +27,7 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kId = "bright_contrast";
         BrightContrastTool();
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
     };
 
     // Channel gains R·2^(k·t), G·2^(−m·tint), B·2^(−k·t), scaled so the
@@ -46,6 +48,7 @@ namespace MediaDedup::Adjustments
         WhiteBalanceTool();
         bool upgradeParams(nlohmann::json &params) const override;
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
         static void gains(double temperature, double tint, double &gr, double &gg, double &gb);
         // The temperature and tint that make `input` neutral: R = B gives
         // the temperature and G = their mean gives the tint. A cast beyond
@@ -61,6 +64,7 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kId = "saturation";
         SaturationTool();
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
     };
 
     // YIQ rotation by `degrees`.
@@ -70,6 +74,7 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kId = "hue";
         HueTool();
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
     };
 
     // g = r·R + g·G + b·B (preset weights or custom), then an optional tint
@@ -80,6 +85,7 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kId = "monochrome";
         MonochromeTool();
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
         /// Identity only when the conversion is switched off: the defaults
         /// already convert (active_at_defaults).
         bool isIdentity(const ToolState &state) const override;
@@ -95,6 +101,7 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kId = "color_filter";
         ColorFilterTool();
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
     };
 
     // out = in^(1/γ)
@@ -104,6 +111,7 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kId = "gamma";
         GammaTool();
         void apply(const ToolState &, Frame &io, const RenderContext &) const override;
+        bool lower(const ToolState &, std::vector<Op> &out) const override;
     };
 
     // out = in × (1 − amount·f(r)); r is the normalised radius from the

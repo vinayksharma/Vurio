@@ -40,6 +40,8 @@ templates and reuse.
 | `environment.proto` | The types of those variables |
 | `conformance.json` | Cases: a condition, the values it is given, the answer every implementation must give |
 | `pipeline.schema.json` | JSON Schema of a pipeline file, generated from the tool definitions (§5b) |
+| `rendering.md` | What a pipeline does to pixels (PIPE-COMPILE-1 §9): the working space, the transfer functions, the single clip, each colour tool's formula, the blend modes, how a lane is merged, what is resampled and how |
+| `render_conformance.json` | Render vectors: a 16×16 linear picture, a pipeline, the picture it must leave. 77 of them; an engine conforms within 1/1024 of the encoded range. Written and checked by `RenderConformance.*` (`VURIO_UPDATE_SPEC=1` rewrites it) |
 | `examples/adaptive_develop.vurio-pipeline.json` | A worked example: 21 nodes, two forks of two branches each, 10 conditions, 10 driven values. `PipelineTest.TheAdaptiveDevelopExampleImportsAndAdaptsToThePhoto` imports it and checks what it decides for a night street, a daylight portrait and a scan |
 
 A version folder is never edited in a way that changes an answer; a change
