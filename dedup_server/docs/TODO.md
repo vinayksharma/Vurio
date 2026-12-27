@@ -144,6 +144,16 @@ Each with what has to be said before it can be built.
   the harness does not know this yet and `start` hangs for minutes, so
   ask `screencapture -x -R0,0,8,8 /tmp/probe.png` first.
 
+- **AUTO-1: Auto and a look (found 2026-12-27, container 9).** Auto is
+  specified as measuring "the photo as it looks now", so after a recipe
+  it measured the look and undid it. The run made it hold back instead
+  (no step of a kind the chain already sets before Auto's place), which
+  leaves a photograph with "Cine Tungsten 800" on it with nothing for
+  Auto to add. The other reading, not built because it changes what the
+  button is specified to do: Auto corrects the photograph itself and its
+  row goes in front of the look, under it. To be said: which of the two,
+  and whether Auto may then move its row to the front of a chain.
+
 - **SEARCH-1.** What is wrong with search today, with examples of
   queries and what they should have found.
 - **EXPORT-2.** What to make faster or smaller: one photo, a day, the AI
@@ -184,7 +194,7 @@ One row per container; the agent keeps it current (rule 3).
 | 7 | `pipe-fix-nested-lanes` | merged | #103 | Merged 2026-12-27. Checked in the trial app on a RAW sunset: a sky lane, a split inside it, a linear-gradient lane, exposure +2.35. The picture brightens only the gradient inside the sky; solo shows grey outside the sky; the overlay tints only that part; the inner lane's thumbnail is bright only there. |
 | 8 | `processing-pipe-optimization` | merged | #105 | Merged 2026-12-27. Checked in the trial app on a RAW file: the picture follows a slow drag of the exposure slider and is sharp at rest. Not seen: the drag size stepping along its ladder (nothing in the app shows it), and an export's timing line (unit test only). Not done: visible-region rendering, showing the stages in the app. |
 | 8a | `pipe-compile` | merged | #109 | Merged 2026-12-27 by the owner's interactive session. §11 steps 1 to 8 built; 954 unit tests pass. Measured against §12: first of six colour steps dragged 4.6 ms a tick at 2560 (was 7.4), no benchmark chain more than 10 % slower, export and preview within one level, packaged recipes within 3.6 levels of the old engine on 119 photographs. Checked on the trial catalogue: each packaged recipe on ten photographs and five RAW files (server renders, contact sheets), then in the trial app on a RAW file: a three-lane split, each of the four recipes clicked on, a recipe knob dragged, an export with ⇧⌘E written to the trial's export folder. One fault found there and fixed: an export with lanes and a size limit failed. Not done: formulas for the spatial tools in `rendering.md`. |
-| 9 | `auto-tune` | in progress | #111 | Started 2026-12-27 by an hourly session (no screen). Rows 3 and 6 wait for row 2, so this is the first row free. Worktree `../vurio-worktrees/auto-tune`; the steps are the checklist in #111. |
+| 9 | `auto-tune` | parked | #111 | Parked 2026-12-27, waiting for the owner's screen (as rows 2 and 4): only the app check is left. Auto was run over the 119 exported photographs and the 88 RAW files on a trial server and every one looked at before and after. Changed: white balance (lawns went brown: dull green was read as a cast), the midtone (hazy and airy pictures were darkened), saturation (nine in ten got more), black frames, black borders and toned black-and-white pictures left alone, lighter denoise. Fixed: a RAW not open in the viewer was measured on its embedded JPEG (wrong for 8 of 88). Decided by the agent: Auto leaves out a step of a kind the chain already sets before it, and a replaced Auto row is measured at its own place. 962 unit tests pass (8 new), the app builds, 117 of its 118 tests pass (`printServerStatus` needs a server). The multi-photo path was run through the server's calls, not in the app. App check to do, from a session where `scripts/trial.sh locked` exits 0, with server and app rebuilt at the same commit: the steps are in #111; then merge, or fix what is seen. One question for the owner under "Needs the owner" (Auto and a look). Worktree `../vurio-worktrees/auto-tune` (server and app built); trial catalogue `auto` (207 files) with the sheets in `~/.vurio-trial/auto/auto-report/sheets`. Rows 10 to 14 do not depend on this row. |
 | 10 | `cap-language` | to do | | after 8 |
 | 11 | `cap-conditions` | to do | | after 10 |
 | 12 | `local-tone` | to do | | after 8 |
@@ -1065,14 +1075,49 @@ One row per container; the agent keeps it current (rule 3).
   measures the photo as it looks now and adds one "Auto" row of ordinary
   tools (denoise, white balance, levels, contrast, saturation, sharpen),
   each only when the photo needs it; pressing it again replaces the row.**
-  *Implemented 2026-12-20 on `feature/image_adjustments` (uncommitted when
-  written). Left open: tried only on a synthetic photo, so the thresholds in
-  `src/adjustments/auto_enhance.cpp` need tuning on real photographs, RAW
-  files and chains that already have edits; the multi-photo path was not
-  exercised. Not built: straighten/level (the server has no horizon
+  *Implemented 2026-12-20. Tuned 2026-12-27 (unattended run, container 9,
+  #111) on the 119 exported photographs and the 88 RAW files (ARW, CR2,
+  DNG, RAF; NEF, ORF, RW2, CR3 and the rest not checked: the archive has
+  none), every photograph looked at before and after on contact sheets.*
+  *What the first version did wrong on them, and what was changed:*
+  - *Lawns went brown and ponds purple: dull green was read as grey
+    under green light. White balance now trusts near-grey pixels first,
+    dull ones only when they lean along the blue-amber axis, and never
+    takes green out of a picture that is largely green things. It ran on
+    92 of the 119 photographs before and runs on 19 now.*
+  - *Every hazy or airy picture was darkened (the median pulled to
+    mid-grey). The midtone now puts the median back after the black
+    point is taken, lifts only a plainly dark picture and eases only a
+    very bright one.*
+  - *Nine in ten got more colour: "weak" was set above what real
+    photographs measure. It is the palest tenth now.*
+  - *A black frame was stretched into a picture of its noise; pure black
+    borders passed for shadow; a toned black-and-white picture would
+    have lost its tone. All three are left alone.*
+  - *A RAW that is not open in the viewer (every photograph of a strip
+    selection but one) was measured on the camera's embedded JPEG and
+    corrected as developed: a different picture for 8 of the 88 (Fuji
+    RAF, an iPhone DNG). It is developed first now.*
+  - *Denoise at ISO 6400 left skin like wax at full size; it is lighter.*
+  - *After a recipe, Auto undid the look (cooled "Warm vignette", lifted
+    and smoothed "Cine Tungsten 800"). Decided by the agent: a step is
+    left out when the chain already has one of its kind before Auto's
+    place, and a replaced Auto row is measured at its own place, so what
+    was added after it stays on top of it.*
+  *The multi-photo path was exercised on a trial server through the
+  server's calls (24 photographs one after the other, 16 eight at a time,
+  one photograph four times at once: one Auto row each). Open: the check
+  in the app (the button, the row, a strip selection) waits for a session
+  with the screen; denoise and sharpen were judged on three full-size
+  crops only; a photograph Auto has nothing to say about is counted as
+  "failed" in the message after a strip selection; whether Auto should
+  instead correct the photograph under a look is the owner's (see "Needs
+  the owner"). Not built: straighten/level (the server has no horizon
   detection; the crop tool's auto-straighten runs in the client).*
   No spec document; the design is the header of
-  `include/adjustments/auto_enhance.hpp`.
+  `include/adjustments/auto_enhance.hpp`. To see what it does to a set:
+  `scripts/trial_tools/auto_report.py` (through a trial server) and the
+  `AutoEnhanceCorpus` report in `tests/unit/test_auto_enhance.cpp`.
 - **CAT-1..5 — catalogues: a library is one folder (database, caches,
   imported photos), the app knows several, and dropping photos on the app
   imports (copies into `vurio/<day>/`) or links them.**

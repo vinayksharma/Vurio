@@ -16,6 +16,8 @@ the owner's own. The source folder
 | `scripts/trial.sh start [name]` | Starts the server (app home `<trial>/home`, instance group `trial-<name>`) and the app, and puts the window at 40,60, 1500×1000 points on the main display (`VURIO_TRIAL_X/Y/W/H` to change). |
 | `scripts/trial.sh shot [name] [file.png]` | A screenshot of the app's window, wherever it is; prints the file's path. |
 | `scripts/trial.sh stop [name]` | Stops the app and the server and puts the shared preferences back. |
+| `scripts/trial.sh serve [name]` | The server alone, no app: what a session without the screen can still run. |
+| `scripts/trial.sh call [name] Service/Method ['{json}']` | One call to the trial server over its socket with `grpcurl`, paired as the app pairs (the first call pairs and keeps a Session open; `stop` ends it). `scripts/trial.sh call run RecipesService/AutoEnhance '{"file_path":"…"}'`. |
 | `scripts/trial.sh status`, `path` | What is running; the trial folder. |
 | `scripts/trial.sh locked` | Exit 0 when the app can be driven, 3 when the screen is locked, 4 when this session may not picture or script it. |
 | `scripts/trial.sh coverage` | The table below, regenerated. |
@@ -24,6 +26,13 @@ It uses the build of the checkout it is in (`dedup_server/build`,
 `swift_ui/.build`), so each container's worktree runs its own code. A
 fresh worktree needs its models first:
 `VURIO_MODELS_FROM=<main checkout>/dedup_server/models dedup_server/scripts/ensure_models.sh`.
+
+`scripts/trial_tools/auto_report.py <name> <folder>` runs Auto (AUTO-1)
+over every photograph of a trial catalogue through `call` and writes what
+it planned and a small picture before and after;
+`scripts/trial_tools/sheets.py` lays those side by side on contact sheets
+(needs ImageMagick). The same pair serves for any change that has to be
+looked at on many photographs.
 
 Things to know when driving it:
 
