@@ -237,6 +237,19 @@ installed again, or a session started by hand.
 
 ## Open
 
+- **TIP-1 — the app shows what a control does.** *Added 2026-12-27
+  (from API-FIX-1).* The server now sends a sentence for every tool and
+  every parameter (`ToolDescriptor.description`,
+  `ParamSpec.description`: what it does, its unit, which way it goes),
+  and the same for masks. The app receives them and shows none.
+  To build: hovering a slider, switch or picker in the adjustments
+  panel shows its sentence in the app's callout; hovering a tool's row,
+  and a tool in the "add" list, shows the tool's sentence. A recipe's
+  knob shows the knob's own description from the recipe when it has
+  one. No new server work; nothing shown when a description is empty.
+  Done when every control of every tool shows its sentence in the trial
+  app, and the callout does not get in the way of dragging.
+
 - **PIPE-OPT-1 — a faster processing pipeline.** *Planned 2026-12-26;
   work is on the branch `processing-pipe-optimization`. Steps 1 and 2
   are built (2026-12-26, not yet run in the app); 3 to 7 are open.*
