@@ -17,6 +17,7 @@ the owner's own. The source folder
 | `scripts/trial.sh shot [name] [file.png]` | A screenshot of the app's window, wherever it is; prints the file's path. |
 | `scripts/trial.sh stop [name]` | Stops the app and the server and puts the shared preferences back. |
 | `scripts/trial.sh status`, `path` | What is running; the trial folder. |
+| `scripts/trial.sh locked` | Exit 0 when the app can be driven, 3 when the screen is locked, 4 when this session may not picture or script it. |
 | `scripts/trial.sh coverage` | The table below, regenerated. |
 
 It uses the build of the checkout it is in (`dedup_server/build`,
@@ -49,6 +50,14 @@ Things to know when driving it:
   server's side: `<trial>/server.log` and the catalogue's database
   (`sqlite3 -readonly <trial>/home/catalogues/default/catalogue.db`).
   An app check that could not be done is written down as not done.
+- **A session without the screen permissions stops them too.** A
+  session started by the hourly job (launchd) is refused the picture of
+  the screen and its System Events calls never return, with the screen
+  unlocked (found 2026-12-27; a session the owner starts from their
+  terminal is not affected). `start` then runs the pair and exits 4,
+  `shot` and `click` refuse with exit 4, `locked` exits 4, and every
+  window call ends after 15 seconds instead of hanging. Only the owner
+  can grant the permissions; the agent does not try to.
 
 ## What the exports set holds
 

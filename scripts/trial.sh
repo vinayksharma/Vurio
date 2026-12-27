@@ -16,7 +16,9 @@
 #   scripts/trial.sh coverage          what the exports set holds, as markdown
 #   scripts/trial.sh click [name] x y [double]   a click at a window point
 #   scripts/trial.sh tools             builds the drag and scroll helpers
-#   scripts/trial.sh locked            exit 3 when the screen is locked
+#   scripts/trial.sh locked            exit 3 when the screen is locked, 4
+#                                      when this session may not picture or
+#                                      script the screen (no permission)
 #
 # The build used is this checkout's (dedup_server/build, swift_ui/.build).
 set -u
@@ -81,10 +83,32 @@ try:
 except Exception:
     sys.exit(1)'
 }
-need_screen() { screen_locked && die "the screen is locked: no screenshots or clicks until the owner unlocks it (exit 3)" 3; }
+# True when this session may not picture or script the screen although it
+# is unlocked. macOS gives Screen Recording, Accessibility and Automation
+# to the program that started the session: a session started by launchd
+# (the hourly job) has none of them, where one started from the owner's
+# terminal has the terminal's. Seen 2026-12-27: screencapture answers
+# "could not create image from display" and a System Events call never
+# returns. Only the owner can grant these.
+within() { # within <seconds> <command...>: the command, ended when it takes longer
+  local secs=$1; shift
+  perl -e 'alarm shift; exec @ARGV' "$secs" "$@"
+}
+screen_blind() {
+  local probe="${TMPDIR:-/tmp}/vurio-trial-probe-$$.png"
+  within 10 screencapture -x -R0,0,8,8 "$probe" >/dev/null 2>&1
+  local ok=$?; [ -s "$probe" ] || ok=1; rm -f "$probe"
+  (( ok != 0 )) && return 0
+  within 10 osascript -e 'tell application "System Events" to count of processes' >/dev/null 2>&1 || return 0
+  return 1
+}
+need_screen() {
+  screen_locked && die "the screen is locked: no screenshots or clicks until the owner unlocks it (exit 3)" 3
+  screen_blind && die "this session may not picture or script the screen (Screen Recording, Accessibility, Automation): only the owner can grant that (exit 4)" 4
+}
 
 window() {  # runs an AppleScript line against the trial app's process
-  osascript -e "tell application \"System Events\" to tell (first process whose unix id is $(app_pid)) to $1" 2>/dev/null
+  within 15 osascript -e "tell application \"System Events\" to tell (first process whose unix id is $(app_pid)) to $1" 2>/dev/null
 }
 
 case "$cmd" in
@@ -174,6 +198,13 @@ start)
     say "THE SCREEN IS LOCKED: the window cannot be placed, pictured or clicked"
     exit 3
   fi
+  if screen_blind; then
+    sleep 3
+    alive "$T/app.pid" || die "the app exited; see $T/app.log"
+    say "server pid $(cat "$T/server.pid"), app pid $(app_pid)"
+    say "NO PERMISSION TO PICTURE OR SCRIPT THE SCREEN: the window cannot be placed, pictured or clicked"
+    exit 4
+  fi
   for i in {1..60}; do
     [ "$(window 'count of windows')" -ge 1 ] 2>/dev/null && break
     alive "$T/app.pid" || die "the app exited; see $T/app.log"
@@ -200,7 +231,9 @@ stop)
   ;;
 
 locked)
-  if screen_locked; then say "the screen is locked"; exit 3; else say "the screen is unlocked"; fi
+  if screen_locked; then say "the screen is locked"; exit 3; fi
+  if screen_blind; then say "the screen is unlocked, but this session may not picture or script it"; exit 4; fi
+  say "the screen is unlocked"
   ;;
 
 shot)
@@ -218,7 +251,10 @@ shot)
 
 status)
   if alive "$T/server.pid"; then say "server running (pid $(cat "$T/server.pid"))"; else say "server not running"; fi
-  if alive "$T/app.pid"; then say "app running (pid $(app_pid)), window $(window 'get position of window 1') $(window 'get size of window 1')"; else say "app not running"; fi
+  if alive "$T/app.pid"; then
+    if screen_locked || screen_blind; then say "app running (pid $(app_pid)), window not readable"
+    else say "app running (pid $(app_pid)), window $(window 'get position of window 1') $(window 'get size of window 1')"; fi
+  else say "app not running"; fi
   [ -f "$T/photos.tsv" ] && say "$(( $(wc -l < "$T/photos.tsv") - 1 )) files in the catalogue"
   ;;
 
