@@ -28,3 +28,21 @@ import Testing
         #expect(ViewerViewModel.nearestShown(to: "a", in: ["a"], shown: []) == nil)
     }
 }
+
+/// EJECT-FOLD-2: with the delay at nothing an unfold folds again at once;
+/// the app says so instead of seeming to do nothing.
+@Suite struct UnfoldThatDoesNotHoldTests {
+    private func response(changed: Int32, folded: Int32, unfolded: Int32) -> Vurio_Dedup_SetDayEjectFoldResponse {
+        .with { $0.changed = changed; $0.foldedEjected = folded; $0.unfoldedEjected = unfolded }
+    }
+
+    @Test func anUnfoldThatFoldedAgainIsExplained() {
+        #expect(DuplicatesCoordinator.unfoldDidNotHold(folded: false, response: response(changed: 3, folded: 3, unfolded: 0)) != nil)
+    }
+
+    @Test func anUnfoldThatHeldAFoldOrNothingToDoSaysNothing() {
+        #expect(DuplicatesCoordinator.unfoldDidNotHold(folded: false, response: response(changed: 3, folded: 0, unfolded: 3)) == nil)
+        #expect(DuplicatesCoordinator.unfoldDidNotHold(folded: true, response: response(changed: 3, folded: 3, unfolded: 0)) == nil)
+        #expect(DuplicatesCoordinator.unfoldDidNotHold(folded: false, response: response(changed: 0, folded: 2, unfolded: 0)) == nil)
+    }
+}

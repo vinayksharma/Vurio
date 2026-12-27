@@ -457,7 +457,8 @@ final class ViewerViewModel: ObservableObject {
             defer { isFolding = false }
             do {
                 guard let client = VurioGrpcClient.shared.duplicates else { return }
-                _ = try await client.setDayEjectFold(.with { $0.day = dayKey; $0.folded = folded })
+                let response = try await client.setDayEjectFold(.with { $0.day = dayKey; $0.folded = folded })
+                if let note = DuplicatesCoordinator.unfoldDidNotHold(folded: folded, response: response) { MessageCenter.shared.post(note) }
                 await refetchDaysKeepingSelection()
                 NotificationCenter.default.post(name: .ejectFoldChanged, object: self)
             } catch {

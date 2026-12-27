@@ -237,7 +237,8 @@ final class DuplicatesCoordinator: ObservableObject {
             defer { foldingDays.remove(day) }
             guard let client = VurioGrpcClient.shared.duplicates else { return }
             do {
-                _ = try await client.setDayEjectFold(.with { $0.day = day; $0.folded = folded })
+                let res = try await client.setDayEjectFold(.with { $0.day = day; $0.folded = folded })
+                if let note = Self.unfoldDidNotHold(folded: folded, response: res) { MessageCenter.shared.post(note) }
                 await days.reloadLoadedPages()
                 // The viewer shows the same days.
                 NotificationCenter.default.post(name: .ejectFoldChanged, object: self)
@@ -245,6 +246,14 @@ final class DuplicatesCoordinator: ObservableObject {
                 MessageCenter.shared.post("\(folded ? "Fold" : "Unfold") error: \(error.localizedDescription)")
             }
         }
+    }
+
+    /// An unfold restarts the delay in Settings. With the delay at nothing
+    /// the photos are folded again at once: say so, where the unfold would
+    /// otherwise seem to do nothing.
+    nonisolated static func unfoldDidNotHold(folded: Bool, response: Vurio_Dedup_SetDayEjectFoldResponse) -> String? {
+        guard !folded, response.changed > 0, response.unfoldedEjected == 0, response.foldedEjected > 0 else { return nil }
+        return "Ejected photos fold as soon as they are ejected, so they folded again. Set a delay in Settings › Ejected Photos to keep them in the reel."
     }
 
     private func markBinned(_ filePath: String, isEjected: Bool) {
