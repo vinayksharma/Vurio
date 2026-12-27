@@ -160,15 +160,21 @@ namespace MediaDedup::Adjustments
         const cv::Mat wide = ChainEngine::gaussianBlur(L, coarse);
         const cv::Mat narrow = fine < 0.3 ? L : ChainEngine::gaussianBlur(L, fine);
         const float g = static_cast<float>(amount > 0 ? 1.5 * amount : amount);
+        // How much of the band there is around a pixel. Beside a hard edge
+        // it is large for a width of a few radii, and what would be added
+        // there is the halo of an unsharp mask; a weave or fur has little.
+        const cv::Mat band = narrow - wide;
+        const cv::Mat around = ChainEngine::gaussianBlur(cv::abs(band), 2.0 * coarse);
         for (int y = 0; y < io.height(); ++y)
         {
             cv::Vec3f *row = io.pixels.ptr<cv::Vec3f>(y);
-            const float *n = narrow.ptr<float>(y);
-            const float *w = wide.ptr<float>(y);
+            const float *bd = band.ptr<float>(y);
+            const float *m = around.ptr<float>(y);
             for (int x = 0; x < io.width(); ++x)
             {
-                const float d = n[x] - w[x];
-                const float add = g * d / (1.0f + std::fabs(d) / 0.1f);
+                const float d = bd[x];
+                const float q = m[x] / 0.03f;
+                const float add = g * d / (1.0f + std::fabs(d) / 0.1f) / (1.0f + q * q);
                 row[x][0] += add;
                 row[x][1] += add;
                 row[x][2] += add;

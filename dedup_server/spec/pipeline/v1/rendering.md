@@ -239,12 +239,15 @@ are held back, and blacks below 0 lower values under black.
 shorter side in pixels)`:
 
     d   = gauss(Y', s/4) − gauss(Y', s)
-    d'  = d / (1 + |d|/0.1)
+    m   = gauss(|d|, 2s)
+    d'  = d / (1 + |d|/0.1) / (1 + (m/0.03)²)
     out = in + g·d'  on every channel;  g = 1.5·amount if amount > 0, else amount
 
 `gauss(·, σ)` is a Gaussian blur of standard deviation σ pixels; below
-0.3 it is no blur. The division makes a strong edge count for less than
-a weave, so the step does not ring.
+0.3 it is no blur. The first division makes strong detail count for less
+than a weave. `m` is how much of the band there is around the pixel:
+beside a hard edge it is large for a few radii, and the second division
+takes away what would be the halo of an unsharp mask there.
 
 **Resampling.** Area averaging when a picture is shrunk by more than 2,
 otherwise Lanczos with four lobes; always on linear values. Geometry

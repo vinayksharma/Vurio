@@ -1093,6 +1093,10 @@ TEST(TextureTest, ABandOfDetailIsRaisedOrSmoothedAndEdgesAreSpared)
     double worst = 0;
     cv::minMaxLoc(diff.reshape(1), nullptr, &worst);
     EXPECT_LT(worst, 0.15 + 1e-4) << "g·d' is below 1.5 × 0.1";
+    // Beside the hard edge (0.1 against 0.9) no halo: an unsharp mask
+    // would add about 0.1 on each side of it.
+    cv::minMaxLoc(diff(cv::Rect(270, 20, 60, 260)).clone().reshape(1), nullptr, &worst);
+    EXPECT_LT(worst, 0.02) << "no halo beside a hard edge";
     EXPECT_LT(std::fabs(up.pixels.at<cv::Vec3f>(150, 299)[1] - 0.1f), 0.12f);
     // Away from any detail nothing moves.
     EXPECT_NEAR(up.pixels.at<cv::Vec3f>(150, 380)[1], 0.9f, 1e-3);
