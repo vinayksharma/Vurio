@@ -195,7 +195,7 @@ goes on when a parked row is checked on the screen and merged.
 | 1 | `run/verify-built` | merged | #107 | Merged 2026-12-27 by the owner's interactive session, which has the screen. Every check in the row passed in the trial app on copies of real photographs; the checklist and what each showed are in #107. Five faults found and fixed, one commit each: the trial's export folder, VU not showing a dropped photo, a damaged catalogue database taking the server down, ⌘A in a text field selecting the strip, and `source.iso` and the other camera facts never reaching a condition. Not run: "Only if" on a branch. Rows 2, 3 and 6 are free to start. |
 | 2 | `eject-fold-manual` | merged | #110 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 959 unit tests pass, the app builds. App check in the trial app on copies of real photographs, all seven steps of #110: three ejects folded by the slim control; a fourth beside the tile; the unfold button on the tile (tile stays red under it); fold and unfold capsules in the viewer; VU showing the viewer's fold with no reload; the delay at 0 with its message; folding off (fold by hand works, unfold stays); nothing during a search. Not seen: the selection jump when a fold hides the photo in view (unit tests only). Row 3 is free to start. |
 | 3 | `audit-trail` | to do | | |
-| 4 | `strip-fill-width` | parked | #108 | Parked 2026-12-27, waiting for the owner's screen (as row 1): only the app check is left. No fault found in the code: the list was fixed on 2026-08-31 and 2026-09-19, after the report. Added: six tests that hold the rows to the list's width through a resize (all pass; three fail without the fix of 2026-09-19). App check to do, from a session where `scripts/trial.sh locked` exits 0: the trial window dragged wider and narrower on VU and on BINNED, the sidebar hidden and shown, screenshots; then merge, or fix what is seen. Worktree `../vurio-worktrees/strip-fill-width` (app built, server not built there: no server file changed). |
+| 4 | `strip-fill-width` | merged | #108 | Merged 2026-12-27 by the owner's interactive session, which has the screen. No change to the app or the server: six tests that hold the rows to the list's width through a resize. App check in the trial app: the window dragged by its corner narrower (1027) and wider (1633) on VU, the sidebar hidden and shown, BINNED wide and narrow (1092); the cards reached the right edge each time, screenshots looked at. No fault seen. |
 | 5 | `offline-watcher` | merged | #106 | Merged 2026-12-27. Checked in the trial app: a disk image registered as a location, unmounted, mounted again under another name; the probe found 6 of 6, the prompt appeared, Relink moved the location. Fixed on the way: the app opened the event stream only when a picture had to wait. Not seen: a tile changing state when the drive goes (that path is the app's own, older, mount notification). |
 | 6 | `api-spec-services` | to do | | |
 | 7 | `pipe-fix-nested-lanes` | merged | #103 | Merged 2026-12-27. Checked in the trial app on a RAW sunset: a sky lane, a split inside it, a linear-gradient lane, exposure +2.35. The picture brightens only the gradient inside the sky; solo shows grey outside the sky; the overlay tints only that part; the inner lane's thumbnail is bright only there. |
@@ -1089,29 +1089,6 @@ goes on when a parked row is checked on the screen and merged.
   and consent-flag ownership deliberately deferred by the user.*
   Spec: [todo_place_search.md](todo_place_search.md) §7.
 
-- **STRIP-1 — film strips resize to fill the available width on window resize.**
-  *Reported 2026-08-24. Fixed in the list twice since, without this
-  entry being touched: 2026-08-31 (897993f2, the document follows the
-  list on a resize) and 2026-09-19 (62d1da7d, that code ran on scrolls
-  only: a window resize changes the clip view's frame, not its bounds).
-  2026-12-27, `strip-fill-width` (#108): read again, no fault found in
-  the code as it stands. Both lists are one `VurioScroller` and both
-  cards take the row's whole width; `StripFillWidthTests` (six tests on
-  a window that is never shown) holds that the rows and their content
-  take the list's width at first layout, wider, narrower, at every step
-  of a drag and for rows scrolled in afterwards; three fail when the
-  2026-09-19 observer is taken out. **Not checked in the running app**
-  (the hourly session cannot use the screen): a window dragged wider
-  and narrower on VU and on BINNED, and the sidebar hidden and shown.
-  If that looks right the entry moves to Done; if a gap or a cut-off
-  strip is still seen, a screenshot says where, since the report does
-  not. Not covered by the entry or the tests: the viewer's strip.*
-  The horizontal film strips (VU day strips and BINNED group cards) keep the
-  width they were laid out with, so growing or shrinking the window leaves a
-  ragged right-hand gap or clips the strip instead of reflowing. They should
-  track the container's width and re-lay out the tiles to fill it whenever the
-  window size changes.
-
 - **OFFLINE-1 — disconnected media, the remaining parts: a volume watcher
   that pushes availability changes, and a relink prompt when a drive comes
   back at a new path.**
@@ -1228,6 +1205,14 @@ again without the reason.
   (2026-08-23).
 
 ## Done
+
+- **STRIP-1 — film strips resize to fill the available width on window resize.**
+  *Reported 2026-08-24. Fixed in the list twice since, without this entry being touched: 2026-08-31 (897993f2, the document follows the list on a resize) and 2026-09-19 (62d1da7d, that code ran on scrolls only: a window resize changes the clip view's frame, not its bounds). 2026-12-27, `strip-fill-width` (#108): read again, no fault found; `StripFillWidthTests` (six tests on a window that is never shown) now holds the rows and their content to the list's width, and three of them fail when the 2026-09-19 observer is taken out. Checked in the trial app the same day: the window dragged by its corner from 1500 to 1027 and to 1633 points on VU, the sidebar hidden and shown, and BINNED at 1633 and 1092; every card reached the list's right edge each time. Not seen: a day with more tiles than fit, in a narrow window. Not covered: the viewer's strip.*
+  The horizontal film strips (VU day strips and BINNED group cards) keep the
+  width they were laid out with, so growing or shrinking the window leaves a
+  ragged right-hand gap or clips the strip instead of reflowing. They should
+  track the container's width and re-lay out the tiles to fill it whenever the
+  window size changes.
 
 - **EJECT-FOLD-2 — fold and unfold a day's ejects by hand.** *Planned 2026-12-26, decisions taken by the owner. Built 2026-12-27 and merged (#110) after the app check in the trial app: fold, a later eject beside the tile, the unfold button on the tile, the two controls in the viewer, VU following the viewer, the delay at nothing with its message, automatic folding off, and no control during a search. Taken by the agent: only the photos whose state changes are written, so an unfold restarts the delay of the photos it brings back and of no other; with the delay at nothing an unfold folds again at once, as decision (1) reads, and the app says so; the viewer counts the photos a fold would take from its own strip. Seen and left: the tile's tooltip still says "Click to restore" while the pointer is on the unfold button; the status bar cuts the long "folded again" message short; an ejected photo cannot be held in view in the viewer, so the selection jump after a fold is covered by its unit tests only.* Follows
   EJECT-FOLD-1.
