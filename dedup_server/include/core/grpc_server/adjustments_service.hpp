@@ -9,6 +9,7 @@
 
 #include "core/grpc_server/grpc_service_common.hpp"
 #include "adjustments/condition.hpp"
+#include "adjustments/engine_epoch.hpp"
 #include "adjustments/pipeline_requirements.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/adjustment_store.hpp"
@@ -54,6 +55,8 @@ public:
         auto defaults = MediaDedup::Adjustments::Exporter::instance().defaults();
         reply->set_pipeline_environment(MediaDedup::Adjustments::ConditionEngine::kEnvironmentName);
         reply->set_pipeline_minor(MediaDedup::Adjustments::PipelineRequirements::kMinor);
+        reply->set_working_space(MediaDedup::Adjustments::ChainEngine::kWorkingSpace);
+        reply->set_engine_epoch(MediaDedup::Adjustments::ChainEngine::kEngineEpoch);
         for (const auto& f : MediaDedup::Adjustments::PipelineRequirements::features()) reply->add_features(f);
         reply->set_export_default_format(defaults.format);
         reply->set_export_default_quality(defaults.quality);

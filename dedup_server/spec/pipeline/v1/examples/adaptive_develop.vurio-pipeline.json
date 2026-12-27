@@ -35,14 +35,14 @@
           "params": {"version": 2, "temperature": 0.0, "tint": 0.0},
           "when": "scene.light_colour < 0.4 || scene.light_colour > 0.6",
           "drivers": {
-            "temperature": {"signal": "light_colour", "points": [[0.0, 0.25], [0.4, 0.05], [0.6, -0.05], [1.0, -0.3]]}
+            "temperature": {"signal": "light_colour", "points": [[0.0, 0.55], [0.4, 0.11], [0.6, -0.11], [1.0, -0.66]]}
           }
         },
         {
           "id": "expose", "tool": "exposure",
           "params": {"version": 1, "ev": 0.0},
           "drivers": {
-            "ev": {"signal": "scene_brightness", "points": [[0.15, 0.6], [0.45, 0.15], [0.7, 0.0], [0.9, -0.25]]}
+            "ev": {"signal": "scene_brightness", "points": [[0.15, 1.3], [0.45, 0.33], [0.7, 0.0], [0.9, -0.55]]}
           }
         },
 
@@ -70,7 +70,7 @@
 
         {
           "id": "lift", "tool": "exposure",
-          "params": {"version": 1, "ev": 0.8}
+          "params": {"version": 1, "ev": 1.75}
         },
         {
           "id": "lift_soften", "tool": "bright_contrast",
@@ -115,7 +115,7 @@
         },
         {
           "id": "soften_warm", "tool": "white_balance",
-          "params": {"version": 2, "temperature": 0.04, "tint": 0.01}
+          "params": {"version": 2, "temperature": 0.09, "tint": 0.02}
         },
         {
           "id": "portrait", "name": "Portrait soften",
@@ -148,10 +148,10 @@
         },
         {
           "id": "vignette", "tool": "vignette",
-          "params": {"version": 1, "amount": -0.2, "midpoint": 0.5, "roundness": 0.3, "feather": 0.7},
+          "params": {"version": 1, "amount": -0.49, "midpoint": 0.5, "roundness": 0.3, "feather": 0.7},
           "when": "!(source.lens_model.contains('Fisheye') || source.lens_model.contains('fisheye'))",
           "drivers": {
-            "amount": {"signal": "aperture", "points": [[1.4, -0.08], [5.6, -0.25]]}
+            "amount": {"signal": "aperture", "points": [[1.4, -0.18], [5.6, -0.63]]}
           }
         }
       ],

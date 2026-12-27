@@ -740,7 +740,7 @@ TEST_F(RecipeStoreTest, AParametricRecipeImportsAppliesAtChosenValuesAndExportsA
     // Applied as it is: every knob at its default.
     ASSERT_EQ(store.apply(asset_, recipe.id, RecipeStore::ApplyMode::Replace, 0).outcome, AdjustmentStore::Outcome::Ok);
     json chain = json::parse(AdjustmentStore::instance().documentJsonFor(asset_))["chain"];
-    EXPECT_NEAR(valueOf(chain, "white_balance", "temperature"), 0.075, 1e-6); // warmth 0.25 of 0.3
+    EXPECT_NEAR(valueOf(chain, "white_balance", "temperature"), 0.1625, 1e-6); // warmth 0.25 of 0.65
     EXPECT_NEAR(valueOf(chain, "bright_contrast", "contrast"), 0.2, 1e-6);    // contrast 0.4 of 0.5
     EXPECT_NEAR(valueOf(chain, "grain", "amount"), 0.105, 1e-6);              // grain 0.3 of 0.35
     EXPECT_NEAR(valueOf(chain, "levels", "out_black"), 0.03, 1e-6);           // fade 0.2 of 0.15
@@ -751,7 +751,7 @@ TEST_F(RecipeStoreTest, AParametricRecipeImportsAppliesAtChosenValuesAndExportsA
                                {{"warmth", -1.0}, {"colour", -1.0}, {"grain", 0.0}});
     ASSERT_EQ(applied.outcome, AdjustmentStore::Outcome::Ok) << applied.error;
     chain = json::parse(AdjustmentStore::instance().documentJsonFor(asset_))["chain"];
-    EXPECT_NEAR(valueOf(chain, "white_balance", "temperature"), -0.3, 1e-6);
+    EXPECT_NEAR(valueOf(chain, "white_balance", "temperature"), -0.65, 1e-6);
     EXPECT_NEAR(valueOf(chain, "saturation", "amount"), -1.0, 1e-6);
     EXPECT_NEAR(valueOf(chain, "grain", "amount"), 0.0, 1e-6);
     EXPECT_NEAR(valueOf(chain, "bright_contrast", "contrast"), 0.2, 1e-6) << "a knob left alone keeps its default";

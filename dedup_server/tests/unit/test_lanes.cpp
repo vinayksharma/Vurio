@@ -142,6 +142,7 @@ TEST(MaskSourceTest, GeometryAboveTheSplitCarriesTheMaskWithThePicture)
         node("crop", {{"version", 1}, {"left", 0}, {"top", 0}, {"width", 0.5}, {"height", 1}}),
         node("rotate", {{"version", 1}, {"quarter_turns", 1}})}));
     geometry.render(f);
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
     ASSERT_EQ(f.width(), 200);
     ASSERT_EQ(f.height(), 200);
     // The feature after crop (100,100) and a clockwise quarter turn of a
@@ -189,6 +190,7 @@ TEST(MaskSourceTest, BrushStrokesFollowThePictureAndEraseInOrder)
         node("crop", {{"version", 1}, {"left", 0}, {"top", 0}, {"width", 0.5}, {"height", 1}}),
         node("rotate", {{"version", 1}, {"quarter_turns", 1}})}));
     geometry.render(f);
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
     brush.coverage(f, cov);
     EXPECT_FLOAT_EQ(cov.at<float>(100, 100), 1.0f) << "still on the feature after crop + turn";
     EXPECT_FLOAT_EQ(cov.at<float>(60, 100), 1.0f) << "the stroke now runs vertically (row 60, col 100)";
@@ -272,6 +274,7 @@ TEST(MaskSourceTest, PerspectiveKeystonesAndCarriesMasksThroughTheHomography)
     f.pixels(cv::Rect(96, 96, 8, 8)).setTo(cv::Scalar(1.0f, 1.0f, 1.0f));
     RenderPlan plan = compile(json::array({node("perspective", {{"version", 1}, {"vertical", 0.6}, {"auto_fill", false}})}));
     plan.render(f);
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
     ASSERT_EQ(f.width(), 400);
     ASSERT_EQ(f.height(), 200);
     EXPECT_FALSE(f.isAffine());
@@ -301,6 +304,7 @@ TEST(MaskSourceTest, PerspectiveKeystonesAndCarriesMasksThroughTheHomography)
     Frame g = solid(0.2f, 0.2f, 0.2f, 400, 200);
     RenderPlan filled = compile(json::array({node("perspective", {{"version", 1}, {"vertical", 0.6}})}));
     filled.render(g);
+    ChainEngine::ensure(g, Frame::Domain::Encoded); // read below as encoded values
     ASSERT_EQ(g.width(), 400);
     EXPECT_GT(at(g, 1, 1)[0], 0.15f);
     EXPECT_GT(at(g, 398, 198)[0], 0.15f);
@@ -320,9 +324,11 @@ TEST(MaskSourceTest, PerspectiveKeystonesAndCarriesMasksThroughTheHomography)
 
 TEST(LaneTest, LanesForkFromTheSplitInputAndMergeInOrder)
 {
-    // Trunk 0.2 grey. Lane A: +1 EV (0.4) at full strength. Lane B: +1 EV
-    // again — from the FORK (0.2 → 0.4), not from the trunk after A (0.8).
-    // B merges at strength 0.5: 0.4 + (0.4 − 0.4)·0.5 = 0.4.
+    // Trunk 0.2 grey (encoded). Lane A: +1 EV at full strength: `up`, a
+    // stop of light more, E(2·L(0.2)). Lane B: +1 EV again — from the FORK
+    // (0.2 → up), not from the trunk after A (two stops). B merges at
+    // strength 0.5: up + (up − up)·0.5 = up.
+    const float up = static_cast<float>(ChainEngine::encodeValue(2.0 * ChainEngine::linearValue(0.2)));
     RenderPlan plan = compile(json::array({split(json::array({
         lane(fullMask(), json::array({node("exposure", {{"version", 1}, {"ev", 1}})})),
         lane(fullMask(), json::array({node("exposure", {{"version", 1}, {"ev", 1}})}), "normal", 0.5)}))}));
@@ -332,9 +338,10 @@ TEST(LaneTest, LanesForkFromTheSplitInputAndMergeInOrder)
     EXPECT_TRUE(plan.nodes()[0].isSplit());
     Frame f = solid(0.2f, 0.2f, 0.2f);
     plan.render(f);
-    EXPECT_NEAR(at(f, 50, 50)[0], 0.4f, 1e-5);
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
+    EXPECT_NEAR(at(f, 50, 50)[0], up, 2e-5);
 
-    // Had B read the trunk it would be 0.8·0.5 + 0.4·0.5 = 0.6; and the
+    // Had B read the trunk it would be half way to two stops up; and the
     // canvas is unchanged by a split.
     EXPECT_EQ(f.width(), 200);
     EXPECT_EQ(plan.displayDims(200, 100).width, 200);
@@ -351,18 +358,22 @@ TEST(LaneTest, MergeBlendStrengthAndMaskCombine)
     RenderPlan plan = compile(json::array({split(json::array({
         lane(mask, json::array({node("exposure", {{"version", 1}, {"ev", 2}})}), "multiply", 0.5)}))}));
     plan.render(f);
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
     // Bright half: derived min(1, 0.6·4)=1.0; multiply 0.6·1.0 = 0.6; mix 0.6 + (0.6 − 0.6)·0.5 = 0.6.
     EXPECT_NEAR(at(f, 150, 50)[0], 0.6f, 1e-4);
     // Dark half: mask 0 → untouched.
     EXPECT_NEAR(at(f, 50, 50)[0], 0.2f, 1e-5);
 
-    // Screen on the bright half: 0.6 + 1 − 0.6 = 1.0; at strength 0.5 → 0.8.
+    // Screen on the bright half: 0.6 + 1 − 0.6 = 1.0 (taken on encoded
+    // values); the merge at strength 0.5 is on light: half way from
+    // L(0.6) to 1.
     RenderPlan screen = compile(json::array({split(json::array({
         lane(mask, json::array({node("exposure", {{"version", 1}, {"ev", 2}})}), "screen", 0.5)}))}));
     Frame g = solid(0.2f, 0.2f, 0.2f);
     g.pixels(cv::Rect(100, 0, 100, 100)).setTo(cv::Scalar(0.6f, 0.6f, 0.6f));
     screen.render(g);
-    EXPECT_NEAR(at(g, 150, 50)[0], 0.8f, 1e-4);
+    ChainEngine::ensure(g, Frame::Domain::Encoded); // read below as encoded values
+    EXPECT_NEAR(at(g, 150, 50)[0], ChainEngine::encodeValue(0.5 * (ChainEngine::linearValue(0.6) + 1.0)), 1e-4);
 }
 
 TEST(LaneTest, ValidationRefusesGeometryInLanesDeepNestingAndBadMerges)
@@ -473,14 +484,17 @@ TEST(LaneTest, SoloAndOverlayViews)
     Frame f = solid(0.2f, 0.2f, 0.2f);
     f.pixels(cv::Rect(100, 0, 100, 100)).setTo(cv::Scalar(0.6f, 0.6f, 0.6f));
     plan.render(f, 0, nullptr, solo);
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
     EXPECT_NEAR(at(f, 50, 50)[0], 0.5f, 1e-5) << "outside the mask: mid-grey";
-    EXPECT_NEAR(at(f, 150, 50)[0], 1.0f, 1e-4) << "inside: the lane's output (0.6 doubled, clamped)";
+    EXPECT_NEAR(at(f, 150, 50)[0], static_cast<float>(ChainEngine::encodeValue(2.0 * ChainEngine::linearValue(0.6))), 1e-4)
+        << "inside: the lane's output (0.6, a stop of light more)";
 
     RenderPlan::RenderOptions overlay;
     overlay.overlay_lane_id = lane_id;
     Frame g = solid(0.2f, 0.2f, 0.2f);
     g.pixels(cv::Rect(100, 0, 100, 100)).setTo(cv::Scalar(0.6f, 0.6f, 0.6f));
     plan.render(g, 0, nullptr, overlay);
+    ChainEngine::ensure(g, Frame::Domain::Encoded); // read below as encoded values
     cv::Vec3f inside = at(g, 150, 50);
     EXPECT_GT(inside[2], inside[0] + 0.3f) << "red tint where the mask covers";
     cv::Vec3f outside = at(g, 50, 50);
@@ -517,7 +531,9 @@ TEST(LaneTest, OverlayShowsTheMaskOfALaneWithNoStepsYet)
     // Without a view the kept lane leaves the first lane's result alone.
     Frame a = picture(), b = picture();
     plain.render(a, 0, nullptr, {});
+    ChainEngine::ensure(a, Frame::Domain::Encoded); // read below as encoded values
     viewed.render(b, 0, nullptr, {});
+    ChainEngine::ensure(b, Frame::Domain::Encoded); // read below as encoded values
     EXPECT_LT(cv::norm(a.pixels, b.pixels, cv::NORM_INF), 1e-6);
 
     RenderPlan::RenderOptions overlay;
@@ -525,6 +541,7 @@ TEST(LaneTest, OverlayShowsTheMaskOfALaneWithNoStepsYet)
     Frame g = picture();
     g.pixels(cv::Rect(100, 0, 100, 100)).setTo(cv::Scalar(0.6f, 0.6f, 0.6f));
     viewed.render(g, 0, nullptr, overlay);
+    ChainEngine::ensure(g, Frame::Domain::Encoded); // read below as encoded values
     cv::Vec3f inside = at(g, 150, 50), outside = at(g, 50, 50);
     EXPECT_GT(inside[2], inside[0] + 0.3f) << "red tint where the mask covers";
     EXPECT_NEAR(outside[2], outside[0], 1e-5) << "no tint elsewhere";
@@ -535,6 +552,7 @@ TEST(LaneTest, OverlayShowsTheMaskOfALaneWithNoStepsYet)
     Frame t = solid(0.2f, 0.3f, 0.1f);
     t.pixels(cv::Rect(100, 0, 100, 100)).setTo(cv::Scalar(0.6f, 0.7f, 0.5f));
     viewed.render(t, 0, nullptr, focus);
+    ChainEngine::ensure(t, Frame::Domain::Encoded); // read below as encoded values
     cv::Vec3f lit = at(t, 150, 50), dimmed = at(t, 50, 50);
     EXPECT_GT(lit[1], 0.9f) << "covered and exposed by the first lane: unchanged by the view";
     EXPECT_NEAR(dimmed[0], dimmed[1], 1e-5) << "grey outside the lane";
@@ -558,6 +576,7 @@ TEST(LaneTest, SplitWithinTheEngineEndToEnd)
     EXPECT_EQ(w, 200);
     EXPECT_EQ(h, 200);
     cv::Mat out = ChainEngine::decodeBgr8(jpeg);
-    EXPECT_GT(out.at<cv::Vec3b>(100, 100)[0], 150) << "the centre of the cropped canvas (base 0.75, 0.5) is brightened";
+    // 51 of 255, two stops of light up: E(4·L(0.2)), 102.
+    EXPECT_GT(out.at<cv::Vec3b>(100, 100)[0], 95) << "the centre of the cropped canvas (base 0.75, 0.5) is brightened";
     EXPECT_LT(out.at<cv::Vec3b>(10, 10)[0], 70) << "the corner is not";
 }

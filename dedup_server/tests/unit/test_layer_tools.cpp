@@ -9,6 +9,8 @@
 #include <set>
 #include <string>
 
+#include "adjustments/chain_engine.hpp"
+#include "adjustments/compiled_ops.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/blend.hpp"
 #include "adjustments/render_plan.hpp"
@@ -32,8 +34,17 @@ namespace
 
     cv::Vec3f centre(const Frame &f) { return f.pixels.at<cv::Vec3f>(f.height() / 2, f.width() / 2); }
 
-    // Apply one tool with the given params to a solid frame; returns the centre pixel.
-    cv::Vec3f run(const char *tool_id, json params, cv::Vec3f bgr, int w = 64, int h = 48)
+    // The sRGB transfer functions, as the engine has them.
+    float enc(double linear) { return static_cast<float>(ChainEngine::encodeValue(linear)); }
+    float lin(double encoded) { return static_cast<float>(ChainEngine::linearValue(encoded)); }
+
+    // Apply one tool with the given params to a solid frame; returns the
+    // centre pixel. The numbers going in and coming out are in the TOOL'S
+    // OWN DOMAIN (PIPE-COMPILE-1 §4): linear light for a tool that lowers
+    // to a matrix (exposure, white balance, saturation, hue, monochrome,
+    // colour filter, channel mixer), encoded values for every other. With
+    // `encoded`, encoded values in and out whatever the tool.
+    cv::Vec3f run(const char *tool_id, json params, cv::Vec3f bgr, int w = 64, int h = 48, bool encoded = false)
     {
         const AdjustmentTool *tool = ToolRegistry::instance().find(tool_id);
         EXPECT_NE(tool, nullptr) << tool_id;
@@ -41,11 +52,17 @@ namespace
         auto state = tool->parse(params, error);
         EXPECT_NE(state, nullptr) << error;
         Frame f = solid(bgr[0], bgr[1], bgr[2], w, h);
+        std::vector<Op> ops;
+        if (!encoded && tool->lower(*state, ops) && !ops.empty())
+            f.domain = ops[0].domain();
+        const Frame::Domain domain = f.domain;
         RenderContext ctx;
         ctx.pixel_scale = f.pixelScale();
         tool->apply(*state, f, ctx);
+        ChainEngine::ensure(f, domain);
         return centre(f);
     }
+    cv::Vec3f runEncoded(const char *tool_id, json params, cv::Vec3f bgr) { return run(tool_id, params, bgr, 64, 48, true); }
 
     AdjustmentDocument chainDoc(const json &chain)
     {
@@ -182,7 +199,8 @@ TEST(LayerToolTest, PerPixelFormulas)
 {
     const cv::Vec3f mid(0.25f, 0.25f, 0.25f);
     EXPECT_NEAR(run("exposure", json{{"ev", 1}}, mid)[0], 0.5f, 1e-5) << "+1 EV doubles";
-    EXPECT_NEAR(run("exposure", json{{"ev", 3}}, cv::Vec3f(0.5f, 0.5f, 0.5f))[0], 1.0f, 1e-5) << "clamped";
+    EXPECT_NEAR(run("exposure", json{{"ev", 3}}, cv::Vec3f(0.5f, 0.5f, 0.5f))[0], 4.0f, 1e-5)
+        << "not clipped: the chain clips once, at its end (PIPE-COMPILE-1)";
     EXPECT_NEAR(run("bright_contrast", json{{"brightness", 0.1}, {"contrast", 0.5}}, mid)[0],
                 (0.25f - 0.5f) * 1.5f + 0.5f + 0.1f, 1e-5);
     EXPECT_NEAR(run("gamma", json{{"gamma", 2}}, mid)[0], 0.5f, 1e-5) << "0.25^(1/2)";
@@ -251,17 +269,19 @@ TEST(LayerToolTest, PerPixelFormulas)
         for (const auto &v : values)
             params[v.first] = v.second;
         EXPECT_LT(params["temperature"].get<double>(), 0) << "a warm cast is cooled";
-        cv::Vec3f fixed = run("white_balance", params, cv::Vec3f(0.42f, 0.52f, 0.55f));
+        cv::Vec3f fixed = runEncoded("white_balance", params, cv::Vec3f(0.42f, 0.52f, 0.55f));
         EXPECT_NEAR(fixed[0], fixed[2], 0.01) << "blue = red (to the 0.01 slider step)";
         EXPECT_NEAR(fixed[1], (fixed[0] + fixed[2]) / 2, 0.01) << "green = their mean";
 
-        // Tungsten on a daylight balance (16:1 red to blue) is within reach.
-        ASSERT_TRUE(tool->pick({0.8, 0.3, 0.05}, values, note, error)) << error;
+        // Tungsten on a daylight balance (16:1 red to blue, in light) is
+        // within reach. The pick is given the encoded colour.
+        const float tr = enc(0.48), tg = enc(0.12), tb = enc(0.03);
+        ASSERT_TRUE(tool->pick({tr, tg, tb}, values, note, error)) << error;
         EXPECT_TRUE(note.empty());
         params = json{{"version", 2}};
         for (const auto &v : values)
             params[v.first] = v.second;
-        fixed = run("white_balance", params, cv::Vec3f(0.05f, 0.3f, 0.8f));
+        fixed = runEncoded("white_balance", params, cv::Vec3f(tb, tg, tr));
         EXPECT_NEAR(fixed[0], fixed[2], 0.01);
         EXPECT_NEAR(fixed[1], fixed[2], 0.01);
 
@@ -360,8 +380,9 @@ TEST(LayerToolTest, SharpenAndDenoiseLeaveAFlatFrameAlone)
 
 TEST(LayerToolTest, PlanComposesBlendAndStrengthAndRefusesBlendOnRaster)
 {
-    // exposure +1 EV at multiply, strength 0.5 on 0.25 grey:
-    // derived 0.5, multiply 0.125, mix 0.25 + (0.125 − 0.25)·0.5 = 0.1875.
+    // exposure +1 EV at multiply, strength 0.5 on encoded 0.25 grey. The
+    // stop is taken on linear light, the blend and its mix on encoded
+    // values: derived E(2·L(0.25)), multiplied by 0.25, half of that mixed in.
     AdjustmentDocument d = chainDoc(json::array({
         {{"tool", "exposure"}, {"params", {{"version", 1}, {"ev", 1}}}, {"blend", "multiply"}, {"strength", 0.5}}}));
     RenderPlan plan;
@@ -370,7 +391,8 @@ TEST(LayerToolTest, PlanComposesBlendAndStrengthAndRefusesBlendOnRaster)
     ASSERT_TRUE(plan.validate({64, 48}, error)) << error;
     Frame f = solid(0.25f, 0.25f, 0.25f);
     plan.render(f);
-    EXPECT_NEAR(centre(f)[0], 0.1875f, 1e-5);
+    const float derived = enc(2.0 * lin(0.25));
+    EXPECT_NEAR(centre(f)[0], 0.25f + (0.25f * derived - 0.25f) * 0.5f, 2e-5);
     EXPECT_NE(plan.revision(), 0);
 
     AdjustmentDocument raster = chainDoc(json::array({
@@ -724,7 +746,8 @@ TEST(LookToolTest, AddAndLinearAddBlends)
 {
     const cv::Vec3f b(0.5f, 0.5f, 0.5f), t(0.25f, 0.25f, 0.25f);
     EXPECT_FLOAT_EQ(Blend::blendPixel("add", b, t)[0], 0.75f);
-    EXPECT_FLOAT_EQ(Blend::blendPixel("add", cv::Vec3f(0.8f, 0.8f, 0.8f), b)[0], 1.0f) << "clamped";
+    EXPECT_FLOAT_EQ(Blend::blendPixel("add", cv::Vec3f(0.8f, 0.8f, 0.8f), b)[0], 1.3f) << "the result is not clipped";
+    EXPECT_FLOAT_EQ(Blend::blendPixel("add", cv::Vec3f(1.8f, 1.8f, 1.8f), b)[0], 1.5f) << "the inputs are: 1.8 is read as 1";
     // Linear light: 0.5 -> 0.2140, 0.25 -> 0.0508; the sum 0.2648 -> 0.5510.
     EXPECT_NEAR(Blend::blendPixel("linear_add", b, t)[0], 0.5510f, 2e-3);
     EXPECT_NEAR(Blend::blendPixel("linear_add", cv::Vec3f(0, 0, 0), t)[0], 0.25f, 1e-3) << "over black it is the light itself";
@@ -808,7 +831,8 @@ TEST(LookToolTest, ChannelMixerIsAMatrixInRgbTerms)
     EXPECT_NEAR(out[2], 0.3f, 1e-6) << "red = 0.5 r + 0.5 g";
     EXPECT_NEAR(out[1], 0.4f, 1e-6) << "green untouched";
     EXPECT_NEAR(out[0], 0.2f, 1e-6) << "blue = r";
-    EXPECT_FLOAT_EQ(run("channel_mixer", {{"red_g", -2.0}}, in)[2], 0.0f) << "clamped";
+    EXPECT_NEAR(run("channel_mixer", {{"red_g", -2.0}}, in)[2], -0.6f, 1e-6)
+        << "0.2 - 2 x 0.4: below black is kept until the chain's end (PIPE-COMPILE-1)";
 }
 
 TEST(LookToolTest, ColourGradeTintsEachRangeAndLeavesLumaAlone)
@@ -853,13 +877,14 @@ TEST(LookToolTest, AHalationLaneRingsALightAtNightAndVanishesByDay)
         Frame f = solid(sky, sky, sky, 400, 400);
         cv::circle(f.pixels, cv::Point(200, 200), 30, cv::Scalar(1, 1, 1), cv::FILLED);
         plan.render(f);
+        ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
         return f;
     };
     Frame night = render(0.02f), day = render(0.7f);
     cv::Vec3f rim = night.pixels.at<cv::Vec3f>(200, 200 + 38); // 8 px outside the lamp
     EXPECT_GT(rim[2], 0.3f) << "a visible ring";
     EXPECT_GT(rim[2], 2.0f * rim[0]) << "and it is red";
-    EXPECT_NEAR(centre(night)[1], 1.0f, 1e-3) << "the lamp's core stays white";
+    EXPECT_GE(centre(night)[1], 1.0f - 1e-3) << "the lamp's core stays white (light added to white is above it until the one clip at the end)";
     EXPECT_NEAR(night.pixels.at<cv::Vec3f>(20, 20)[2], 0.02f, 5e-3) << "far from the lamp nothing changes";
     cv::Vec3f day_rim = day.pixels.at<cv::Vec3f>(200, 200 + 38);
     EXPECT_LT(day_rim[2] - 0.7f, (rim[2] - 0.02f) * 0.5f) << "the same light over a bright sky shows far less";
@@ -891,6 +916,7 @@ TEST(LookToolTest, HalationShowsOnlyOnTheDarkSideOfAnEdgeAndOnlyFromRedLight)
     cv::circle(f.pixels, cv::Point(80, 340), 10, cv::Scalar(1, 0.3, 0.1), cv::FILLED);
     const cv::Mat before = f.pixels.clone();
     plan.render(f);
+    ChainEngine::ensure(f, Frame::Domain::Encoded); // read below as encoded values
     auto moved = [&](int y, int x) { return cv::norm(f.pixels.at<cv::Vec3f>(y, x) - before.at<cv::Vec3f>(y, x)); };
     EXPECT_LT(moved(200, 300), 1e-3) << "the inside of a large white area is not washed";
     EXPECT_GT(moved(200, 194), 0.1) << "its edge glows onto the dark side";

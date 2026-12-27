@@ -670,6 +670,8 @@ Everything a client needs to build its editing controls.
 | 10 | `pipeline_minor` | `int32` | The pipeline specification this server reads is version 1.<minor>. |
 | 11 | `features` | list of `string` | Everything a pipeline may require that this server has, as the names a pipeline file's `requires` uses: "tool.grain@1", "mask.sky@1", "blend.screen", "signal.iso", "field.source.iso". A tool or mask source is listed at its newest version and read at every older one. |
 | 12 | `export_formats` | list of `string` | The formats ExportRendered can write here, in the order to offer them: "jpeg", "png", "tiff", then "heic", "webp" and "avif" when the server's encoders have them. |
+| 13 | `working_space` | `string` | The space a chain's steps work in: "linear-srgb", linear light with the sRGB primaries (spec/pipeline/v1/rendering.md). |
+| 14 | `engine_epoch` | `int32` | Raised whenever what a chain does to pixels changes. A render kept under another epoch is stale. |
 
 ### AdjustmentsFileRequest
 

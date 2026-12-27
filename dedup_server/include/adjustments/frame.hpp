@@ -25,6 +25,19 @@ namespace MediaDedup::Adjustments
         // when the cheaper affine paths apply.
         cv::Matx33d base_to_canvas = cv::Matx33d::eye();
 
+        // PIPE-COMPILE-1 §2: what the numbers in `pixels` are. `Linear` is
+        // linear light with the sRGB primaries (the working space,
+        // "linear-srgb"); `Encoded` is what a JPEG stores, the sRGB
+        // transfer function applied. Either may hold values outside 0..1.
+        // A frame made by hand is `Encoded`; ChainEngine::fromBgr8 makes a
+        // `Linear` one. ChainEngine::ensure converts.
+        enum class Domain
+        {
+            Linear,
+            Encoded
+        };
+        Domain domain = Domain::Encoded;
+
         // Start the transform for a base of this pixel size.
         void resetAffine()
         {
