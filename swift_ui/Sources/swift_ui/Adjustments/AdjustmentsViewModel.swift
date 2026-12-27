@@ -2429,6 +2429,16 @@ final class AdjustmentsViewModel: ObservableObject {
         preview.request(req)
     }
 
+    /// The server gave the open photo's chain another revision without a
+    /// commit from here (a LUT its step names was added or removed, so the
+    /// same chain renders differently): the full size to show at rest is
+    /// that revision's. A revision this view model already has, or one
+    /// that arrives while its own commit is on the way, changes nothing.
+    func serverRevisionChanged(filePath path: String, revision: Int) {
+        guard path == filePath, !isCommitting, revision != renderRevision else { return }
+        renderRevision = revision
+    }
+
     /// Something a step reads that is not in the document changed (a LUT
     /// added to or removed from the library): the same document renders
     /// differently, so the frame is asked for again.

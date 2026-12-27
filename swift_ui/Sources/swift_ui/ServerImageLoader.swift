@@ -265,6 +265,7 @@ actor ServerImageLoader {
                 "renderRevision": Int(event.renderRevision),
                 "displayWidth": Int(event.displayWidth),
                 "displayHeight": Int(event.displayHeight),
+                "fromServer": true,
             ]
             Task { @MainActor in
                 NotificationCenter.default.post(name: .adjustmentsChanged, object: nil, userInfo: info)
