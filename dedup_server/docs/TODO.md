@@ -159,7 +159,7 @@ One row per container; the agent keeps it current (rule 3).
 | 5 | `offline-watcher` | to do | | |
 | 6 | `api-spec-services` | to do | | |
 | 7 | `pipe-fix-nested-lanes` | parked | #103 | Built and pushed 2026-12-27: the fix, the optimisation, 909 unit tests. Waits for its app check (screen locked): a sky lane, a linear gradient split inside, Levels; solo, overlay and the thumbnail of the inner lane. |
-| 8 | `processing-pipe-optimization` | to do | | released 2026-12-26: steps 3 and 4 of PIPE-OPT-1 are on `main` |
+| 8 | `processing-pipe-optimization` | parked | #105 | Built and pushed 2026-12-27: export timings, preview stages to the app, the no-copy cache, the adaptive drag size; 902 unit tests. Not done: visible-region rendering, showing the stages in the app. Waits for its app check (screen locked): drag a slider on a long and a short chain. |
 | 8a | `pipe-compile` | to do | | after 7 and 8 |
 | 9 | `auto-tune` | to do | | after 8a (it redefines the tools AUTO-1 tunes) |
 | 10 | `cap-language` | to do | | after 8 |
