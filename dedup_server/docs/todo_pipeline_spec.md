@@ -268,6 +268,7 @@ handled honestly by a build from today.
 | `spec.parameters` | the pipeline has parameters that its values follow (§5d) |
 | `spec.parameters.conditions` | a condition reads a parameter, `params.<id>` (§5d) |
 | `spec.choose` | a fork chooses one of its branches (§5e) |
+| `tool.recipe@1` | a step runs another recipe (§5f). Named as a tool, so a build from before it refuses the recipe as it refuses any tool it lacks |
 
 A build has a tool or a mask source at every version up to its own.
 
@@ -466,6 +467,71 @@ applied. A merge node (in a chain: a branch of a split) may carry
 
 Not built: the app shows such branches switched on and off as the
 answer falls, but has no control to make a branch a choosing one.
+
+## 5f. A recipe runs another recipe (CAP-1b, implemented 2026-12-27)
+
+A step may run another recipe by name. It is written as a tool node
+whose tool is `recipe`:
+
+```json
+{"id": "base", "tool": "recipe",
+ "params": {"version": 1, "name": "Soft base", "values": {"strength": 0.8}},
+ "when": "content.faces > 0"}
+```
+
+- `name` is the called recipe's name in the reader's library. `values`
+  (optional) puts the called recipe's parameters where the caller wants
+  them; one left out stands at its default.
+- The node may carry `enabled` and `when`. It cannot carry a blend, a
+  strength or driven values.
+- It may stand anywhere a tool node may, a branch included.
+
+**It is expanded when the calling recipe is applied.** A photograph's
+chain never holds a call; it holds the called recipe's steps in the
+call's place, under the calling recipe's group, so the application is
+one row in the app and one thing to remove. In order:
+
+1. The called recipe is looked up by name. Not found: the apply is
+   refused, "the recipe 'A' runs the recipe 'B', which is not in the
+   library". Nothing is applied in part.
+2. Its geometry steps (crop, rotate) are left out: a call adds a look,
+   not a crop.
+3. Its own calls are expanded first, by the same rules. A recipe that
+   reaches itself is refused. At most 4 recipes deep, at most 32 calls
+   in one application.
+4. Its parameters are set (`values`, else defaults) and the values that
+   follow them are written. A name in `values` the called recipe does
+   not have refuses the apply.
+5. **The called recipe's knobs end at the call.** The photograph shows
+   the calling recipe's knobs only. So the drivers that followed them
+   are removed (the values stay), and a condition that read one, or a
+   fork that chose by one, is answered now and removed: a no leaves the
+   step switched off.
+6. The call's `when` is carried by each step it became:
+   `(call's condition) && (step's condition)`, or the call's alone. For
+   a split, by each of its branches. So a conditional call is answered,
+   and answered again on another photograph, like any condition. A call
+   that is switched off puts its steps in switched off.
+7. The steps then go through the calling recipe's ordinary apply:
+   conditions, driven values, validation (a called recipe's steps inside
+   a branch must be allowed in a branch).
+
+**In a recipe** the call is kept as written. Save and import check its
+shape and that a recipe does not name itself; whether the named recipe
+exists is checked only on apply, because a file may arrive before the
+recipe it calls and a library changes. A call is by name: renaming or
+deleting the called recipe breaks the caller, with the message above.
+The call's name and values are part of the caller's hash; what the
+called recipe contains is not.
+
+`examples/choose_and_call.vurio-pipeline.json` holds two recipes: one
+runs the other, chooses one of three branches by the scene's
+brightness, and adds a vignette when its knob is past the middle.
+
+Not built: a caller's knob driving a called recipe's parameter; the
+called recipe's knobs staying live on the photograph; a way in the app
+to add a call (it comes from a pipeline file) or to see, in the recipe
+browser, that a recipe runs another.
 
 ## 6. Parts
 

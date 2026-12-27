@@ -1,4 +1,5 @@
 #include "adjustments/pipeline_requirements.hpp"
+#include "adjustments/recipe_calls.hpp"
 #include "adjustments/condition.hpp"
 #include "adjustments/masks.hpp"
 #include "adjustments/render_plan.hpp"
@@ -157,6 +158,8 @@ namespace MediaDedup::Adjustments::PipelineRequirements
             const Parsed p = parse(requirement);
             if (p.kind == "tool")
             {
+                if (p.name == RecipeCalls::kTool)
+                    return p.version >= 0 && p.version <= RecipeCalls::kVersion;
                 const AdjustmentTool *tool = ToolRegistry::instance().find(p.name);
                 return tool && p.version >= 0 && p.version <= tool->descriptor().version;
             }
@@ -241,6 +244,7 @@ namespace MediaDedup::Adjustments::PipelineRequirements
         out.insert(kParametersFeature);
         out.insert(kParameterConditionsFeature);
         out.insert(kChooseFeature);
+        out.insert(versioned("tool", RecipeCalls::kTool, RecipeCalls::kVersion));
         return {out.begin(), out.end()};
     }
 

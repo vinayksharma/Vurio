@@ -1,5 +1,6 @@
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/pipeline_schema.hpp"
+#include "adjustments/recipe_calls.hpp"
 
 #include "adjustments/blend.hpp"
 #include "adjustments/condition.hpp"
@@ -239,6 +240,28 @@ namespace MediaDedup::Adjustments::PipelineSchema
             defs["tool_" + d.id] = toolNode(d);
             node_kinds.push_back(refTo("tool_" + d.id));
         }
+
+        // CAP-1b: a step that runs another recipe. Named as a tool, though
+        // it is not in the registry: it is expanded when the recipe is applied.
+        defs["tool_recipe"] = json{
+            {"title", "Run a recipe"},
+            {"description", "Runs the recipe of that name from the reader's library at this point, with its "
+                            "parameters at the given values (the rest at their defaults). Its geometry is left out."},
+            {"type", "object"},
+            {"required", json::array({"tool", "params"})},
+            {"properties",
+             json{{"id", refTo("id")},
+                  {"tool", json{{"const", RecipeCalls::kTool}}},
+                  {"enabled", json{{"type", "boolean"}, {"default", true}}},
+                  {"when", refTo("condition")},
+                  {"params", json{{"type", "object"},
+                                  {"required", json::array({"name"})},
+                                  {"properties",
+                                   json{{"version", json{{"type", "integer"}, {"minimum", 1}, {"maximum", RecipeCalls::kVersion}}},
+                                        {"name", json{{"type", "string"}, {"minLength", 1}}},
+                                        {"values", json{{"type", "object"}, {"additionalProperties", json{{"type", "number"}}}}}}},
+                                  {"additionalProperties", false}}}}}};
+        node_kinds.push_back(refTo("tool_recipe"));
 
         // SPEC-2 (spec/api/v1): the chain and the document, the two shapes
         // the API carries as JSON text. A chain holds the same tool nodes

@@ -394,6 +394,24 @@ namespace MediaDedup::Adjustments::Conditions
         return changed;
     }
 
+    int settleParameters(nlohmann::json &chain, const nlohmann::json &bindings, std::vector<std::string> *errors)
+    {
+        int settled = 0;
+        eachScope(chain, bindings, nullptr, [&](nlohmann::json &top, const nlohmann::json &values) {
+            walkChoosing(top, [&](nlohmann::json &item, const char *what, Choice *choice) {
+                const bool has_when = item.contains(kKey) && item[kKey].is_string();
+                if (!(choice ? choice->params : has_when && PipelineRequirements::usesParameters(item[kKey].get<std::string>())))
+                    return;
+                int ignored = 0;
+                decide(item, what, choice, values, Mode::SwitchOff, ignored, errors);
+                item.erase(kKey);
+                item.erase(kChoose);
+                ++settled;
+            });
+        });
+        return settled;
+    }
+
     std::string canonical(const nlohmann::json &chain)
     {
         std::string out;

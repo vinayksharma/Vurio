@@ -407,6 +407,7 @@ add_executable(media_dedup_server
     src/adjustments/sidecar_store.cpp
     src/adjustments/adjustment_store.cpp
     src/adjustments/recipe_store.cpp
+    src/adjustments/recipe_calls.cpp
     src/adjustments/export_renderer.cpp
     src/database/adjustments_ops.cpp
     src/database/recipes_ops.cpp

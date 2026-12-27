@@ -85,6 +85,14 @@ namespace MediaDedup::Adjustments::Conditions
     int answerParameters(nlohmann::json &chain, const nlohmann::json *bindings, const std::string *group,
                          std::vector<std::string> *errors = nullptr);
 
+    // CAP-1b, a called recipe (recipe_calls.hpp): its knobs end where it
+    // is called, so every condition that reads a parameter, and every fork
+    // that chooses by one, is answered here once and for all: a no
+    // switches off, and the `when` and `choose` are removed. Conditions
+    // that read only the photograph are left to `resolve`. Returns how
+    // many were settled.
+    int settleParameters(nlohmann::json &chain, const nlohmann::json &bindings, std::vector<std::string> *errors = nullptr);
+
     // The conditions alone, in chain order: "" when there are none. Part of
     // a recipe's identity, so two recipes that differ only in when they act
     // are different recipes.

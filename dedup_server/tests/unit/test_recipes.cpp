@@ -1083,6 +1083,183 @@ TEST_F(RecipeStoreTest, AConditionOnAKnobFollowsTheKnob)
     EXPECT_TRUE(checked.ok()) << checked.error_message();
 }
 
+// CAP-1b: a recipe runs another by name. Applying it puts the other's
+// steps in its place, its knobs where the call sets them.
+TEST_F(RecipeStoreTest, ARecipeRunsAnotherRecipe)
+{
+    auto &store = RecipeStore::instance();
+    auto base = store.save("Base", "", R"([
+      {"tool":"crop","params":{"version":1,"left":0.1,"top":0.1,"width":0.8,"height":0.8}},
+      {"tool":"grain","params":{"version":1,"amount":0.3},
+       "drivers":{"amount":{"param":"strength","points":[[0,0],[1,0.6]],
+                  "declaration":{"label":"Strength","min":0,"max":1,"default":0.5}}}},
+      {"tool":"vignette","params":{"version":1,"amount":0.3},"when":"params.strength >= 0.7"},
+      {"tool":"exposure","params":{"version":1,"ev":0.3},"when":"source.iso >= 1600"}
+    ])", "", true);
+    ASSERT_EQ(base.outcome, RecipeStore::Outcome::Ok) << base.error;
+
+    const std::string caller_chain = R"([
+      {"tool":"saturation","params":{"version":1,"amount":0.1}},
+      {"tool":"recipe","params":{"version":1,"name":"Base","values":{"strength":0.9}},"when":"scene.brightness <= 1.0"},
+      {"tool":"gamma","params":{"version":1,"gamma":1.1}}
+    ])";
+    auto caller = store.save("Caller", "", caller_chain, "", false);
+    ASSERT_EQ(caller.outcome, RecipeStore::Outcome::Ok) << caller.error;
+    const json stored = json::parse(caller.recipe->chain);
+    EXPECT_EQ(stored[1]["tool"], "recipe") << "the recipe keeps the call";
+    const auto needs = PipelineRequirements::of(stored);
+    EXPECT_NE(std::find(needs.begin(), needs.end(), "tool.recipe@1"), needs.end());
+    EXPECT_TRUE(PipelineRequirements::missing(needs).empty());
+    EXPECT_FALSE(PipelineRequirements::missing({"tool.recipe@2"}).empty());
+
+    ASSERT_EQ(store.apply(asset_, caller.recipe->id, RecipeStore::ApplyMode::Replace, 0).outcome, AdjustmentStore::Outcome::Ok);
+    json chain = json::parse(AdjustmentStore::instance().documentJsonFor(asset_))["chain"];
+    ASSERT_EQ(chain.size(), 5u) << chain.dump();
+    EXPECT_EQ(chain[0]["tool"], "saturation");
+    EXPECT_EQ(chain[1]["tool"], "grain") << "the called recipe's crop is left out";
+    EXPECT_NEAR(chain[1]["params"]["amount"].get<double>(), 0.54, 1e-6) << "strength 0.9 of 0.6";
+    EXPECT_FALSE(chain[1].contains("drivers")) << "the called recipe's knob ends at the call";
+    EXPECT_EQ(chain[1]["when"], "scene.brightness <= 1.0") << "each step acts only where the call does";
+    EXPECT_EQ(chain[2]["tool"], "vignette");
+    EXPECT_TRUE(chain[2].value("enabled", true)) << "its condition on the knob was settled: 0.9 >= 0.7";
+    EXPECT_EQ(chain[2]["when"], "scene.brightness <= 1.0");
+    EXPECT_EQ(chain[3]["tool"], "exposure");
+    EXPECT_EQ(chain[3]["when"], "(scene.brightness <= 1.0) && (source.iso >= 1600)");
+    EXPECT_FALSE(chain[3].value("enabled", true)) << "the test photograph has no ISO";
+    EXPECT_EQ(chain[4]["tool"], "gamma");
+    const std::string group = chain[0]["group"]["id"].get<std::string>();
+    std::set<std::string> ids;
+    for (const auto &n : chain)
+    {
+        EXPECT_EQ(n["group"]["id"], group) << "one application, one group";
+        EXPECT_EQ(n["group"]["name"], "Caller");
+        ids.insert(n["id"].get<std::string>());
+    }
+    EXPECT_EQ(ids.size(), 5u);
+    EXPECT_TRUE(Drivers::parameters(chain, &group).empty());
+
+    // Without a value the knob stands at the called recipe's default, and its condition says no.
+    json plain = json::parse(caller_chain);
+    plain[1]["params"].erase("values");
+    plain[1].erase("when");
+    auto second = store.save("Caller at defaults", "", plain.dump(), "", false);
+    ASSERT_EQ(second.outcome, RecipeStore::Outcome::Ok) << second.error;
+    EXPECT_NE(second.recipe->content_hash, caller.recipe->content_hash);
+    ASSERT_EQ(store.apply(asset_, second.recipe->id, RecipeStore::ApplyMode::Replace, 0).outcome, AdjustmentStore::Outcome::Ok);
+    chain = json::parse(AdjustmentStore::instance().documentJsonFor(asset_))["chain"];
+    EXPECT_NEAR(chain[1]["params"]["amount"].get<double>(), 0.3, 1e-6);
+    EXPECT_FALSE(chain[2].value("enabled", true));
+    EXPECT_FALSE(chain[2].contains("when"));
+    EXPECT_FALSE(chain[1].contains("when"));
+
+    // A call switched off: its steps go in switched off.
+    plain[1]["enabled"] = false;
+    auto off = store.save("Caller off", "", plain.dump(), "", false);
+    ASSERT_EQ(off.outcome, RecipeStore::Outcome::Ok) << off.error;
+    ASSERT_EQ(store.apply(asset_, off.recipe->id, RecipeStore::ApplyMode::Replace, 0).outcome, AdjustmentStore::Outcome::Ok);
+    chain = json::parse(AdjustmentStore::instance().documentJsonFor(asset_))["chain"];
+    EXPECT_FALSE(chain[1].value("enabled", true));
+    EXPECT_TRUE(chain[0].value("enabled", true));
+
+    // Refused when applied: a parameter the called recipe does not have, a recipe that is not there, a circle.
+    const auto applyError = [&](const std::string &name, const std::string &chain_text) {
+        auto saved = store.save(name, "", chain_text, "", false);
+        EXPECT_EQ(saved.outcome, RecipeStore::Outcome::Ok) << saved.error;
+        if (!saved.recipe)
+            return std::string("not saved");
+        auto applied = store.apply(asset_, saved.recipe->id, RecipeStore::ApplyMode::Replace, 0);
+        EXPECT_EQ(applied.outcome, AdjustmentStore::Outcome::Invalid);
+        return applied.error;
+    };
+    EXPECT_NE(applyError("Wrong knob", R"([{"tool":"recipe","params":{"version":1,"name":"Base","values":{"warmth":0.5}}}])").find("warmth"),
+              std::string::npos);
+    EXPECT_NE(applyError("Missing", R"([{"tool":"recipe","params":{"version":1,"name":"Nowhere"}}])").find("not in the library"),
+              std::string::npos);
+    ASSERT_EQ(store.save("Ping", "", R"([{"tool":"recipe","params":{"version":1,"name":"Pong"}}])", "", false).outcome,
+              RecipeStore::Outcome::Ok);
+    EXPECT_NE(applyError("Pong", R"([{"tool":"recipe","params":{"version":1,"name":"Ping"}}])").find("cannot run itself"),
+              std::string::npos);
+
+    // Refused when saved: a recipe that names itself, and a call that is not well formed.
+    const auto refused = [&](const std::string &name, const std::string &chain_text) {
+        auto r = store.save(name, "", chain_text, "", false);
+        EXPECT_EQ(r.outcome, RecipeStore::Outcome::Invalid) << chain_text;
+        return r.error;
+    };
+    EXPECT_NE(refused("Self", R"([{"tool":"recipe","params":{"version":1,"name":"Self"}}])").find("itself"), std::string::npos);
+    refused("No name", R"([{"tool":"recipe","params":{"version":1}}])");
+    refused("Newer", R"([{"tool":"recipe","params":{"version":2,"name":"Base"}}])");
+    refused("Text value", R"([{"tool":"recipe","params":{"version":1,"name":"Base","values":{"strength":"high"}}}])");
+    refused("Other key", R"([{"tool":"recipe","params":{"version":1,"name":"Base","mix":0.5}}])");
+    refused("Blend", R"([{"tool":"recipe","blend":"screen","params":{"version":1,"name":"Base"}}])");
+
+    // A file carries the call, lists what it needs, and comes back in as it left.
+    const json file = json::parse(store.exportJson({caller.recipe->id}));
+    const auto listed = file["pipelines"][0]["requires"].get<std::vector<std::string>>();
+    EXPECT_NE(std::find(listed.begin(), listed.end(), "tool.recipe@1"), listed.end());
+    const int64_t hash = caller.recipe->content_hash;
+    ASSERT_TRUE(store.remove(caller.recipe->id));
+    auto imported = store.importJson(file.dump(), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_TRUE(imported.ok) << imported.error;
+    ASSERT_EQ(imported.imported, 1) << (imported.outcomes.empty() ? "" : imported.outcomes[0].message);
+    bool found = false;
+    for (const auto &row : store.list())
+        if (row.name == "Caller")
+        {
+            found = true;
+            EXPECT_EQ(row.content_hash, hash);
+        }
+    EXPECT_TRUE(found);
+}
+
+// CAP-1b: the published example with a call, a choice and a condition on a
+// knob imports, lists what it needs, and decides by the photograph.
+TEST_F(RecipeStoreTest, TheChooseAndCallExampleImportsAndApplies)
+{
+    auto &store = RecipeStore::instance();
+    const std::string path = std::string(VURIO_SPEC_DIR) + "/pipeline/v1/examples/choose_and_call.vurio-pipeline.json";
+    std::ifstream in(path);
+    ASSERT_TRUE(in.good()) << path;
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const json file = json::parse(text);
+    auto imported = store.importJson(text, RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_TRUE(imported.ok) << imported.error;
+    ASSERT_EQ(imported.imported, 2) << (imported.outcomes.empty() ? "" : imported.outcomes[0].message);
+    std::string finish_id;
+    for (const auto &row : store.list())
+    {
+        for (const auto &pipeline : file["pipelines"])
+            if (pipeline["name"] == row.name)
+                EXPECT_EQ(json(PipelineRequirements::of(json::parse(row.chain))).dump(), pipeline["requires"].dump()) << row.name;
+        if (row.name == "Finish by light")
+            finish_id = row.id;
+    }
+    ASSERT_FALSE(finish_id.empty());
+
+    const auto applied = [&](double look) {
+        auto r = store.apply(asset_, finish_id, RecipeStore::ApplyMode::Replace, 0, {{"look", look}});
+        EXPECT_EQ(r.outcome, AdjustmentStore::Outcome::Ok) << r.error;
+        return json::parse(AdjustmentStore::instance().documentJsonFor(asset_))["chain"];
+    };
+    json chain = applied(0.9);
+    // Soft base at strength 0.8: contrast 0.24 and its grain; then the fork; then the vignette.
+    ASSERT_EQ(chain.size(), 4u) << chain.dump();
+    EXPECT_NEAR(chain[0]["params"]["contrast"].get<double>(), 0.24, 1e-6);
+    EXPECT_EQ(chain[1]["tool"], "grain");
+    EXPECT_TRUE(chain[1].value("enabled", true));
+    ASSERT_EQ(chain[2]["lanes"].size(), 3u);
+    int on = 0;
+    for (const auto &lane : chain[2]["lanes"])
+        on += lane.value("enabled", true);
+    EXPECT_EQ(on, 1) << "one branch is chosen";
+    EXPECT_TRUE(chain[3].value("enabled", true)) << "look 0.9: the vignette";
+    const std::string group = chain[0]["group"]["id"].get<std::string>();
+    ASSERT_EQ(Drivers::parameters(chain, &group).size(), 1u) << "the caller's knob alone";
+
+    chain = applied(0.2);
+    EXPECT_FALSE(chain[3].value("enabled", true));
+}
+
 // CAP-1b: the packaged recipes have knobs, and at their defaults each gives
 // exactly the values the recipe shipped with before it had any (the files
 // keep those values in `params` and `merge`).

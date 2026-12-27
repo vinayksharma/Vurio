@@ -13,6 +13,9 @@
 //   field.<path>      the value a condition reads ("field.source.iso")
 //   spec.parameters   the pipeline has parameters its values follow (CAP-1b)
 //   spec.parameters.conditions   a condition reads a parameter (params.<id>)
+//   tool.recipe@1     a step runs another recipe (recipe_calls.hpp); it
+//                     is named as a tool, so a build from before it
+//                     refuses it as it refuses any tool it lacks
 //   spec.choose       a fork chooses one of its branches ("choose": "first")
 // A build has a tool or mask source at every version up to its own.
 //
