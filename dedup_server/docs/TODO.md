@@ -124,6 +124,26 @@ Each with what has to be said before it can be built.
   with "app check not done: screen locked" in their pull request.
   `scripts/trial.sh locked` tells (exit 3 when locked).
 
+- **A session that may use the screen (found 2026-12-27, blocks every
+  app check done by the hourly job).** A session started by the hourly
+  job (launchd, `~/.vurio-run/hourly.sh`) gets no picture of the screen
+  and cannot script or click a window, with the screen unlocked:
+  `screencapture` answers "could not create image from display" and a
+  System Events call never returns. The checks of containers 0, 5, 7
+  and 8 were done from a session the owner had started. Read by the
+  agent as: macOS gives Screen Recording, Accessibility and Automation
+  to the program that starts the session, the owner's terminal has
+  them and launchd's `zsh` does not; not confirmed, the agent cannot
+  read the permission database and must not change it. To be done by
+  the owner: grant those three to whatever starts the hourly session,
+  or start the run from the terminal that has them. Until then the
+  hourly sessions build, test and push, and every container waits
+  unmerged at its app check, as with a locked screen.
+  `scripts/trial.sh locked` on `run/verify-built` exits 4 in such a
+  session (3 when locked, 0 when the app can be driven); on `main`
+  the harness does not know this yet and `start` hangs for minutes, so
+  ask `screencapture -x -R0,0,8,8 /tmp/probe.png` first.
+
 - **SEARCH-1.** What is wrong with search today, with examples of
   queries and what they should have found.
 - **EXPORT-2.** What to make faster or smaller: one photo, a day, the AI
@@ -155,7 +175,7 @@ One row per container; the agent keeps it current (rule 3).
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
 | 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
-| 1 | `run/verify-built` | in progress | #107 | 2026-12-27: EJECT-FOLD-1 and AUDIT-1's first part pass. EXPORT-1: ⇧⌘E on a RAW file, a whole day, the "(2)" name, the progress line and the settings carry-over pass. Still to run: see the checklist in #107. Works in the worktree `../vurio-worktrees/offline-watcher` (already built, branch `run/verify-built` checked out there). |
+| 1 | `run/verify-built` | parked | #107 | Parked 2026-12-27, waiting for the owner (see "A session that may use the screen" under Needs the owner): the hourly session cannot picture or click the trial app, and everything left in this container is an app check. Passed before that: EJECT-FOLD-1, AUDIT-1's first part, EXPORT-1's ⇧⌘E on a RAW file, a whole day, the "(2)" name, the progress line and the settings carry-over. Left: the checklist in #107. Back to "in progress" as soon as `scripts/trial.sh locked` (on the branch) exits 0 in the session that reads this. Worktree `../vurio-worktrees/offline-watcher` (built, branch checked out there). Rows 2, 3 and 6 depend on it and wait. |
 | 2 | `eject-fold-manual` | to do | | |
 | 3 | `audit-trail` | to do | | |
 | 4 | `strip-fill-width` | to do | | not started: the fault has to be seen in a resized window first (screen locked) |
