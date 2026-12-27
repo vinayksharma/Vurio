@@ -182,7 +182,8 @@ TEST(LayerToolTest, PerPixelFormulas)
 {
     const cv::Vec3f mid(0.25f, 0.25f, 0.25f);
     EXPECT_NEAR(run("exposure", json{{"ev", 1}}, mid)[0], 0.5f, 1e-5) << "+1 EV doubles";
-    EXPECT_NEAR(run("exposure", json{{"ev", 3}}, cv::Vec3f(0.5f, 0.5f, 0.5f))[0], 1.0f, 1e-5) << "clamped";
+    EXPECT_NEAR(run("exposure", json{{"ev", 3}}, cv::Vec3f(0.5f, 0.5f, 0.5f))[0], 4.0f, 1e-5)
+        << "not clipped: the chain clips once, at its end (PIPE-COMPILE-1)";
     EXPECT_NEAR(run("bright_contrast", json{{"brightness", 0.1}, {"contrast", 0.5}}, mid)[0],
                 (0.25f - 0.5f) * 1.5f + 0.5f + 0.1f, 1e-5);
     EXPECT_NEAR(run("gamma", json{{"gamma", 2}}, mid)[0], 0.5f, 1e-5) << "0.25^(1/2)";
@@ -724,7 +725,8 @@ TEST(LookToolTest, AddAndLinearAddBlends)
 {
     const cv::Vec3f b(0.5f, 0.5f, 0.5f), t(0.25f, 0.25f, 0.25f);
     EXPECT_FLOAT_EQ(Blend::blendPixel("add", b, t)[0], 0.75f);
-    EXPECT_FLOAT_EQ(Blend::blendPixel("add", cv::Vec3f(0.8f, 0.8f, 0.8f), b)[0], 1.0f) << "clamped";
+    EXPECT_FLOAT_EQ(Blend::blendPixel("add", cv::Vec3f(0.8f, 0.8f, 0.8f), b)[0], 1.3f) << "the result is not clipped";
+    EXPECT_FLOAT_EQ(Blend::blendPixel("add", cv::Vec3f(1.8f, 1.8f, 1.8f), b)[0], 1.5f) << "the inputs are: 1.8 is read as 1";
     // Linear light: 0.5 -> 0.2140, 0.25 -> 0.0508; the sum 0.2648 -> 0.5510.
     EXPECT_NEAR(Blend::blendPixel("linear_add", b, t)[0], 0.5510f, 2e-3);
     EXPECT_NEAR(Blend::blendPixel("linear_add", cv::Vec3f(0, 0, 0), t)[0], 0.25f, 1e-3) << "over black it is the light itself";
@@ -808,7 +810,8 @@ TEST(LookToolTest, ChannelMixerIsAMatrixInRgbTerms)
     EXPECT_NEAR(out[2], 0.3f, 1e-6) << "red = 0.5 r + 0.5 g";
     EXPECT_NEAR(out[1], 0.4f, 1e-6) << "green untouched";
     EXPECT_NEAR(out[0], 0.2f, 1e-6) << "blue = r";
-    EXPECT_FLOAT_EQ(run("channel_mixer", {{"red_g", -2.0}}, in)[2], 0.0f) << "clamped";
+    EXPECT_NEAR(run("channel_mixer", {{"red_g", -2.0}}, in)[2], -0.6f, 1e-6)
+        << "0.2 - 2 x 0.4: below black is kept until the chain's end (PIPE-COMPILE-1)";
 }
 
 TEST(LookToolTest, ColourGradeTintsEachRangeAndLeavesLumaAlone)

@@ -474,7 +474,7 @@ TEST(LaneTest, SoloAndOverlayViews)
     f.pixels(cv::Rect(100, 0, 100, 100)).setTo(cv::Scalar(0.6f, 0.6f, 0.6f));
     plan.render(f, 0, nullptr, solo);
     EXPECT_NEAR(at(f, 50, 50)[0], 0.5f, 1e-5) << "outside the mask: mid-grey";
-    EXPECT_NEAR(at(f, 150, 50)[0], 1.0f, 1e-4) << "inside: the lane's output (0.6 doubled, clamped)";
+    EXPECT_NEAR(at(f, 150, 50)[0], 1.2f, 1e-4) << "inside: the lane's output (0.6 doubled; clipped only when the picture leaves)";
 
     RenderPlan::RenderOptions overlay;
     overlay.overlay_lane_id = lane_id;

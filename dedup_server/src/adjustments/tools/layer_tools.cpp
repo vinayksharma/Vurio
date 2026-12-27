@@ -28,11 +28,12 @@ namespace MediaDedup::Adjustments
             cv::Mat m32;
             bgr3x3.convertTo(m32, CV_32F);
             cv::transform(io.pixels, io.pixels, m32);
-            cv::min(io.pixels, 1.0f, io.pixels);
-            cv::max(io.pixels, 0.0f, io.pixels);
         }
 
-        void clamp(Frame &io)
+        // PIPE-COMPILE-1 §4: values are clipped once, at the end of the
+        // chain. A tool that needs 0..1 clips its own *input* with this
+        // and says so in its description; no tool clips its output.
+        [[maybe_unused]] void clipInput(Frame &io)
         {
             cv::min(io.pixels, 1.0f, io.pixels);
             cv::max(io.pixels, 0.0f, io.pixels);
@@ -75,7 +76,6 @@ namespace MediaDedup::Adjustments
     {
         double k = std::pow(2.0, as(state).number("ev"));
         io.pixels.convertTo(io.pixels, CV_32FC3, k);
-        clamp(io);
     }
 
     // ------------------------------------------------- brightness / contrast
@@ -97,7 +97,6 @@ namespace MediaDedup::Adjustments
         double b = as(state).number("brightness");
         double c = 1.0 + as(state).number("contrast");
         io.pixels.convertTo(io.pixels, CV_32FC3, c, 0.5 - 0.5 * c + b);
-        clamp(io);
     }
 
     // -------------------------------------------------------- white balance
@@ -182,7 +181,6 @@ namespace MediaDedup::Adjustments
         double gr, gg, gb;
         gains(as(state).number("temperature"), as(state).number("tint"), gr, gg, gb);
         cv::multiply(io.pixels, cv::Scalar(gb, gg, gr), io.pixels);
-        clamp(io);
     }
 
     // ----------------------------------------------------------- saturation
@@ -357,7 +355,6 @@ namespace MediaDedup::Adjustments
         // Per-channel gain: (1 − d) + d·C·k, on the diagonal.
         cv::Scalar gain((1 - d) + d * c[0] * k, (1 - d) + d * c[1] * k, (1 - d) + d * c[2] * k);
         cv::multiply(io.pixels, gain, io.pixels);
-        clamp(io);
     }
 
     // ---------------------------------------------------------------- gamma
@@ -365,6 +362,7 @@ namespace MediaDedup::Adjustments
     GammaTool::GammaTool()
     {
         descriptor_.id = kId;
+        descriptor_.clips_input = true;
         descriptor_.pointwise = true;
         descriptor_.label = "Gamma";
         descriptor_.category = ToolCategory::Layer;
@@ -376,9 +374,8 @@ namespace MediaDedup::Adjustments
     void GammaTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
     {
         double g = as(state).number("gamma", 1);
-        cv::max(io.pixels, 0.0f, io.pixels);
+        clipInput(io); // a power of a value outside 0..1 has no meaning here
         cv::pow(io.pixels, 1.0 / g, io.pixels);
-        clamp(io);
     }
 
     // ------------------------------------------------------------- vignette
@@ -430,7 +427,6 @@ namespace MediaDedup::Adjustments
                 row[x] *= g;
             }
         }
-        clamp(io);
     }
 
     // -------------------------------------------------------------- sharpen
@@ -466,7 +462,6 @@ namespace MediaDedup::Adjustments
             cv::multiply(diff, maskf, diff);
         }
         io.pixels += diff * amount;
-        clamp(io);
     }
 
     // -------------------------------------------------------------- denoise

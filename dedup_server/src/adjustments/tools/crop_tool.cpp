@@ -33,6 +33,7 @@ namespace MediaDedup::Adjustments
     CropTool::CropTool()
     {
         descriptor_.id = kId;
+        descriptor_.domain = ToolDomain::Either;
         descriptor_.label = "Crop";
         descriptor_.version = kVersion;
         descriptor_.category = ToolCategory::Geometry;

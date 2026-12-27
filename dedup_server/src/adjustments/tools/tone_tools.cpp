@@ -8,7 +8,10 @@ namespace MediaDedup::Adjustments
 {
     namespace
     {
-        void clamp(Frame &io)
+        // PIPE-COMPILE-1 §4: values are clipped once, at the end of the
+        // chain. A tool that needs 0..1 clips its own *input* with this
+        // and says so in its description; no tool clips its output.
+        [[maybe_unused]] void clipInput(Frame &io)
         {
             cv::min(io.pixels, 1.0f, io.pixels);
             cv::max(io.pixels, 0.0f, io.pixels);
@@ -93,6 +96,7 @@ namespace MediaDedup::Adjustments
     LevelsTool::LevelsTool()
     {
         descriptor_.id = kId;
+        descriptor_.clips_input = true;
         descriptor_.pointwise = true;
         descriptor_.label = "Levels";
         descriptor_.category = ToolCategory::Layer;
@@ -133,7 +137,6 @@ namespace MediaDedup::Adjustments
         for (size_t k = 0; k < lut.size(); ++k)
             lut[k] = static_cast<float>(map(static_cast<double>(k) / (lut.size() - 1), ib, iw, g, ob, ow));
         applyLuts(io, lut, lut, lut);
-        clamp(io);
     }
 
     // --------------------------------------------------------------- curves
@@ -141,6 +144,7 @@ namespace MediaDedup::Adjustments
     CurvesTool::CurvesTool()
     {
         descriptor_.id = kId;
+        descriptor_.clips_input = true;
         descriptor_.pointwise = true;
         descriptor_.label = "Curves";
         descriptor_.category = ToolCategory::Layer;
@@ -176,7 +180,6 @@ namespace MediaDedup::Adjustments
             }
         }
         applyLuts(io, luts[0], luts[1], luts[2]);
-        clamp(io);
     }
 
     // ------------------------------------------------------------------ hsl
@@ -188,6 +191,7 @@ namespace MediaDedup::Adjustments
     HslTool::HslTool()
     {
         descriptor_.id = kId;
+        descriptor_.clips_input = true;
         descriptor_.label = "Color Mixer";
         descriptor_.category = ToolCategory::Layer;
         descriptor_.icon = "circle.hexagongrid.fill";
@@ -297,6 +301,7 @@ namespace MediaDedup::Adjustments
     {
         if (io.empty())
             return;
+        clipInput(io); // hue, saturation and value are defined on 0..1
         const ParamState &s = as(state);
         double hue[kBands], sat[kBands], lum[kBands];
         for (int b = 0; b < kBands; ++b)
@@ -396,6 +401,5 @@ namespace MediaDedup::Adjustments
             }
         }
         cv::cvtColor(hsv, io.pixels, cv::COLOR_HSV2BGR);
-        clamp(io);
     }
 }

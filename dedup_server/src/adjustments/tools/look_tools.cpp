@@ -14,7 +14,10 @@ namespace MediaDedup::Adjustments
     {
         constexpr float kLumB = 0.0722f, kLumG = 0.7152f, kLumR = 0.2126f;
 
-        void clamp(Frame &io)
+        // PIPE-COMPILE-1 §4: values are clipped once, at the end of the
+        // chain. A tool that needs 0..1 clips its own *input* with this
+        // and says so in its description; no tool clips its output.
+        [[maybe_unused]] void clipInput(Frame &io)
         {
             cv::min(io.pixels, 1.0f, io.pixels);
             cv::max(io.pixels, 0.0f, io.pixels);
@@ -43,13 +46,14 @@ namespace MediaDedup::Adjustments
             return;
         if (s.number("linear", 1) != 0)
         {
-            Blend::toLinear(io.pixels);
+            // The engine's own transfer functions: they keep what lies
+            // outside 0..1 (Blend's tables clip).
+            ChainEngine::toLinear(io.pixels);
             io.pixels = ChainEngine::gaussianBlur(io.pixels, sigma);
-            Blend::toGamma(io.pixels);
+            ChainEngine::toEncoded(io.pixels);
             return;
         }
         io.pixels = ChainEngine::gaussianBlur(io.pixels, sigma);
-        clamp(io);
     }
 
     // ------------------------------------------------------------- luma key
@@ -147,7 +151,6 @@ namespace MediaDedup::Adjustments
             for (int i = 0; i < 3; ++i)
                 m(o, i) = static_cast<float>(s.number(std::string(names[o]) + "_" + from[i], o == i ? 1 : 0));
         cv::transform(io.pixels, io.pixels, m);
-        clamp(io);
     }
 
     // --------------------------------------------------------- colour grade
@@ -210,6 +213,5 @@ namespace MediaDedup::Adjustments
                         p[c] += w[r] * (tint[r][c] + lift[r]);
             }
         }
-        clamp(io);
     }
 }

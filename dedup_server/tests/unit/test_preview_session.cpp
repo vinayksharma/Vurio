@@ -1175,3 +1175,85 @@ TEST(LinearLight, DISABLED_LinearInputDoesNotChangeRealPhotographs)
     }
     std::printf("LinearLight: %d renders of real photographs, largest difference %.0f of an 8-bit level\n", renders, worst);
 }
+
+// ---- PIPE-COMPILE-1, step 2: one clip, at the end
+
+namespace
+{
+    cv::Mat renderedBgr8(const cv::Mat &bgr8, const json &chain)
+    {
+        Frame f = ChainEngine::fromBgr8(bgr8);
+        f.resetAffine();
+        compile(chain).render(f, 0, nullptr, RenderPlan::RenderOptions());
+        return ChainEngine::toBgr8(f);
+    }
+}
+
+TEST(SingleClip, WhatOneStepPushesOutALaterStepBringsBack)
+{
+    // Two stops up puts most of a ramp above white; two stops down brings
+    // every value back, because nothing was clipped in between.
+    const cv::Mat picture = rampBase(320, 240);
+    const cv::Mat round_trip = renderedBgr8(picture, json::array({tool("u", "exposure", {{"ev", 2.0}}), tool("d", "exposure", {{"ev", -2.0}})}));
+    EXPECT_LE(cv::norm(round_trip, picture, cv::NORM_INF), 1.0);
+    // Below black too: contrast pushes the shadows under 0, the opposite brings them back.
+    const cv::Mat dark = renderedBgr8(picture, json::array({tool("a", "bright_contrast", {{"brightness", -0.4}}), tool("b", "bright_contrast", {{"brightness", 0.4}})}));
+    EXPECT_LE(cv::norm(dark, picture, cv::NORM_INF), 1.0);
+}
+
+TEST(SingleClip, TheChainClipsAtItsEnd)
+{
+    const cv::Mat picture = rampBase(320, 240);
+    const cv::Mat up = renderedBgr8(picture, json::array({tool("u", "exposure", {{"ev", 3.0}})}));
+    double lo, hi;
+    cv::minMaxLoc(up.reshape(1), &lo, &hi);
+    EXPECT_EQ(hi, 255.0);
+    EXPECT_GT(cv::countNonZero(up.reshape(1) == 255), up.rows * up.cols) << "most of the ramp is clipped white";
+    // Inside the engine the values are still there.
+    Frame f = ChainEngine::fromBgr8(picture);
+    f.resetAffine();
+    compile(json::array({tool("u", "exposure", {{"ev", 3.0}})})).render(f, 0, nullptr, RenderPlan::RenderOptions());
+    cv::minMaxLoc(f.pixels.reshape(1), &lo, &hi);
+    EXPECT_GT(hi, 2.0) << "the frame keeps what lies above white";
+}
+
+TEST(SingleClip, AToolThatNeedsZeroToOneClipsItsOwnInput)
+{
+    // Gamma, levels and curves read 0..1: what an earlier step pushed
+    // above white is white to them, and is not brought back afterwards.
+    const cv::Mat picture = rampBase(320, 240);
+    const cv::Mat with_gamma = renderedBgr8(picture, json::array({tool("u", "exposure", {{"ev", 2.0}}), tool("g", "gamma", {{"gamma", 1.01}}),
+                                                                  tool("d", "exposure", {{"ev", -2.0}})}));
+    EXPECT_GT(cv::norm(with_gamma, picture, cv::NORM_INF), 60.0) << "the highlights were clipped by gamma's input";
+    double lo, hi;
+    cv::minMaxLoc(with_gamma.reshape(1), &lo, &hi);
+    EXPECT_LE(hi, 70.0) << "white, two stops down";
+}
+
+TEST(SingleClip, TheGuardHoldsRunawayValuesAndLeavesOrdinaryOnesAlone)
+{
+    Frame f;
+    f.pixels = cv::Mat(2, 2, CV_32FC3, cv::Scalar(0.5, 1.7, -0.3));
+    f.domain = Frame::Domain::Linear;
+    EXPECT_EQ(ChainEngine::guard(f, true), 0u) << "values a little outside 0..1 are not the guard's business";
+    f.pixels.at<cv::Vec3f>(0, 0) = cv::Vec3f(std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -1e9f);
+    EXPECT_EQ(ChainEngine::guard(f, true), 3u);
+    EXPECT_EQ(f.pixels.at<cv::Vec3f>(0, 0), cv::Vec3f(0.0f, ChainEngine::kGuardHigh, ChainEngine::kGuardLow));
+    // An encoded frame is held to the same light, through E.
+    Frame e;
+    e.pixels = cv::Mat(1, 1, CV_32FC3, cv::Scalar(100.0, -100.0, 0.25));
+    EXPECT_EQ(ChainEngine::guard(e, true), 2u);
+    EXPECT_NEAR(e.pixels.at<cv::Vec3f>(0, 0)[0], ChainEngine::encodeValue(64.0), 1e-4);
+    EXPECT_NEAR(e.pixels.at<cv::Vec3f>(0, 0)[1], ChainEngine::encodeValue(-16.0), 1e-4);
+}
+
+TEST(SingleClip, TheToolsThatReadZeroToOneSaySo)
+{
+    std::set<std::string> clipping;
+    for (const AdjustmentTool *t : ToolRegistry::instance().tools())
+        if (t->descriptor().clips_input)
+            clipping.insert(t->descriptor().id);
+    EXPECT_EQ(clipping, (std::set<std::string>{"gamma", "levels", "curves", "hsl"}));
+    for (const char *id : {"crop", "rotate", "perspective"})
+        EXPECT_EQ(ToolRegistry::instance().find(id)->descriptor().domain, ToolDomain::Either) << id;
+}

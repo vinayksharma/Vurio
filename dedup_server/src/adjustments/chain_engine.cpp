@@ -139,6 +139,31 @@ namespace MediaDedup::Adjustments::ChainEngine
         frame.domain = domain;
     }
 
+    size_t guard(Frame &frame, bool count)
+    {
+        if (frame.pixels.empty() || frame.pixels.depth() != CV_32F)
+            return 0;
+        const bool encoded = frame.domain == Frame::Domain::Encoded;
+        const float lo = encoded ? static_cast<float>(encodeValue(kGuardLow)) : kGuardLow;
+        const float hi = encoded ? static_cast<float>(encodeValue(kGuardHigh)) : kGuardHigh;
+        std::atomic<size_t> changed{0};
+        eachRow(frame.pixels, [&](float *p, int n) {
+            size_t local = 0;
+            for (int i = 0; i < n; ++i)
+            {
+                const float v = p[i];
+                // One comparison passes every ordinary value; a NaN fails both.
+                if (v >= lo && v <= hi)
+                    continue;
+                p[i] = v != v ? 0.0f : (v < lo ? lo : hi);
+                ++local;
+            }
+            if (count && local)
+                changed += local;
+        });
+        return changed;
+    }
+
     namespace
     {
         std::atomic<bool> g_linear_input{true};

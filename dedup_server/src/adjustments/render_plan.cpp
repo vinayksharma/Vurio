@@ -576,6 +576,7 @@ namespace MediaDedup::Adjustments
                                      last == i ? nodes_[i].tool->id() : "colour run x" + std::to_string(last - i + 1),
                                      options.timing_depth);
                     applyPointwiseRun(i, last, frame, options);
+                    ChainEngine::guard(frame); // §2: at the end of every run
                 }
                 i = last;
                 if (observer)
@@ -593,6 +594,10 @@ namespace MediaDedup::Adjustments
                 if (options.lane_cache && nodes_[i].isSplit())
                     scope = options.cache_scope + "/" + (i > 0 ? nodes_[i - 1].prefix_hash : std::string("0"));
                 applyNode(nodes_[i], frame, options, scope);
+                // §2: after every node that is not part of a run (a split
+                // guards inside, at the end of each lane's steps).
+                if (!nodes_[i].isSplit())
+                    ChainEngine::guard(frame);
             }
             if (observer)
                 observer(i, frame);
