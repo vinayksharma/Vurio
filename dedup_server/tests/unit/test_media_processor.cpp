@@ -554,6 +554,13 @@ TEST_F(MediaProcessorTest, ProcessMedia_DisabledInConfig_DoesNotProcess)
 
 TEST_F(MediaProcessorTest, GetAllSupportedMediaExtensions_ReturnsAllConfiguredExtensions)
 {
+    // The audio formats checked below are switched on here rather than
+    // taken from the configuration file: that file is only copied into the
+    // build when the untracked tests/test_data exists, and in a fresh
+    // checkout it is written from the defaults, where audio is off.
+    config_manager_->setPropertyValue<bool>("media.audio.mp3", true);
+    config_manager_->setPropertyValue<bool>("media.audio.wav", true);
+
     // Get all supported extensions from configuration
     auto supported_extensions = media_processor_->getAllSupportedMediaExtensions();
 
