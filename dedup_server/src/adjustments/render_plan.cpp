@@ -40,6 +40,27 @@ namespace MediaDedup::Adjustments
         }
 
         // trunk = trunk + (blended − trunk) × strength × coverage, per pixel.
+        // The smallest box holding every pixel a coverage reaches (> 0);
+        // empty when it reaches none.
+        cv::Rect reachedBox(const cv::Mat &coverage)
+        {
+            cv::Mat cols, rows;
+            cv::reduce(coverage, cols, 0, cv::REDUCE_MAX); // 1 x width
+            cv::reduce(coverage, rows, 1, cv::REDUCE_MAX); // height x 1
+            int x0 = 0, x1 = coverage.cols - 1, y0 = 0, y1 = coverage.rows - 1;
+            while (x0 <= x1 && cols.at<float>(0, x0) <= 0.0f)
+                ++x0;
+            while (x1 >= x0 && cols.at<float>(0, x1) <= 0.0f)
+                --x1;
+            while (y0 <= y1 && rows.at<float>(y0, 0) <= 0.0f)
+                ++y0;
+            while (y1 >= y0 && rows.at<float>(y1, 0) <= 0.0f)
+                --y1;
+            if (x0 > x1 || y0 > y1)
+                return cv::Rect();
+            return cv::Rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+        }
+
         void mixMasked(cv::Mat &trunk, const cv::Mat &blended, double strength, const cv::Mat &coverage)
         {
             cv::Mat weight = coverage * strength; // CV_32FC1
@@ -298,12 +319,86 @@ namespace MediaDedup::Adjustments
             cv::Mat effective = options.parent_coverage ? cv::Mat(coverage.mul(*options.parent_coverage)) : coverage;
             RenderOptions steps_options = lane_options;
             steps_options.parent_coverage = &effective;
+            steps_options.parent_mask_key = options.parent_mask_key + "/" + lane.mask_hash;
 
             Frame laneOut;
             laneOut.base_to_canvas = fork.base_to_canvas;
             const bool has_steps = lane.steps && !lane.steps->nodes().empty();
-            const std::string steps_key =
+
+            // PIPE-FIX-1, the optimisation: where can this lane change
+            // anything? Nowhere: it is skipped. In a box smaller than the
+            // picture: it is merged only there, and when its steps are all
+            // point-wise it is rendered only there too (a spatial step
+            // needs its surroundings, and a split inside places its masks
+            // on the whole frame, so those still render whole).
+            const bool viewed = options.any();
+            cv::Rect box(0, 0, frame.pixels.cols, frame.pixels.rows);
+            bool steps_in_box = false;
+            if (options.lane_regions && !viewed && !ctx.pending)
+            {
+                StageTimer timer(timings, "lane box", inner);
+                box = reachedBox(effective);
+                if (box.area() == 0)
+                    continue; // reaches nothing
+                if (box.area() * 10 >= frame.pixels.cols * frame.pixels.rows * 9)
+                    box = cv::Rect(0, 0, frame.pixels.cols, frame.pixels.rows); // nearly all of it: no gain
+                else if (has_steps)
+                {
+                    steps_in_box = true;
+                    for (const Node &n : lane.steps->nodes())
+                        steps_in_box = steps_in_box && isPointwise(n);
+                }
+            }
+            const bool whole = box.width == frame.pixels.cols && box.height == frame.pixels.rows;
+            if (steps_in_box)
+            {
+                // The lane's picture exists only inside the box.
+                const std::string box_key = cache && !lane.steps_hash.empty()
+                                                ? scope + "|s" + lane.steps_hash + "|r" + std::to_string(box.x) + "," + std::to_string(box.y) +
+                                                      "," + std::to_string(box.width) + "," + std::to_string(box.height)
+                                                : std::string();
+                cv::Mat part;
+                if (box_key.empty() || !cache->get(box_key, part))
+                {
+                    StageTimer timer(timings, "lane steps", inner);
+                    Frame region;
+                    region.pixels = fork.pixels(box).clone();
+                    region.base_to_canvas = fork.base_to_canvas;
+                    lane.steps->render(region, 0, nullptr, steps_options);
+                    part = region.pixels;
+                    if (!box_key.empty())
+                        cache->put(box_key, part);
+                }
+                StageTimer merge_timer(timings, "lane merge", inner);
+                if (!lane.no_op)
+                {
+                    cv::Mat trunk = frame.pixels(box);
+                    cv::Mat blended;
+                    if (lane.blend == "normal")
+                        blended = part;
+                    else
+                        Blend::apply(lane.blend, trunk, part, blended);
+                    mixMasked(trunk, blended, lane.strength, coverage(box));
+                }
+                continue;
+            }
+
+            // A lane with a split inside renders that split only where this
+            // lane (and its parents) reach, so its kept picture belongs to
+            // these masks as well as to its steps.
+            bool split_inside = false;
+            if (has_steps)
+                for (const Node &n : lane.steps->nodes())
+                    split_inside = split_inside || n.isSplit();
+            std::string steps_key =
                 steps_cache && has_steps && !lane.steps_hash.empty() ? scope + "|s" + lane.steps_hash : std::string();
+            if (!steps_key.empty() && split_inside)
+            {
+                if (lane.mask_hash.empty())
+                    steps_key.clear();
+                else
+                    steps_key += "|p" + steps_options.parent_mask_key;
+            }
             if (!has_steps)
             {
                 // Nothing changes the fork: read it where it is.
@@ -346,12 +441,16 @@ namespace MediaDedup::Adjustments
             // would undo the lanes before it); it is here to be looked at.
             if (!lane.no_op)
             {
+                // Only inside the box the lane reaches (the whole picture
+                // when no smaller one was found).
+                cv::Mat trunk = whole ? frame.pixels : frame.pixels(box);
+                cv::Mat lane_px = whole ? laneOut.pixels : laneOut.pixels(box);
                 cv::Mat blended;
                 if (lane.blend == "normal")
-                    blended = laneOut.pixels;
+                    blended = lane_px;
                 else
-                    Blend::apply(lane.blend, frame.pixels, laneOut.pixels, blended);
-                mixMasked(frame.pixels, blended, lane.strength, coverage);
+                    Blend::apply(lane.blend, trunk, lane_px, blended);
+                mixMasked(trunk, blended, lane.strength, whole ? coverage : coverage(box));
             }
 
             if (lane.id == options.overlay_lane_id && !options.overlay_lane_id.empty())

@@ -161,7 +161,14 @@ namespace MediaDedup::Adjustments
                 bool solo_done = false; // an inner lane was soloed: the picture handed up is the result
                 cv::Mat focus;          // the focused lane's effective coverage
             };
+            // A lane is rendered and merged only inside the box its
+            // effective coverage occupies, and not at all where that is
+            // empty. Off = always the whole picture (tests).
+            bool lane_regions = true;
             const cv::Mat *parent_coverage = nullptr;
+            // The masks of the enclosing lanes, as a key: a lane's kept
+            // picture depends on them once it has a split inside.
+            std::string parent_mask_key;
             std::shared_ptr<LaneView> lane_view;
         };
 

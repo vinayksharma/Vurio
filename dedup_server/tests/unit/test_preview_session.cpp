@@ -359,6 +359,18 @@ namespace
                                                             tool("e2", "exposure", {{"ev", ev}})}); }, "last step"},
             {"split, 3 lanes", split, "a step in lane 1"},
             {"nested split", nested, "a step in the inner lane"},
+            // PIPE-FIX-1: lanes that reach a small part of the picture.
+            {"small lanes", [](double ev) {
+                 auto small = [&](const char *id, double cx, json steps) {
+                     return json{{"id", id}, {"name", id},
+                                 {"mask", {{"components", json::array({{{"source", "radial"}, {"params", {{"cx", cx}, {"cy", 0.5}, {"rx", 0.12}, {"ry", 0.15}}}}})}, {"feather", 0.0}}},
+                                 {"steps", steps}, {"merge", {{"blend", "normal"}, {"strength", 1.0}}}};
+                 };
+                 return json::array({{{"id", "smsplit"}, {"tool", "split"}, {"lanes", json::array({
+                     small("sm1", 0.25, json::array({tool("g1", "exposure", {{"ev", ev}}), tool("g2", "saturation", {{"amount", 0.3}})})),
+                     small("sm2", 0.55, json::array({tool("g3", "sharpen", {{"amount", 0.8}})})),
+                     small("sm3", 0.80, json::array({tool("g4", "gamma", {{"gamma", 1.2}})}))})}}});
+             }, "a step in lane 1"},
         };
     }
 
@@ -413,6 +425,7 @@ namespace
                 // before step 3.
                 RenderPlan::RenderOptions bench_options;
                 bench_options.fuse_pointwise = std::getenv("VURIO_BENCH_NOFUSE") == nullptr;
+                bench_options.lane_regions = std::getenv("VURIO_BENCH_NOREGIONS") == nullptr;
                 ASSERT_TRUE(session.render(compile(chain.build(0.10 + 0.01 * i)), side, 85, out, error,
                                            bench_options, raw))
                     << error;
@@ -916,4 +929,95 @@ TEST(NestedLanes, TheThumbnailOfAnInnerLaneDimsWhatItsParentDoesNotCover)
     EXPECT_LE(cv::norm(ch[0], ch[1], cv::NORM_INF), 1e-5) << "not grey outside the parent";
     EXPECT_LE(cv::norm(ch[1], ch[2], cv::NORM_INF), 1e-5) << "not grey outside the parent";
     EXPECT_LT(cv::mean(out.pixels(right))[1], 0.6 * cv::mean(original.pixels(right))[1]) << "not dimmed outside the parent";
+}
+
+// PIPE-FIX-1, the optimisation: a lane rendered and merged only inside
+// the box it reaches gives the picture the whole-frame path gives.
+namespace
+{
+    Frame renderChain(const json &chain, bool regions)
+    {
+        RenderPlan plan = compile(chain);
+        Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
+        f.resetAffine();
+        RenderPlan::RenderOptions o;
+        o.lane_regions = regions;
+        plan.render(f, 0, nullptr, o);
+        return f;
+    }
+
+    json smallEllipse(const char *id, json steps, double softness = 0.3)
+    {
+        return hardLane(id, "radial", {{"cx", 0.3}, {"cy", 0.4}, {"rx", 0.15}, {"ry", 0.2}, {"softness", softness}}, std::move(steps));
+    }
+}
+
+TEST(NestedLanes, ALaneRenderedOnlyInItsBoxIsThePictureOfTheWholeFramePath)
+{
+    json pointwise = json::array({tool("b1", "exposure", {{"ev", 0.8}}), tool("b2", "saturation", {{"amount", 0.4}})});
+    json spatial = json::array({tool("b3", "exposure", {{"ev", 0.5}}), tool("b4", "blur", {{"radius", 0.01}})});
+    json blended = smallEllipse("blendln", pointwise);
+    blended["merge"] = {{"blend", "multiply"}, {"strength", 0.7}};
+    std::vector<std::pair<std::string, json>> cases = {
+        {"point-wise steps", json::array({{{"id", "s1"}, {"tool", "split"}, {"lanes", json::array({smallEllipse("l1", pointwise)})}}})},
+        {"a spatial step", json::array({{{"id", "s2"}, {"tool", "split"}, {"lanes", json::array({smallEllipse("l2", spatial)})}}})},
+        {"a blend and a strength", json::array({{{"id", "s3"}, {"tool", "split"}, {"lanes", json::array({blended})}}})},
+        {"two lanes, the second over the first",
+         json::array({{{"id", "s4"}, {"tool", "split"}, {"lanes", json::array({smallEllipse("l4a", pointwise), smallEllipse("l4b", spatial, 0.0)})}}})},
+        {"a split inside a lane", nestedChain(2)},
+        {"three levels", nestedChain(3)},
+    };
+    Frame original = ChainEngine::fromBgr8(rampBase(640, 480));
+    for (const auto &[name, chain] : cases)
+    {
+        Frame boxed = renderChain(chain, true), whole = renderChain(chain, false);
+        EXPECT_LE(cv::norm(boxed.pixels, whole.pixels, cv::NORM_INF), 1e-6) << name;
+        if (name != "a split inside a lane" && name != "three levels") // those use rampBase's default size above
+            EXPECT_GT(cv::norm(whole.pixels, original.pixels, cv::NORM_INF), 0.02) << name << ": the chain did nothing";
+    }
+}
+
+TEST(NestedLanes, ALaneThatReachesNothingIsSkipped)
+{
+    // The inner lane's mask is the right edge; its parent is an ellipse on
+    // the left: together they reach nothing.
+    json inner = hardLane("nowhere", "radial", {{"cx", 0.95}, {"cy", 0.5}, {"rx", 0.04}, {"ry", 0.04}, {"softness", 0.0}},
+                          json::array({tool("z1", "blur", {{"radius", 0.02}})}));
+    json outer = smallEllipse("outer2", json::array({{{"id", "zs"}, {"tool", "split"}, {"lanes", json::array({inner})}}}), 0.0);
+    json chain = json::array({{{"id", "zo"}, {"tool", "split"}, {"lanes", json::array({outer})}}});
+    RenderPlan plan = compile(chain);
+    Frame f = ChainEngine::fromBgr8(rampBase(640, 480));
+    f.resetAffine();
+    RenderPlan::RenderOptions o;
+    o.timings = std::make_shared<RenderTimings>();
+    plan.render(f, 0, nullptr, o);
+    int blurs = 0;
+    for (const auto &s : o.timings->stages)
+        blurs += s.name == "blur" ? 1 : 0;
+    EXPECT_EQ(blurs, 0) << "the lane's steps were rendered though it reaches nothing";
+    EXPECT_EQ(cv::norm(f.pixels, ChainEngine::fromBgr8(rampBase(640, 480)).pixels, cv::NORM_INF), 0.0);
+}
+
+TEST(NestedLanes, MovingAParentsMaskRedoesTheLanesInsideIt)
+{
+    // The kept picture of a lane with a split inside belongs to its mask:
+    // after the parent's mask moves, the session renders what a fresh one
+    // renders.
+    auto chain = [](double cx)
+    {
+        json inner = hardLane("mv_in", "linear", {{"x0", 0.0}, {"y0", 0.5}, {"x1", 1.0}, {"y1", 0.5}},
+                              json::array({tool("m1", "exposure", {{"ev", 1.0}})}));
+        json outer = hardLane("mv_out", "radial", {{"cx", cx}, {"cy", 0.5}, {"rx", 0.15}, {"ry", 0.3}, {"softness", 0.0}},
+                              json::array({{{"id", "mv_s"}, {"tool", "split"}, {"lanes", json::array({inner})}}}));
+        return compile(json::array({{{"id", "mv_o"}, {"tool", "split"}, {"lanes", json::array({outer})}}}));
+    };
+    PreviewSession session("/x/move.jpg", rampBase(800, 600), Size{800, 600}, 256ull * 1024 * 1024);
+    PreviewSession fresh("/x/move2.jpg", rampBase(800, 600), Size{800, 600}, 256ull * 1024 * 1024);
+    PreviewResult a, b, expect;
+    std::string error;
+    ASSERT_TRUE(session.render(chain(0.25), 800, 100, a, error)) << error;
+    ASSERT_TRUE(session.render(chain(0.70), 800, 100, b, error)) << error;
+    ASSERT_TRUE(fresh.render(chain(0.70), 800, 100, expect, error)) << error;
+    EXPECT_LE(maxDiff(decode(b), decode(expect)), 2.0);
+    EXPECT_GT(maxDiff(decode(b), decode(a)), 20.0) << "the move must show";
 }
