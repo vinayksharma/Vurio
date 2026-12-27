@@ -273,7 +273,13 @@
       "9": "display_height: int32",
       "10": "base_to_canvas: list of double",
       "11": "pending_lane_ids: list of string",
-      "12": "shared: SharedFrame"
+      "12": "shared: SharedFrame",
+      "13": "stages: list of PreviewStage"
+    },
+    "PreviewStage": {
+      "1": "name: string",
+      "2": "ms: float",
+      "3": "depth: int32"
     },
     "SharedFrame": {
       "1": "name: string",

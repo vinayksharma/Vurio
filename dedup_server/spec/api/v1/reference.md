@@ -507,6 +507,17 @@ A rendered frame.
 | 10 | `base_to_canvas` | list of `double` | Maps a position in the unedited picture (0..1 on each axis) to frame pixels, for drawing mask handles over the frame: 9 values, a 3x3 matrix row by row. An older server may send the 6 values of a 2x3 matrix. |
 | 11 | `pending_lane_ids` | list of `string` | Branches whose detected mask is still being computed. They were rendered as if absent; a MediaReadyEvent "mask" follows. |
 | 12 | `shared` | [SharedFrame](#sharedframe) | PIPE-OPT-1: set in place of `jpeg` when the request accepted it. |
+| 13 | `stages` | list of [PreviewStage](#previewstage) | PIPE-OPT-1: where `render_ms` went, in the order the stages ran. |
+
+### PreviewStage
+
+One timed stage of a preview render.
+
+| # | Field | Type | Meaning |
+|---|---|---|---|
+| 1 | `name` | `string` | "base", "resume@<from>/<nodes>", a tool's id, "split", "colour run x<n>", "store", "fit", "pack" or "encode"; inside a split "fork", "lane steps", "lane mask", "lane box", "lane merge". |
+| 2 | `ms` | `float` | Milliseconds. |
+| 3 | `depth` | `int32` | 0 for a stage of the render itself; 1 and deeper for the parts of a split, which are already counted in the split's own stage. |
 
 ### SharedFrame
 

@@ -229,8 +229,13 @@ One row per container; the agent keeps it current (rule 3).
   flicker between ticks.
 
   1. **Measure.** *Built: `RenderTimings` on every preview result
-     (`PreviewResult.timings`) and the `PipelineBench` report. Not done:
-     the export path, sending the stages to the app, logging them.*
+     (`PreviewResult.timings`) and the `PipelineBench` report. Built
+     2026-12-27 (#105): an export times decode, each node, fit, denoise,
+     upscale, metadata, encode and write (`ExportResult.timings`) and
+     logs them in one line; a preview logs its stages at debug level;
+     the stages travel to the app in `PreviewFrame.stages`
+     (`PreviewRenderer.lastStages`). Not done: the app shows them
+     nowhere; no baseline table of exports.*
      Per-stage timers in the preview and export paths
      (base load and scale, cache lookup, each node, each lane's steps,
      mask and merge, fit, encode), returned with a preview and logged;
@@ -290,10 +295,22 @@ One row per container; the agent keeps it current (rule 3).
      remote client. Open: a frame is copied twice on the server (float
      to 8-bit, then into the shared object); converting straight into
      the mapping would save about 1 ms at 2560.
-  5. **A lighter cache.** Each saved step is a full float picture (about
+  5. **A lighter cache.** *Built 2026-12-27 (#105): the last node's
+     picture is kept without a copy and a fully cached chain is read
+     without one (0.8 ms less a tick at 2560). Tried and dropped: half
+     floats for node outputs. Converting costs more than copying (store
+     0.8 ms became 1.9 ms, resume 0.8 ms became 1.6 ms), so they would
+     only buy memory, which is not what limits a tick. Not done: saving
+     every few steps.* Each saved step is a full float picture (about
      50 MB at preview size), copied in and out. Half-float storage, or
      saving every few steps, cuts memory traffic.
-  6. **Render only what is seen.** While dragging, render smaller and
+  6. **Render only what is seen.** *Built 2026-12-27 (#105), not yet
+     seen in the app: while a control is dragged the app asks for a
+     frame on the ladder 640, 960, 1280, 1920, 2560, starting at 1280;
+     it steps down when round trips average over 40 ms and up when under
+     14 ms, after four frames at a size (`PreviewSizer`). At rest it
+     asks for 2560 as before. Not done: rendering only the visible
+     region when zoomed in.* While dragging, render smaller and
      refine on release, with the size adapted from the measured tick
      time; when zoomed in, render the visible region.
   7. **GPU.** Per-pixel tools and blurs on Metal, with an equivalent

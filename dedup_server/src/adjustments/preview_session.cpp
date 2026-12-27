@@ -203,7 +203,11 @@ namespace MediaDedup::Adjustments
         {
             if (const Frame *hit = get(nodes[i - 1].prefix_hash + wk))
             {
-                frame.pixels = hit->pixels.clone();
+                // PIPE-OPT-1, step 5: when every node is already rendered
+                // nothing writes to this picture again (it is only fitted
+                // and packed), so it is read where it lies; otherwise the
+                // nodes still to run change it in place and need a copy.
+                frame.pixels = i == nodes.size() ? hit->pixels : hit->pixels.clone();
                 frame.base_to_canvas = hit->base_to_canvas;
                 start = i;
                 last_cache_hits_ = static_cast<int>(i);
@@ -283,7 +287,10 @@ namespace MediaDedup::Adjustments
                         if (!opts.pending_lanes->empty())
                             return;
                         const auto t = std::chrono::steady_clock::now();
-                        put(nodes[index].prefix_hash + wk, after);
+                        // PIPE-OPT-1, step 5: the last node's picture is not
+                        // written to again (fitting makes a new one, packing
+                        // only reads), so the cache keeps it without a copy.
+                        put(nodes[index].prefix_hash + wk, after, /*share=*/index + 1 == nodes.size());
                         store_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
                     }, opts);
         out.pending_lanes = *opts.pending_lanes;
@@ -310,6 +317,11 @@ namespace MediaDedup::Adjustments
             out.jpeg = ChainEngine::encodeJpeg(frame, quality);
         }
         out.timings = *timings;
+        // PIPE-OPT-1, step 1: every preview's stages, for whoever turns
+        // debug logging on.
+        if (log().debug())
+            log().debug("preview of %s at %d took %d ms: %s", file_path_, max_side,
+                        static_cast<int>(std::lround(timings->total())), timings->summary());
         if (out.jpeg.empty() && out.bgrx8.empty())
         {
             error = "preview frame could not be encoded";

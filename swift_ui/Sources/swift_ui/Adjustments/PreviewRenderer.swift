@@ -49,6 +49,49 @@ struct LatestWinsQueue<Request: Equatable> {
     }
 }
 
+/// PIPE-OPT-1, step 6: how large a frame to ask for while a control is
+/// dragged, from how long frames have been taking. A drag feels live at
+/// about 30 frames a second, so the size steps down a rung when round
+/// trips run long and up again when there is time to spare. The frame
+/// asked for once the control rests is always the full size.
+struct PreviewSizer: Equatable {
+    /// Long sides a dragged frame may have, small to large.
+    static let ladder = [640, 960, 1280, 1920, 2560]
+    /// Step down above this round trip; up below the other. The gap keeps
+    /// the size from flapping: a rung up costs about 2.2 times the pixels.
+    static let slowMs = 40.0
+    static let fastMs = 14.0
+    /// Round trips at the current size before the size may change.
+    static let settle = 4
+
+    private(set) var dragSide = 1280
+    private var average = 0.0
+    private var samples = 0
+
+    /// A frame of `side` came back after `ms`. Only frames at the current
+    /// drag size count: the full-size frame at rest says nothing about it.
+    mutating func observe(side: Int, ms: Double) {
+        guard side == dragSide, ms > 0 else { return }
+        samples += 1
+        // The first frame at a size is often a cold one (nothing cached at
+        // that size yet) and is not counted; the second starts the average.
+        if samples == 1 { return }
+        average = samples == 2 ? ms : average * 0.6 + ms * 0.4
+        guard samples >= Self.settle, let rung = Self.ladder.firstIndex(of: dragSide) else { return }
+        if average > Self.slowMs, rung > 0 {
+            move(to: Self.ladder[rung - 1])
+        } else if average < Self.fastMs, rung < Self.ladder.count - 1 {
+            move(to: Self.ladder[rung + 1])
+        }
+    }
+
+    private mutating func move(to side: Int) {
+        dragSide = side
+        average = 0
+        samples = 0
+    }
+}
+
 /// A rendered frame as the viewer draws it.
 struct PreviewFrame {
     let image: NSImage
@@ -120,8 +163,13 @@ struct PreviewFrame {
 final class PreviewRenderer: ObservableObject {
     /// Frame sizes (longest side) the viewer asks for while a control is
     /// dragged and once it rests (docs §5.4).
-    static let dragMaxSide = 1280
     static let restMaxSide = 2560
+    /// The size to ask for while a control is dragged: adapted to how
+    /// long frames take on this machine and this chain (PIPE-OPT-1).
+    var dragMaxSide: Int { sizer.dragSide }
+    private var sizer = PreviewSizer()
+    /// The stages of the last frame's render, as the server timed them.
+    private(set) var lastStages: [Vurio_Dedup_PreviewStage] = []
 
     @Published private(set) var frame: PreviewFrame?
     @Published private(set) var isRendering = false
@@ -200,6 +248,7 @@ final class PreviewRenderer: ObservableObject {
         let mySeq = seq
         isRendering = true
         let wantShared = !sharedFramesBroken && VurioGrpcClient.shared.isServerLocal
+        let sentAt = DispatchTime.now().uptimeNanoseconds
         task = Task { [weak self] in
             var decoded: PreviewFrame?
             var failure: String?
@@ -242,6 +291,8 @@ final class PreviewRenderer: ObservableObject {
                         baseSize: CGSize(width: Int(response.baseWidth), height: Int(response.baseHeight)),
                         truncateAtNodeID: r.truncateAtNodeID, before: r.before, renderMs: Int(response.renderMs),
                         baseToCanvas: response.baseToCanvas, pendingLaneIDs: response.pendingLaneIds)
+                    let stages = response.stages
+                    await MainActor.run { self?.lastStages = stages }
                 } else {
                     failure = "The preview frame could not be decoded"
                 }
@@ -251,6 +302,10 @@ final class PreviewRenderer: ObservableObject {
                 }
             }
             guard let self, !Task.isCancelled else { return }
+            if decoded != nil {
+                // The whole round trip, as the user feels it.
+                self.sizer.observe(side: r.maxSide, ms: Double(DispatchTime.now().uptimeNanoseconds - sentAt) / 1e6)
+            }
             if let decoded, mySeq == self.seq || self.queue.pending == nil {
                 self.frame = decoded
                 self.lastDocumentJSON = r.documentJSON

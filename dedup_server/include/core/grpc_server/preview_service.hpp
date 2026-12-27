@@ -72,6 +72,12 @@ public:
                 reply->add_base_to_canvas(r.base_to_canvas(i, j));
         for (const auto& lane : r.pending_lanes)
             reply->add_pending_lane_ids(lane);
+        for (const auto& stage : r.timings.stages) {
+            auto* s = reply->add_stages();
+            s->set_name(stage.name);
+            s->set_ms(static_cast<float>(stage.ms));
+            s->set_depth(stage.depth);
+        }
         return grpc::Status::OK;
     }
 
