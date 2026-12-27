@@ -50,6 +50,11 @@ extension ChainDrivers {
         (((extras[key] as? [String: Any])?[target]) as? [String: Any])?["param"] is String
     }
 
+    /// The knob the target follows; nil when it follows none.
+    static func knob(in extras: [String: Any], target: String) -> RecipeKnob? {
+        RecipeKnob(driver: (extras[key] as? [String: Any])?[target])
+    }
+
     /// The knobs the drivers in `extras` follow, targets in name order.
     static func knobs(in extras: [String: Any]) -> [RecipeKnob] {
         guard let drivers = extras[key] as? [String: Any] else { return [] }
@@ -58,6 +63,25 @@ extension ChainDrivers {
 }
 
 extension ChainDocument {
+    /// The knobs a condition on the step or branch `id` reads as
+    /// `params.<id>`: those of the applied recipe its trunk step belongs
+    /// to (the trunk steps sharing its group; the steps in no group are
+    /// one scope), each where it stands. The server uses the same rule.
+    func knobValues(forItem id: String) -> [String: Double] {
+        func holds(_ node: ChainNode) -> Bool {
+            if node.id == id { return true }
+            for lane in node.lanes ?? [] {
+                if lane.id == id { return true }
+                if lane.steps.contains(where: holds) { return true }
+            }
+            return false
+        }
+        guard let trunk = nodes.first(where: holds) else { return [:] }
+        let group = trunk.groupID
+        let scope = nodes.filter { $0.groupID == group }.map(\.id)
+        return Dictionary(knobs(ofNodes: scope).map { ($0.id, $0.value) }, uniquingKeysWith: { first, _ in first })
+    }
+
     /// The knobs of the steps `ids` (an applied recipe's), each once, in
     /// the order the steps first use them.
     func knobs(ofNodes ids: [String]) -> [RecipeKnob] {

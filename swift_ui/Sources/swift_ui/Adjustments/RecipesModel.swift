@@ -40,6 +40,12 @@ struct RecipeImportOutcome: Identifiable {
     let name: String
     let outcome: String
     let message: String
+    /// SPEC-3: what the recipe needs that this server does not have, as
+    /// the file lists it. Not empty: it was made with a newer Vurio.
+    var lacking: [String] = []
+
+    var refused: Bool { outcome == "error" }
+    var needsNewer: Bool { refused && !lacking.isEmpty }
 }
 
 struct RecipeImportSummary {
@@ -48,6 +54,14 @@ struct RecipeImportSummary {
     var skipped = 0
     var outcomes: [RecipeImportOutcome] = []
     var error: String?
+    /// The file's name, for the result's heading.
+    var fileName = ""
+    /// Set when the file was written for a later specification than the
+    /// server reads: (file's minor, server's minor).
+    var newerSpecification: (file: Int, server: Int)?
+
+    var needingNewer: Int { outcomes.filter(\.needsNewer).count }
+    var refused: Int { outcomes.filter(\.refused).count }
 }
 
 @MainActor
@@ -185,13 +199,32 @@ final class RecipesModel: ObservableObject {
             summary.imported = Int(result.imported)
             summary.replaced = Int(result.replaced)
             summary.skipped = Int(result.skipped)
-            summary.outcomes = result.outcomes.map { RecipeImportOutcome(name: $0.name, outcome: $0.outcome, message: $0.message) }
+            // SPEC-3: which of the refused ones need a newer Vurio.
+            let server = await serverFeatures()
+            let needs = server.map { RecipeRequirements.needs(ofFile: text, features: $0.features) }
+            summary.outcomes = result.outcomes.map {
+                RecipeImportOutcome(name: $0.name, outcome: $0.outcome, message: $0.message,
+                                    lacking: needs?.missing[$0.name] ?? [])
+            }
+            if let server, let minor = needs?.minor, minor > server.minor {
+                summary.newerSpecification = (minor, server.minor)
+            }
             if !result.success { summary.error = result.errorMessage }
             await reload()
         } catch {
             summary.error = Self.message(error)
         }
         return summary
+    }
+
+    /// SPEC-3: what the server's pipeline reader has. Asked once.
+    private var features: (features: [String], minor: Int)?
+    private func serverFeatures() async -> (features: [String], minor: Int)? {
+        if let features { return features }
+        guard let client = VurioGrpcClient.shared.adjustments,
+              let reply = try? await client.describeTools(Vurio_Dedup_Empty()), !reply.features.isEmpty else { return nil }
+        features = (reply.features, Int(reply.pipelineMinor))
+        return features
     }
 
     /// Validate a chain (pasted text) before it is committed.
@@ -217,18 +250,21 @@ final class RecipesModel: ObservableObject {
 
     /// SPEC-1e: check a condition and answer it for a photo. An empty
     /// expression only lists what a condition can read.
-    func checkCondition(_ expression: String, filePath: String?) async -> ConditionCheck {
+    /// `parameters` (CAP-1b): the knobs of the recipe the condition's step
+    /// belongs to, read as `params.<id>`; they are listed with the rest.
+    func checkCondition(_ expression: String, filePath: String?, parameters: [String: Double] = [:]) async -> ConditionCheck {
         guard let client = VurioGrpcClient.shared.recipes else { return ConditionCheck(error: "Not connected") }
         do {
             let r = try await client.checkCondition(Vurio_Dedup_CheckConditionRequest.with {
                 $0.expression = expression
                 if let filePath { $0.filePath = filePath }
+                $0.parameters = parameters
             })
             return ConditionCheck(ok: r.ok, error: r.errorMessage, answer: r.answered ? r.answer : nil,
                                   fields: r.fields.map {
                                       ConditionField(path: $0.path, kind: $0.kind, optional: $0.optional,
                                                      hasValue: $0.hasValue_p, valueText: $0.valueText)
-                                  })
+                                  } + ConditionField.knobs(parameters))
         } catch {
             return ConditionCheck(error: Self.message(error))
         }
@@ -264,7 +300,9 @@ final class RecipesModel: ObservableObject {
 
     /// CAP-1b: the chain with the knobs of one applied recipe moved to
     /// `values` and everything that follows them written. Nothing is saved.
-    func setChainParameters(chainJSON: String, groupID: String, values: [String: Double]) async
+    /// `filePath`: the photograph, so a condition that reads a knob and
+    /// the photograph is answered again too.
+    func setChainParameters(chainJSON: String, groupID: String, values: [String: Double], filePath: String? = nil) async
         -> (chain: ChainDocument?, error: String) {
         guard let client = VurioGrpcClient.shared.recipes else { return (nil, "Not connected") }
         do {
@@ -272,6 +310,7 @@ final class RecipesModel: ObservableObject {
                 $0.chainJson = chainJSON
                 $0.groupID = groupID
                 $0.values = values
+                if let filePath { $0.filePath = filePath }
             })
             guard r.ok else { return (nil, r.errorMessage) }
             guard let chain = ChainDocument.parseChainText(r.chainJson) else { return (nil, "The server returned no chain") }
@@ -346,10 +385,13 @@ final class RecipesModel: ObservableObject {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else {
                 var s = RecipeImportSummary()
                 s.error = "Could not read \(url.lastPathComponent)"
+                s.fileName = url.lastPathComponent
                 summaries.append(s)
                 continue
             }
-            summaries.append(await importText(text, policy: policy))
+            var summary = await importText(text, policy: policy)
+            summary.fileName = url.lastPathComponent
+            summaries.append(summary)
         }
         return summaries
     }

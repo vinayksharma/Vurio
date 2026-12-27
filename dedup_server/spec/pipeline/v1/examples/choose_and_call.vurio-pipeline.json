@@ -1,0 +1,74 @@
+{
+  "format": "vurio-pipeline",
+  "version": 1,
+  "environment": "vurio.pipeline.v1",
+  "minor": 0,
+  "pipelines": [
+    {
+      "name": "Soft base",
+      "description": "A little contrast, and grain once the knob is past the middle. Made to be run by other recipes.",
+      "requires": [
+        "spec.parameters", "spec.parameters.conditions", "tool.bright_contrast@1", "tool.grain@1"
+      ],
+      "parameters": [
+        {"id": "strength", "label": "Strength", "min": 0, "max": 1, "default": 0.5}
+      ],
+      "nodes": [
+        {"id": "contrast", "tool": "bright_contrast", "params": {"version": 1, "brightness": 0.0, "contrast": 0.15},
+         "drivers": {"contrast": {"param": "strength", "points": [[0, 0], [1, 0.3]]}}},
+        {"id": "grain", "tool": "grain", "params": {"version": 1, "amount": 0.15},
+         "when": "params.strength > 0.6"}
+      ],
+      "edges": [
+        {"from": "in", "to": "contrast"},
+        {"from": "contrast", "to": "grain"},
+        {"from": "grain", "to": "out"}
+      ]
+    },
+    {
+      "name": "Finish by light",
+      "description": "Runs Soft base, then does one of three things: lifts a dark scene, holds back a bright one, or adds a little colour to the rest.",
+      "requires": [
+        "blend.normal", "field.scene.brightness", "spec.choose", "spec.parameters",
+        "spec.parameters.conditions", "tool.exposure@1", "tool.recipe@1", "tool.saturation@1",
+        "tool.vignette@1"
+      ],
+      "parameters": [
+        {"id": "look", "label": "Look", "min": 0, "max": 1, "default": 0.5,
+         "description": "How much colour an ordinary scene gets; past the middle a vignette is added."}
+      ],
+      "nodes": [
+        {"id": "base", "tool": "recipe", "params": {"version": 1, "name": "Soft base", "values": {"strength": 0.8}}},
+
+        {"id": "lift", "tool": "exposure", "params": {"version": 1, "ev": 0.4}},
+        {"id": "dark", "name": "Dark scene", "merge": {"blend": "normal", "strength": 1.0},
+         "when": "scene.brightness < 0.25", "choose": "first"},
+
+        {"id": "hold", "tool": "exposure", "params": {"version": 1, "ev": -0.25}},
+        {"id": "bright", "name": "Bright scene", "merge": {"blend": "normal", "strength": 1.0},
+         "when": "scene.brightness > 0.75", "choose": "first"},
+
+        {"id": "colour", "tool": "saturation", "params": {"version": 1, "amount": 0.1},
+         "drivers": {"amount": {"param": "look", "points": [[0, 0], [1, 0.2]]}}},
+        {"id": "rest", "name": "Otherwise", "merge": {"blend": "normal", "strength": 1.0}, "choose": "first"},
+
+        {"id": "vignette", "tool": "vignette", "params": {"version": 1, "amount": 0.25},
+         "when": "params.look > 0.5"}
+      ],
+      "edges": [
+        {"from": "in", "to": "base"},
+        {"from": "base", "to": "lift"},
+        {"from": "lift", "to": "dark", "port": "layer"},
+        {"from": "base", "to": "dark"},
+        {"from": "base", "to": "hold"},
+        {"from": "hold", "to": "bright", "port": "layer"},
+        {"from": "dark", "to": "bright"},
+        {"from": "base", "to": "colour"},
+        {"from": "colour", "to": "rest", "port": "layer"},
+        {"from": "bright", "to": "rest"},
+        {"from": "rest", "to": "vignette"},
+        {"from": "vignette", "to": "out"}
+      ]
+    }
+  ]
+}

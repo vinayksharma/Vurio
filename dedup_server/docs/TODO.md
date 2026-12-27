@@ -202,7 +202,7 @@ goes on when a parked row is checked on the screen and merged.
 | 8 | `processing-pipe-optimization` | merged | #105 | Merged 2026-12-27. Checked in the trial app on a RAW file: the picture follows a slow drag of the exposure slider and is sharp at rest. Not seen: the drag size stepping along its ladder (nothing in the app shows it), and an export's timing line (unit test only). Not done: visible-region rendering, showing the stages in the app. |
 | 8a | `pipe-compile` | merged | #109 | Merged 2026-12-27 by the owner's interactive session. §11 steps 1 to 8 built; 954 unit tests pass. Measured against §12: first of six colour steps dragged 4.6 ms a tick at 2560 (was 7.4), no benchmark chain more than 10 % slower, export and preview within one level, packaged recipes within 3.6 levels of the old engine on 119 photographs. Checked on the trial catalogue: each packaged recipe on ten photographs and five RAW files (server renders, contact sheets), then in the trial app on a RAW file: a three-lane split, each of the four recipes clicked on, a recipe knob dragged, an export with ⇧⌘E written to the trial's export folder. One fault found there and fixed: an export with lanes and a size limit failed. Not done: formulas for the spatial tools in `rendering.md`. |
 | 9 | `auto-tune` | merged | #111 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 967 unit tests pass, the app builds. App check in the trial app, all six steps of #111, on copies of the photographs it names: the lawn, Auto twice, the dark-room DNG, Auto after each of two recipes, a strip selection with two unopened RAF files, a black frame. Seen and left: Auto's messages are behind the viewer (the status bar); an Adobe RGB JPEG changes colour as soon as any chain renders it (noted under CATCHUP-6); VU kept three JPEGs under the import day after the viewer showed their capture days. The question about Auto and a look stays under "Needs the owner". Rows that waited for none of this are unchanged. |
-| 10 | `cap-language` | parked | #112 | Parked 2026-12-27, waiting for the owner's screen (as rows 2, 4 and 9): only the app check is left. Built: a condition reads a recipe parameter (`params.<id>`), choose-one branches (`"choose": "first"`), a recipe runs another by name (the tool `recipe`), and in the app the knob mark on a slider, the knobs in the condition editor and the import result that says which recipes need a newer Vurio. Tried on a trial server with ten copied photographs: all as expected. Not seen on the screen: every app part. Not built: an app control for choose-one or for adding a call. |
+| 10 | `cap-language` | merged | #112 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 973 unit tests pass, the app builds. App check in the trial app on copies of real photographs: the example file and a file needing a later Vurio imported together (the result names each file, the refused one marked "newer" with its reason in full); "Finish by light" applied, its steps shown (the called recipe's two steps, one branch of three chosen, the vignette off at 0.5); the Look knob dragged to 0.9 and back to 0.2 (the vignette on and off, the saturation following); the dial mark on the saturation slider names the knob and offers "Stop following"; the condition editor shows `params.look > 0.5`, its answer, and lists `params.look` with its value. Not seen: the "Dark scene" branch (no dark photograph in the set), a file from a later minor version. Row 11 is free to start. |
 | 11 | `cap-conditions` | to do | | after 10 |
 | 12 | `local-tone` | parked | #113 | Parked 2026-12-27, waiting for the owner's screen (as rows 2, 4, 9 and 10): only the app check is left. Built: two chain tools, `local_tone` (Shadows & Highlights: shadows, highlights, whites, blacks) and `texture`, with formulas in the rendering specification, 4 unit tests and 4 render vectors (none changed). Tried on a trial server with 18 copied photographs, looked at before and after: no halos, texture does not ring. Not seen on the screen: the tools' sliders in the app (they are drawn from the descriptors like every tool). |
 | 13 | `lut-and-icc` | to do | | after 12 |
@@ -860,9 +860,15 @@ goes on when a parked row is checked on the screen and merged.
   server's `features`, environment and minor version. The six rules for
   changing the specification (additive minor versions, optional condition
   values, no change of output under one parameter version, v2 only for a
-  break, vectors never edited, the API lock) are written down. Not done:
-  the app shows the refusal as import's ordinary per-recipe message and
-  does not yet use `features`; `kMinor` stays 0 until the first release.*
+  break, vectors never edited, the API lock) are written down. In the app,
+  built 2026-12-27 and seen in the trial app the same day (two files
+  imported at once, one of them needing a tool and a feature this build
+  lacks): the import result names
+  each file, shows a refused recipe's reason in full, and marks the ones
+  refused for something the server's `features` lack as needing a newer
+  Vurio (read from the file's `requires`); a file written for a later
+  minor version says so. Not done: `kMinor` stays 0 until the first
+  release.*
 
 - **CAP-1 — more for a programmable recipe to decide on, branch through and
   do.**
@@ -918,17 +924,51 @@ goes on when a parked row is checked on the screen and merged.
       Every knob at each end changed the render on two of the owner's
       photographs (copies). The ranges and curves are a first guess, not
       tuned by eye.*
-    - *Not built for parameters: a condition that reads one
-      (`params.warmth > 0`), making or editing parameters in the app
-      (they come from a pipeline file), setting knobs in the recipe
-      browser before applying, and a mark on a step's slider that says it
-      follows a knob.*
+    - *A condition reads a parameter, built 2026-12-27 (spec §5d):
+      `"when": "params.grain > 0.5"`, alone or with the photograph's
+      values. Checked against the recipe's parameters on save and import;
+      answered on apply after the knobs are set, and again when a knob is
+      moved (`SetChainParameters`, which now takes the photograph).
+      Requirement name `spec.parameters.conditions`; 9 conformance cases
+      added.*
+    - *In the app, built 2026-12-27 and seen in the trial app the same
+      day on "Finish by light" from the example file (the vignette came
+      on with the Look knob past the middle and went off again below it,
+      the saturation followed the knob): a slider
+      whose value follows a knob carries a dial mark naming the knob,
+      with "Stop following"; the condition editor lists the recipe's
+      knobs as `params.<id>` and answers again when a knob moves.*
+    - *Not built for parameters: making or editing parameters in the app
+      (they come from a pipeline file), and setting knobs in the recipe
+      browser before applying.*
     - *Computed values: a parameter given as a CEL expression returning a
       number (deferred at SPEC-1 in favour of drivers; the driver editor
       cannot show an arbitrary expression).*
-    - *Recipes calling recipes: a node that runs another recipe by name.*
-    - *Choose-one branches: the first branch whose condition holds, beside
-      today's "every branch that holds".*
+    - *Recipes calling recipes, built 2026-12-27 (spec §5f): a step whose
+      tool is `recipe` names a recipe in the library and may set its
+      parameters. Applying the caller puts the called recipe's steps in
+      the call's place: its knobs end at the call, its geometry is left
+      out, the call's condition is carried by each step. A missing
+      recipe, a circle, more than 4 deep or an unknown parameter refuses
+      the apply. Requirement `tool.recipe@1`. Not built: a caller's knob
+      driving a called recipe's parameter, the called recipe's knobs
+      staying live on the photograph, anything in the app to add a call
+      or to show that a recipe runs another.*
+    - *Choose-one branches, built 2026-12-27 (spec §5e): a branch may
+      carry `"choose": "first"`; of the branches of one fork that carry
+      it only the first whose condition holds is applied, and one with
+      no condition is the "otherwise". Beside today's "every branch that
+      holds", which stays for branches without the key. Requirement
+      `spec.choose`. Not built: a control in the app to make a branch a
+      choosing one (it comes from a pipeline file).*
+    - *Tried 2026-12-27 on a trial server with ten of the owner's
+      exported photographs (copies; 8 JPEG, 2 RAW): the example
+      `choose_and_call.vurio-pipeline.json` imported, applied at two knob
+      positions and the knob moved afterwards. Every photograph got the
+      called recipe's steps, exactly one branch (the one its brightness
+      asks for) and the vignette only past the middle of the knob. No
+      photograph of the ten was dark enough for the "dark" branch; that
+      one is covered by the unit test only.*
   - *CAP-1c, masks: depth range, edges, hue/saturation/luminance combined
     in one source, a mask taken from another branch's result. LAYER-1 is
     the large version of this.*

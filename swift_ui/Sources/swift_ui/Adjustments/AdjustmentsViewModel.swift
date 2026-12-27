@@ -636,7 +636,8 @@ final class AdjustmentsViewModel: ObservableObject {
     }
 
     func unlink(nodeID: String, target: String, label: String) {
-        guard document.node(nodeID)?.driver(for: target) != nil else { return }
+        guard let node = document.node(nodeID),
+              node.driver(for: target) != nil || ChainDrivers.followsParameter(in: node.extras, target: target) else { return }
         document.update(nodeID) { $0.setDriver(nil, for: target) }
         chainChanged(label: "\(label) follows nothing")
     }
@@ -677,7 +678,8 @@ final class AdjustmentsViewModel: ObservableObject {
         guard let condition = isLane ? document.lane(id)?.lane.condition : document.node(id)?.condition else { return }
         let path = filePath
         Task {
-            let check = await RecipesModel.shared.checkCondition(condition, filePath: path)
+            let check = await RecipesModel.shared.checkCondition(condition, filePath: path,
+                                                                 parameters: document.knobValues(forItem: id))
             guard filePath == path, !isFullResPending else { return }
             let heldOff = check.answer == false
             document = currentDocument()
@@ -1268,7 +1270,8 @@ final class AdjustmentsViewModel: ObservableObject {
             knobPending = nil
             let path = filePath
             let result = await RecipesModel.shared.setChainParameters(
-                chainJSON: currentDocument().serialize(), groupID: next.groupID, values: [next.knobID: next.value])
+                chainJSON: currentDocument().serialize(), groupID: next.groupID, values: [next.knobID: next.value],
+                filePath: path)
             guard filePath == path else {
                 knobDrafts = [:]
                 knobPending = nil

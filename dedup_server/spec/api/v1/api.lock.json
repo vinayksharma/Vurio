@@ -101,14 +101,17 @@
       "1": "chain_json: string",
       "2": "group_id: string",
       "3": "values: map<string, double>",
-      "4": "whole_chain: bool"
+      "4": "whole_chain: bool",
+      "5": "file_path: string"
     },
     "SetChainParametersResponse": {
       "1": "ok: bool",
       "2": "error_message: string",
       "3": "chain_json: string",
       "4": "resolved: int32",
-      "5": "parameters: list of RecipeParameter"
+      "5": "parameters: list of RecipeParameter",
+      "6": "conditions_changed: int32",
+      "7": "condition_errors: list of string"
     },
     "SceneSignal": {
       "1": "id: string",
@@ -191,7 +194,8 @@
     },
     "CheckConditionRequest": {
       "1": "expression: string",
-      "2": "file_path: string"
+      "2": "file_path: string",
+      "3": "parameters: map<string, double>"
     },
     "ConditionField": {
       "1": "path: string",

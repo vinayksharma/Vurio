@@ -15,3 +15,9 @@ variables:
   - name: "content"
     type_name: "vurio.pipeline.v1.Content"
     description: "What is in the picture"
+  - name: "params"
+    type_name: "map"
+    params:
+      - type_name: "string"
+      - type_name: "double"
+    description: "The recipe's parameters by id, each at the value its knob stands at"

@@ -1020,8 +1020,10 @@ service RecipesService {
   rpc ResolveDrivers(ResolveDriversRequest) returns (ResolveDriversResponse);
   // CAP-1b: moves the knobs of one applied recipe. The values are written
   // into the drivers that follow those parameters and the values the
-  // drivers give are written into their steps; nothing else in the chain
-  // changes and nothing is saved. The answer also lists the recipe's
+  // drivers give are written into their steps; a step or branch of that
+  // recipe whose condition reads a parameter is switched on or off by the
+  // condition's new answer; nothing else in the chain changes and nothing
+  // is saved. The answer also lists the recipe's
   // parameters as they now stand; with no `values` it only lists them.
   rpc SetChainParameters(SetChainParametersRequest) returns (SetChainParametersResponse);
 }
@@ -1059,6 +1061,11 @@ message SetChainParametersRequest {
   // True: `group_id` is ignored and the whole chain is one recipe (a
   // recipe's own chain, before it is applied).
   bool whole_chain = 4;
+  // The photograph the chain is on. A condition of that recipe that
+  // reads a parameter (`params.<id>`) is answered again and its step
+  // switched on or off; with "" only the conditions that read nothing of
+  // the photograph are.
+  string file_path = 5;
 }
 
 // The chain with the knobs moved.
@@ -1074,6 +1081,10 @@ message SetChainParametersResponse {
   int32 resolved = 4;
   // The recipe's parameters as they now stand.
   repeated RecipeParameter parameters = 5;
+  // How many steps and branches a condition switched on or off.
+  int32 conditions_changed = 6;
+  // Conditions that had no answer; their steps are as they were.
+  repeated string condition_errors = 7;
 }
 
 // A measure of the scene or a camera value that a tool's value can follow.
@@ -1257,6 +1268,10 @@ message CheckConditionRequest {
   string expression = 1;
   // Answer it for this photograph; "" = check it without answering.
   string file_path = 2;
+  // The parameters of the recipe the condition belongs to, by id, each at
+  // the value its knob stands at: what `params.<id>` reads. A condition
+  // that reads one not listed here is refused.
+  map<string, double> parameters = 3;
 }
 
 // One value a condition can read.

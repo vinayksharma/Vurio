@@ -1,4 +1,5 @@
 #include "adjustments/recipe_store.hpp"
+#include "adjustments/recipe_calls.hpp"
 #include "adjustments/drivers.hpp"
 #include "adjustments/condition.hpp"
 #include "adjustments/conditions.hpp"
@@ -226,8 +227,10 @@ namespace MediaDedup::Adjustments
         // LOOK-5: what a recipe follows is part of what it is. A chain
         // without drivers hashes as it always did.
         // SPEC-1: so is when it acts. A chain without conditions likewise.
+        // CAP-1b: so is which recipes it runs. A chain without calls likewise.
         return static_cast<int64_t>(AdjustmentDocument::fnv1a32(AdjustmentDocument::canonicalOf(chain) +
-                                                                Drivers::canonical(chain) + Conditions::canonical(chain)));
+                                                                Drivers::canonical(chain) + Conditions::canonical(chain) +
+                                                                RecipeCalls::canonical(chain)));
     }
 
     nlohmann::json RecipeStore::prepared(const nlohmann::json &chain, bool include_geometry)
@@ -351,7 +354,8 @@ namespace MediaDedup::Adjustments
         }
         Validation v = validate(ready.dump());
         if (v.ok)
-            v.ok = Drivers::validateParameters(ready, v.error);
+            v.ok = Drivers::validateParameters(ready, v.error) && Conditions::validateParameters(ready, v.error) &&
+                       RecipeCalls::validate(ready, name, v.error);
         if (!v.ok)
         {
             r.outcome = Outcome::Invalid;
@@ -422,7 +426,8 @@ namespace MediaDedup::Adjustments
             nlohmann::json ready = prepared(chain, true);
             Validation v = validate(ready.dump());
             if (v.ok)
-                v.ok = Drivers::validateParameters(ready, v.error);
+                v.ok = Drivers::validateParameters(ready, v.error) && Conditions::validateParameters(ready, v.error) &&
+                       RecipeCalls::validate(ready, row.name, v.error);
             if (!v.ok)
             {
                 r.outcome = Outcome::Invalid;
@@ -506,6 +511,25 @@ namespace MediaDedup::Adjustments
             return result;
         }
         nlohmann::json incoming = prepared(recipe_chain, true); // fresh ids on every apply
+        // CAP-1b: a step that runs another recipe becomes that recipe's
+        // steps, here, so the photograph's chain holds plain steps.
+        if (RecipeCalls::hasAny(incoming))
+        {
+            std::vector<std::string> warnings;
+            const auto lookup = [&](const std::string &name, nlohmann::json &chain) {
+                auto row = RecipesOps::getByName(*d, name);
+                std::string ignored;
+                return row && parseChain(row->chain, chain, ignored);
+            };
+            if (!RecipeCalls::expand(incoming, recipe->name, lookup, Conditions::bindingsFor(file_path), error, &warnings))
+            {
+                result.outcome = AdjustmentStore::Outcome::Invalid;
+                result.error = error;
+                return result;
+            }
+            for (const auto &warning : warnings)
+                log().warning("Recipe '%s' on %s: %s", recipe->name, file_path, warning);
+        }
         // CAP-1b: where the caller wants the recipe's knobs. The drivers
         // that follow them are resolved with the others, below.
         if (!parameters.empty() &&
@@ -806,7 +830,8 @@ namespace MediaDedup::Adjustments
             nlohmann::json ready = prepared(entry.chain, true);
             Validation v = validate(ready.dump());
             if (v.ok)
-                v.ok = Drivers::validateParameters(ready, v.error);
+                v.ok = Drivers::validateParameters(ready, v.error) && Conditions::validateParameters(ready, v.error) &&
+                       RecipeCalls::validate(ready, o.name, v.error);
             if (!v.ok)
             {
                 o.outcome = "error";

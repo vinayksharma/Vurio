@@ -42,7 +42,8 @@ namespace MediaDedup::Adjustments
     {
         std::unique_ptr<cel::Compiler> compiler;
         std::unique_ptr<cel::Runtime> runtime;
-        // Declared variable name → the message type bound to it.
+        // Declared variable name → the message type bound to it; null for
+        // a map from text to number (CAP-1b: `params`).
         std::vector<std::pair<std::string, const google::protobuf::Descriptor *>> variables;
         std::string load_error;
 
@@ -64,6 +65,18 @@ namespace MediaDedup::Adjustments
             const auto pool = generatedPool();
             for (const auto &variable : config->GetVariableConfigs())
             {
+                if (variable.type_info.name == "map")
+                {
+                    const auto &of = variable.type_info.params;
+                    if (of.size() != 2 || of[0].name != "string" || of[1].name != "double")
+                    {
+                        load_error = "pipeline environment: variable '" + variable.name +
+                                     "' is a map this build does not bind (only text to number)";
+                        return;
+                    }
+                    variables.emplace_back(variable.name, nullptr);
+                    continue;
+                }
                 const auto *descriptor = pool->FindMessageTypeByName(variable.type_info.name);
                 if (!descriptor)
                 {
@@ -162,6 +175,8 @@ namespace MediaDedup::Adjustments
         std::vector<Field> out;
         for (const auto &[name, descriptor] : impl_->variables)
         {
+            if (!descriptor)
+                continue; // a map: its keys are the recipe's, not the environment's
             for (int i = 0; i < descriptor->field_count(); ++i)
             {
                 const FieldDescriptor *field = descriptor->field(i);
@@ -220,6 +235,35 @@ namespace MediaDedup::Adjustments
         }
         for (const auto &[name, descriptor] : impl_->variables)
         {
+            if (!descriptor)
+            {
+                auto builder = cel::NewMapValueBuilder(&arena);
+                if (bindings.is_object() && bindings.contains(name))
+                {
+                    const auto &entries = bindings.at(name);
+                    if (!entries.is_object())
+                    {
+                        error = "'" + name + "' must be an object of numbers";
+                        return false;
+                    }
+                    for (const auto &[key, number] : entries.items())
+                    {
+                        if (!number.is_number())
+                        {
+                            error = "'" + name + "." + key + "' must be a number";
+                            return false;
+                        }
+                        const auto put = builder->Put(cel::StringValue::From(key, &arena), cel::DoubleValue(number.get<double>()));
+                        if (!put.ok())
+                        {
+                            error = "'" + name + "." + key + "': " + text(put);
+                            return false;
+                        }
+                    }
+                }
+                activation.InsertOrAssignValue(name, std::move(*builder).Build());
+                continue;
+            }
             auto *message = factory->GetPrototype(descriptor)->New(&arena);
             if (bindings.is_object() && bindings.contains(name))
             {

@@ -78,6 +78,13 @@ development library: contrast 0.35 to 0.91 (5th to 95th percentile,
 median 0.70), colourfulness 0.15 to 0.81 (median 0.40), shadows above
 zero on a third.
 
+Added by CAP-1b (2026-12-27): `params`, a map from a recipe parameter's
+id to the number its knob stands at (§5d). `params.warmth > 0` reads one;
+`has(params.tone)` or `'tone' in params` asks whether it is there. It is
+a CEL map (`map(string, double)`), not a message: the ids are the
+recipe's, so the environment cannot list them. What an id must be is
+checked against the recipe, not by CEL (§5d).
+
 `layers` and `group` (LAYER-1, LAYER-2) are not in v1: nothing computes
 them yet.
 
@@ -98,7 +105,7 @@ Rules every implementation follows:
 
 ### 4.2 Conformance cases
 
-`conformance.json` holds 42 cases (26 from SPEC-1, 16 added with CAP-1a) as `{name, when, bindings, expect}`,
+`conformance.json` holds 51 cases (26 from SPEC-1, 16 added with CAP-1a, 9 with CAP-1b for `params`) as `{name, when, bindings, expect}`,
 where `expect` is `true`, `false`, or `"rejected"`. The server's unit test
 `ConditionTest.EveryConformanceCaseGivesThePublishedAnswer` runs them. An
 implementation in another stack runs the same file.
@@ -259,6 +266,9 @@ handled honestly by a build from today.
 | `signal.<id>` | the scene signal a driven value follows |
 | `field.<path>` | the value a condition reads: `field.source.iso` |
 | `spec.parameters` | the pipeline has parameters that its values follow (§5d) |
+| `spec.parameters.conditions` | a condition reads a parameter, `params.<id>` (§5d) |
+| `spec.choose` | a fork chooses one of its branches (§5e) |
+| `tool.recipe@1` | a step runs another recipe (§5f). Named as a tool, so a build from before it refuses the recipe as it refuses any tool it lacks |
 
 A build has a tool or a mask source at every version up to its own.
 
@@ -390,9 +400,138 @@ at the next start, as for any change to a packaged recipe; an edited one
 is left alone. Photographs a recipe was applied to before keep their
 chain as it is, without knobs.
 
-Not built: a condition reading a parameter (`params.warmth > 0`), making
-or editing parameters in the app (they come from a pipeline file), and
-the knobs on the recipe browser before applying.
+**A condition that reads a knob** (2026-12-27). A step or a branch may
+act only where a knob stands somewhere: `"when": "params.grain > 0"`, or
+with the photograph, `"when": "params.clean >= 0.5 && source.iso >= 1600"`.
+
+- `params.<id>` is the knob's value, a number. The scope is the same as
+  for a driver: the knobs of the recipe the step belongs to.
+- A recipe is refused (import, save, update) when a condition reads
+  `params.<id>` and the recipe has no parameter of that id. The message
+  names the step and the parameter. `params['x']` and `'x' in params` are
+  not checked this way; a missing key read with `[]` fails while running
+  and counts as no (§4.1 rule 5).
+- *Apply*: the knobs are set first, then the conditions are answered, so
+  a condition sees the values the recipe is applied with.
+- *Moving a knob* (`SetChainParameters`): the conditions of that recipe
+  that read a parameter are answered again, on as well as off; the reply
+  says how many steps changed (`conditions_changed`). A condition that
+  reads no parameter is left as it stands, because the knob cannot have
+  changed its answer and the user may have switched its step by hand.
+  With `file_path` the photograph's values are bound too; without it a
+  condition that also reads the photograph is left alone.
+- A step switched by hand whose condition reads a knob goes back to the
+  condition's answer when a knob of its recipe is next moved.
+- `CheckCondition.parameters` gives the knobs to check and answer a
+  condition against; a `params.<id>` not among them is refused.
+- A recipe with such a condition requires `spec.parameters.conditions`,
+  so a build from before refuses it by name rather than failing on an
+  unknown variable.
+- Identity: the condition text is already in the recipe's hash.
+
+Not built: making or editing parameters in the app (they come from a
+pipeline file), and the knobs on the recipe browser before applying.
+
+## 5e. Choose-one branches (CAP-1b, implemented 2026-12-27)
+
+Without anything said, every branch of a fork whose condition holds is
+applied. A merge node (in a chain: a branch of a split) may carry
+`"choose": "first"`:
+
+```json
+{"id": "night", "merge": {"blend": "normal"}, "when": "scene.brightness < 0.25", "choose": "first"},
+{"id": "noisy", "merge": {"blend": "normal"}, "when": "scene.noise > 0.5",       "choose": "first"},
+{"id": "plain", "merge": {"blend": "normal"},                                     "choose": "first"}
+```
+
+- Among the merges of one fork that carry it, taken in merge order, only
+  the first whose condition holds is applied. The others are switched
+  off, as a `when` that answers no switches off.
+- One with no `when` always holds. Placed last it is the "otherwise";
+  placed earlier, nothing after it is ever chosen.
+- A merge of the same fork without the key is not part of the choice: it
+  goes by its own condition alone, as before.
+- A condition that fails while running does not hold (§4.1 rule 5).
+- The choice is made from the conditions, not from what is switched on:
+  a chosen branch the recipe has switched off stays off and still takes
+  the choice.
+- It is answered wherever `when` is: on apply, when a chain is carried to
+  another photograph, and when a knob is moved if any condition among
+  the choosing branches reads a parameter (then all of them are answered
+  again together).
+- `"first"` is the only value. On a tool node the key is refused.
+- The key is on each merge because the file has no node for the fork.
+- Identity: part of the recipe's hash. A recipe without the key hashes
+  as before.
+- A recipe that uses it requires `spec.choose`.
+
+Not built: the app shows such branches switched on and off as the
+answer falls, but has no control to make a branch a choosing one.
+
+## 5f. A recipe runs another recipe (CAP-1b, implemented 2026-12-27)
+
+A step may run another recipe by name. It is written as a tool node
+whose tool is `recipe`:
+
+```json
+{"id": "base", "tool": "recipe",
+ "params": {"version": 1, "name": "Soft base", "values": {"strength": 0.8}},
+ "when": "content.faces > 0"}
+```
+
+- `name` is the called recipe's name in the reader's library. `values`
+  (optional) puts the called recipe's parameters where the caller wants
+  them; one left out stands at its default.
+- The node may carry `enabled` and `when`. It cannot carry a blend, a
+  strength or driven values.
+- It may stand anywhere a tool node may, a branch included.
+
+**It is expanded when the calling recipe is applied.** A photograph's
+chain never holds a call; it holds the called recipe's steps in the
+call's place, under the calling recipe's group, so the application is
+one row in the app and one thing to remove. In order:
+
+1. The called recipe is looked up by name. Not found: the apply is
+   refused, "the recipe 'A' runs the recipe 'B', which is not in the
+   library". Nothing is applied in part.
+2. Its geometry steps (crop, rotate) are left out: a call adds a look,
+   not a crop.
+3. Its own calls are expanded first, by the same rules. A recipe that
+   reaches itself is refused. At most 4 recipes deep, at most 32 calls
+   in one application.
+4. Its parameters are set (`values`, else defaults) and the values that
+   follow them are written. A name in `values` the called recipe does
+   not have refuses the apply.
+5. **The called recipe's knobs end at the call.** The photograph shows
+   the calling recipe's knobs only. So the drivers that followed them
+   are removed (the values stay), and a condition that read one, or a
+   fork that chose by one, is answered now and removed: a no leaves the
+   step switched off.
+6. The call's `when` is carried by each step it became:
+   `(call's condition) && (step's condition)`, or the call's alone. For
+   a split, by each of its branches. So a conditional call is answered,
+   and answered again on another photograph, like any condition. A call
+   that is switched off puts its steps in switched off.
+7. The steps then go through the calling recipe's ordinary apply:
+   conditions, driven values, validation (a called recipe's steps inside
+   a branch must be allowed in a branch).
+
+**In a recipe** the call is kept as written. Save and import check its
+shape and that a recipe does not name itself; whether the named recipe
+exists is checked only on apply, because a file may arrive before the
+recipe it calls and a library changes. A call is by name: renaming or
+deleting the called recipe breaks the caller, with the message above.
+The call's name and values are part of the caller's hash; what the
+called recipe contains is not.
+
+`examples/choose_and_call.vurio-pipeline.json` holds two recipes: one
+runs the other, chooses one of three branches by the scene's
+brightness, and adds a vignette when its knob is past the middle.
+
+Not built: a caller's knob driving a called recipe's parameter; the
+called recipe's knobs staying live on the photograph; a way in the app
+to add a call (it comes from a pipeline file) or to see, in the recipe
+browser, that a recipe runs another.
 
 ## 6. Parts
 
@@ -430,6 +569,21 @@ the knobs on the recipe browser before applying.
   in the same history step. A branch that arrives from a file with both
   shows the strength mode and the condition field under it. "When" sits
   outside the branch's other controls, which are disabled while it is off.
+- **Knobs (CAP-1b, 2026-12-27, not run on the screen).** A slider whose
+  value follows a recipe knob shows a dial mark in place of the link
+  mark; its tooltip names the knob and its menu has "Stop following".
+  The condition field's list holds the knobs of the step's recipe as
+  `params.<id>` with their values, the check is made against them, and
+  the answer under the field is asked again when a knob moves. Moving a
+  knob sends the photograph, so a condition that reads a knob and the
+  photograph is answered too; the steps it switches come back in the
+  same reply as the values.
+- **Import result (SPEC-3, 2026-12-27, not run on the screen).** Each
+  file is named. A recipe that was not imported shows its reason in
+  full under its name. One whose `requires` holds something the
+  server's `features` lack is marked "newer" and counted in a line
+  "N recipes need a newer version of Vurio"; a file whose `minor` is
+  above the server's says which specification it was written for.
 - **Carried to another photo.** Pasting a chain or a tool, and the test
   strip, send the chain through `ResolveDrivers`, which now also answers
   its conditions for the photo it lands on (`Conditions::answer`): each
