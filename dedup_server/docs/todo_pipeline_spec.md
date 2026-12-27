@@ -569,6 +569,21 @@ browser, that a recipe runs another.
   in the same history step. A branch that arrives from a file with both
   shows the strength mode and the condition field under it. "When" sits
   outside the branch's other controls, which are disabled while it is off.
+- **Knobs (CAP-1b, 2026-12-27, not run on the screen).** A slider whose
+  value follows a recipe knob shows a dial mark in place of the link
+  mark; its tooltip names the knob and its menu has "Stop following".
+  The condition field's list holds the knobs of the step's recipe as
+  `params.<id>` with their values, the check is made against them, and
+  the answer under the field is asked again when a knob moves. Moving a
+  knob sends the photograph, so a condition that reads a knob and the
+  photograph is answered too; the steps it switches come back in the
+  same reply as the values.
+- **Import result (SPEC-3, 2026-12-27, not run on the screen).** Each
+  file is named. A recipe that was not imported shows its reason in
+  full under its name. One whose `requires` holds something the
+  server's `features` lack is marked "newer" and counted in a line
+  "N recipes need a newer version of Vurio"; a file whose `minor` is
+  above the server's says which specification it was written for.
 - **Carried to another photo.** Pasting a chain or a tool, and the test
   strip, send the chain through `ResolveDrivers`, which now also answers
   its conditions for the photo it lands on (`Conditions::answer`): each
