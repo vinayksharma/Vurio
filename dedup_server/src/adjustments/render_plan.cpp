@@ -317,6 +317,9 @@ namespace MediaDedup::Adjustments
         RenderTimings *timings = options.timings.get();
         const int inner = options.timing_depth + 1;
         RenderOptions lane_options = options;
+        // The size limit is the whole render's, applied once at its end: a
+        // lane keeps the size of the picture it is merged onto.
+        lane_options.fit_max_side = 0;
         lane_options.timing_depth = inner + 1;
         // Every lane starts from the fork, so a split inside any of them
         // is told apart by the lane steps before it, not by the lane.

@@ -821,6 +821,46 @@ TEST_F(ExportTest, AnExportIsThePreviewAtTheSameSize)
     EXPECT_LE(cv::norm(shown, exported, cv::NORM_INF), 1);
 }
 
+TEST_F(ExportTest, AChainWithLanesExportsAtNativeSizeAndUnderALimit)
+{
+    // Found in the trial: three lanes (two of colour steps, one of a
+    // spatial step) between two steps, exported.
+    const int w = 3000, h = 2000;
+    cv::Mat picture(h, w, CV_8UC3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            picture.at<cv::Vec3b>(y, x) = cv::Vec3b(static_cast<uchar>(255 * x / (w - 1)), static_cast<uchar>(255 * y / (h - 1)), 128);
+    const std::string source = (base_ / "lib" / "lanes.png").string();
+    ASSERT_TRUE(cv::imwrite(source, picture));
+    const char *json = R"({"format":"vurio-adjustments","version":2,"chain":[
+        {"id":"s0","tool":"exposure","version":1,"params":{"ev":0.2}},
+        {"id":"split1","tool":"split","version":1,"params":{},"lanes":[
+          {"id":"sky","name":"sky","mask":{"components":[{"source":"linear","params":{"x0":0.5,"y0":0.1,"x1":0.5,"y1":0.5}}],"feather":0.05},
+           "steps":[{"id":"l1a","tool":"exposure","version":1,"params":{"ev":-0.8}},{"id":"l1b","tool":"saturation","version":1,"params":{"amount":0.3}}],
+           "merge":{"blend":"normal","strength":1.0}},
+          {"id":"centre","name":"centre","mask":{"components":[{"source":"radial","params":{"cx":0.5,"cy":0.5,"rx":0.3,"ry":0.3}}],"feather":0.05},
+           "steps":[{"id":"l2a","tool":"bright_contrast","version":1,"params":{"brightness":0.03,"contrast":0.25}}],
+           "merge":{"blend":"normal","strength":1.0}},
+          {"id":"ground","name":"ground","mask":{"components":[{"source":"linear","params":{"x0":0.5,"y0":0.9,"x1":0.5,"y1":0.5}}],"feather":0.05},
+           "steps":[{"id":"l3a","tool":"clarity","version":1,"params":{"amount":0.4}}],
+           "merge":{"blend":"normal","strength":1.0}}]},
+        {"id":"s9","tool":"vignette","version":1,"params":{"amount":-0.3}}]})";
+    AdjustmentDocument doc;
+    std::string error;
+    ASSERT_TRUE(AdjustmentDocument::parse(json, doc, error)) << error;
+    RenderPlan plan;
+    ASSERT_TRUE(doc.compile(ToolRegistry::instance(), plan, error)) << error;
+    for (int limit : {0, 1280})
+    {
+        ExportRequest r = request("png");
+        r.file_path = source;
+        r.max_side = limit;
+        ExportResult out = Exporter::instance().run(r, plan);
+        ASSERT_EQ(out.outcome, ExportResult::Outcome::Ok) << "limit " << limit << ": " << out.error;
+        EXPECT_EQ(out.width, limit ? limit : w);
+    }
+}
+
 TEST_F(ExportTest, AnExportIsTimedStageByStage)
 {
     RenderPlan plan = monochromePlan();
