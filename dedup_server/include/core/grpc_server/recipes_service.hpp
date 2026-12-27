@@ -172,8 +172,9 @@ public:
         return grpc::Status::OK;
     }
 
-    grpc::Status ApplyRecipe(grpc::ServerContext*, const vurio::dedup::ApplyRecipeRequest* request,
+    grpc::Status ApplyRecipe(grpc::ServerContext* context, const vurio::dedup::ApplyRecipeRequest* request,
                              vurio::dedup::SetAdjustmentsResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context)); // AUDIT-1: the commit below is an edit
         using Mode = MediaDedup::Adjustments::RecipeStore::ApplyMode;
         using Outcome = MediaDedup::Adjustments::AdjustmentStore::Outcome;
         Mode mode = request->mode() == "append" ? Mode::Append : request->mode() == "insert" ? Mode::Insert : Mode::Replace;
@@ -232,8 +233,9 @@ public:
         return grpc::Status::OK;
     }
 
-    grpc::Status AutoEnhance(grpc::ServerContext*, const vurio::dedup::AdjustmentsFileRequest* request,
+    grpc::Status AutoEnhance(grpc::ServerContext* context, const vurio::dedup::AdjustmentsFileRequest* request,
                              vurio::dedup::SetAdjustmentsResponse* reply) override {
+        MediaDedup::Audit::ActorScope who(actorOf(context));
         return finishCommit(MediaDedup::Adjustments::AutoEnhance::apply(request->file_path()), reply);
     }
 

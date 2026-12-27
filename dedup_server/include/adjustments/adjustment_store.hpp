@@ -169,8 +169,10 @@ namespace MediaDedup::Adjustments
         int historyMaxEntries() const;
         int historyMaxSnapshots() const;
         // Shared tail of setDocument/stepHistory: persist `doc` for `file_path`.
+        // `how` goes to the audit trail (AUDIT-1) with the commit: what
+        // kind of change this was.
         CommitResult commitDocument(const std::string &file_path, AdjustmentDocument &doc, const RenderPlan &plan,
-                                    const ScannedFileRow &scanned, const DisplayDims &base);
+                                    const ScannedFileRow &scanned, const DisplayDims &base, nlohmann::json how);
         void dropEntry(const std::string &file_path, const DisplayDims &base_dims);
         void invalidateRenders(const std::string &file_path);
         void publish(const std::string &file_path, int revision, const DisplayDims &dims);

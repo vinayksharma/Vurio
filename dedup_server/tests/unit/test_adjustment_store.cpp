@@ -16,6 +16,7 @@
 #include "core/grpc_server/adjustments_service.hpp"
 #include "adjustments/sidecar_store.hpp"
 #include "core/media_ready_bus.hpp"
+#include "database/audit_ops.hpp"
 #include "database/adjustments_ops.hpp"
 #include "database/database_manager.hpp"
 #include "database/scanned_files_ops.hpp"
@@ -324,6 +325,80 @@ TEST_F(AdjustmentStoreTest, SnapshotsSaveRestoreRenameDeleteAndSurviveTheStack)
     ASSERT_EQ(doc.snapshots().size(), 2u);
     EXPECT_EQ(doc.snapshots()[0].name, "two");
     EXPECT_FALSE(doc.isEmpty()) << "snapshots alone keep the row";
+}
+
+// AUDIT-1: every commit of a photograph's chain leaves a row saying what
+// kind of change it was; a commit that stores nothing leaves none.
+TEST_F(AdjustmentStoreTest, EditsAreAudited)
+{
+    ASSERT_TRUE(AuditOps::ensureTable(*db_));
+    auto &store = AdjustmentStore::instance();
+    const int file_id = ScannedFilesOps::getByPath(*db_, asset_).value().id;
+
+    // Nothing edited, nothing stored: not an edit.
+    ASSERT_EQ(store.setDocument(asset_, kIdentity, "Nothing").outcome, AdjustmentStore::Outcome::Ok);
+    EXPECT_EQ(AuditOps::count(*db_), 0);
+    // Refused: not an edit either.
+    EXPECT_EQ(store.setDocument(asset_, "{not json", "Broken").outcome, AdjustmentStore::Outcome::Invalid);
+    EXPECT_EQ(AuditOps::count(*db_), 0);
+
+    MediaDedup::Core::AdjustmentsServiceImpl service;
+    vurio::dedup::SetAdjustmentsRequest set;
+    set.set_file_path(asset_);
+    set.set_document_json(kRotate90);
+    set.set_step_label("Rotate right");
+    vurio::dedup::SetAdjustmentsResponse set_reply;
+    {
+        Audit::ActorScope who("viewer"); // the handler opens its own: no context, no actor
+        ASSERT_TRUE(service.SetAdjustments(nullptr, &set, &set_reply).ok());
+    }
+    auto events = AuditOps::list(*db_);
+    ASSERT_EQ(events.size(), 1u);
+    EXPECT_EQ(events[0].event, "edit");
+    EXPECT_EQ(events[0].file_path, asset_);
+    EXPECT_EQ(events[0].file_id, file_id);
+    EXPECT_EQ(events[0].actor, "");
+    auto detail = nlohmann::json::parse(events[0].detail);
+    EXPECT_EQ(detail.value("step", ""), "Rotate right");
+    EXPECT_EQ(detail.value("revision", 0), set_reply.render_revision());
+    EXPECT_EQ(detail.value("nodes", 0), 1);
+
+    {
+        Audit::ActorScope who("viewer");
+        ASSERT_EQ(store.setDocument(asset_, kRotate180, "Rotate 180").outcome, AdjustmentStore::Outcome::Ok);
+        // Undo names the step the photograph is back at.
+        ASSERT_EQ(store.stepHistory(asset_, -1, false, 0).outcome, AdjustmentStore::Outcome::Ok);
+        // Out of range: nothing happened.
+        ASSERT_EQ(store.stepHistory(asset_, 99, true, 99).outcome, AdjustmentStore::Outcome::OutOfRange);
+        ASSERT_EQ(store.snapshotHistory(asset_, "save", " Quarter ", "").outcome, AdjustmentStore::Outcome::Ok);
+    }
+    events = AuditOps::list(*db_);
+    ASSERT_EQ(events.size(), 4u);
+    EXPECT_EQ(events[0].actor, "viewer");
+    detail = nlohmann::json::parse(events[0].detail);
+    EXPECT_EQ(detail.value("snapshot", ""), "save");
+    EXPECT_EQ(detail.value("name", ""), "Quarter");
+    detail = nlohmann::json::parse(events[1].detail);
+    EXPECT_EQ(detail.value("history", -1), 1);
+    EXPECT_EQ(detail.value("step", ""), "Rotate right");
+    EXPECT_EQ(nlohmann::json::parse(events[2].detail).value("step", ""), "Rotate 180");
+
+    // The edits folder of the location, through the service.
+    const std::string edits = (base_ / "edits").string();
+    fs::create_directories(edits);
+    vurio::dedup::SetEditsRootRequest root;
+    root.set_location_path(root_);
+    root.set_edits_root(edits);
+    vurio::dedup::SetEditsRootResponse root_reply;
+    ASSERT_TRUE(service.SetEditsRoot(nullptr, &root, &root_reply).ok());
+    ASSERT_TRUE(root_reply.success()) << root_reply.error_message();
+    auto moved = AuditOps::list(*db_, "edits.root");
+    ASSERT_EQ(moved.size(), 1u);
+    EXPECT_EQ(moved[0].file_path, root_);
+    detail = nlohmann::json::parse(moved[0].detail);
+    EXPECT_EQ(detail.value("to", ""), edits);
+    EXPECT_EQ(detail.value("moved", 0), 1);
+    EXPECT_EQ(AuditOps::count(*db_, "edit"), 4) << "moving the edit files is not an edit";
 }
 
 TEST_F(AdjustmentStoreTest, FormatOneRowsAreRekeyedOnStartup)
