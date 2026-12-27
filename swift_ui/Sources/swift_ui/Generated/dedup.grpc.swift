@@ -4384,6 +4384,11 @@ internal protocol Vurio_Dedup_AdjustmentsServiceClientProtocol: GRPCClient {
     callOptions: CallOptions?
   ) -> UnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_MaskStatusResponse>
 
+  func lensProfile(
+    _ request: Vurio_Dedup_LensProfileRequest,
+    callOptions: CallOptions?
+  ) -> UnaryCall<Vurio_Dedup_LensProfileRequest, Vurio_Dedup_LensProfileResponse>
+
   func exportRendered(
     _ request: Vurio_Dedup_ExportRequest,
     callOptions: CallOptions?
@@ -4577,6 +4582,28 @@ extension Vurio_Dedup_AdjustmentsServiceClientProtocol {
     )
   }
 
+  /// Looks up the lens profile for a photograph and returns the settings
+  /// of the `lens` tool that correct it. Nothing is saved: the client puts
+  /// the settings on a `lens` step. The camera, lens, focal length and
+  /// aperture are the ones the catalogue read from the file.
+  /// NOT_FOUND: the file is not in the library.
+  ///
+  /// - Parameters:
+  ///   - request: Request to send to LensProfile.
+  ///   - callOptions: Call options.
+  /// - Returns: A `UnaryCall` with futures for the metadata, status and response.
+  internal func lensProfile(
+    _ request: Vurio_Dedup_LensProfileRequest,
+    callOptions: CallOptions? = nil
+  ) -> UnaryCall<Vurio_Dedup_LensProfileRequest, Vurio_Dedup_LensProfileResponse> {
+    return self.makeUnaryCall(
+      path: Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.lensProfile.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeLensProfileInterceptors() ?? []
+    )
+  }
+
   /// Renders the saved chain at full resolution and writes a NEW file into
   /// `folder`. The source is never touched and an existing name is never
   /// reused (" (2)", " (3)" are appended). The new file gets no sidecar and
@@ -4760,6 +4787,11 @@ internal protocol Vurio_Dedup_AdjustmentsServiceAsyncClientProtocol: GRPCClient 
     callOptions: CallOptions?
   ) -> GRPCAsyncUnaryCall<Vurio_Dedup_Empty, Vurio_Dedup_MaskStatusResponse>
 
+  func makeLensProfileCall(
+    _ request: Vurio_Dedup_LensProfileRequest,
+    callOptions: CallOptions?
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_LensProfileRequest, Vurio_Dedup_LensProfileResponse>
+
   func makeExportRenderedCall(
     _ request: Vurio_Dedup_ExportRequest,
     callOptions: CallOptions?
@@ -4891,6 +4923,18 @@ extension Vurio_Dedup_AdjustmentsServiceAsyncClientProtocol {
       request: request,
       callOptions: callOptions ?? self.defaultCallOptions,
       interceptors: self.interceptors?.makeClearMaskCacheInterceptors() ?? []
+    )
+  }
+
+  internal func makeLensProfileCall(
+    _ request: Vurio_Dedup_LensProfileRequest,
+    callOptions: CallOptions? = nil
+  ) -> GRPCAsyncUnaryCall<Vurio_Dedup_LensProfileRequest, Vurio_Dedup_LensProfileResponse> {
+    return self.makeAsyncUnaryCall(
+      path: Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.lensProfile.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeLensProfileInterceptors() ?? []
     )
   }
 
@@ -5041,6 +5085,18 @@ extension Vurio_Dedup_AdjustmentsServiceAsyncClientProtocol {
     )
   }
 
+  internal func lensProfile(
+    _ request: Vurio_Dedup_LensProfileRequest,
+    callOptions: CallOptions? = nil
+  ) async throws -> Vurio_Dedup_LensProfileResponse {
+    return try await self.performAsyncUnaryCall(
+      path: Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.lensProfile.path,
+      request: request,
+      callOptions: callOptions ?? self.defaultCallOptions,
+      interceptors: self.interceptors?.makeLensProfileInterceptors() ?? []
+    )
+  }
+
   internal func exportRendered(
     _ request: Vurio_Dedup_ExportRequest,
     callOptions: CallOptions? = nil
@@ -5124,6 +5180,9 @@ internal protocol Vurio_Dedup_AdjustmentsServiceClientInterceptorFactoryProtocol
   /// - Returns: Interceptors to use when invoking 'clearMaskCache'.
   func makeClearMaskCacheInterceptors() -> [ClientInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_MaskStatusResponse>]
 
+  /// - Returns: Interceptors to use when invoking 'lensProfile'.
+  func makeLensProfileInterceptors() -> [ClientInterceptor<Vurio_Dedup_LensProfileRequest, Vurio_Dedup_LensProfileResponse>]
+
   /// - Returns: Interceptors to use when invoking 'exportRendered'.
   func makeExportRenderedInterceptors() -> [ClientInterceptor<Vurio_Dedup_ExportRequest, Vurio_Dedup_ExportResponse>]
 
@@ -5148,6 +5207,7 @@ internal enum Vurio_Dedup_AdjustmentsServiceClientMetadata {
       Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.snapshotHistory,
       Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.maskStatus,
       Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.clearMaskCache,
+      Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.lensProfile,
       Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.exportRendered,
       Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.getExportSettings,
       Vurio_Dedup_AdjustmentsServiceClientMetadata.Methods.setExportSettings,
@@ -5206,6 +5266,12 @@ internal enum Vurio_Dedup_AdjustmentsServiceClientMetadata {
     internal static let clearMaskCache = GRPCMethodDescriptor(
       name: "ClearMaskCache",
       path: "/vurio.dedup.AdjustmentsService/ClearMaskCache",
+      type: GRPCCallType.unary
+    )
+
+    internal static let lensProfile = GRPCMethodDescriptor(
+      name: "LensProfile",
+      path: "/vurio.dedup.AdjustmentsService/LensProfile",
       type: GRPCCallType.unary
     )
 
@@ -10742,6 +10808,13 @@ internal protocol Vurio_Dedup_AdjustmentsServiceProvider: CallHandlerProvider {
   /// Deletes the cached detected masks and returns the state afterwards.
   func clearMaskCache(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_MaskStatusResponse>
 
+  /// Looks up the lens profile for a photograph and returns the settings
+  /// of the `lens` tool that correct it. Nothing is saved: the client puts
+  /// the settings on a `lens` step. The camera, lens, focal length and
+  /// aperture are the ones the catalogue read from the file.
+  /// NOT_FOUND: the file is not in the library.
+  func lensProfile(request: Vurio_Dedup_LensProfileRequest, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_LensProfileResponse>
+
   /// Renders the saved chain at full resolution and writes a NEW file into
   /// `folder`. The source is never touched and an existing name is never
   /// reused (" (2)", " (3)" are appended). The new file gets no sidecar and
@@ -10857,6 +10930,15 @@ extension Vurio_Dedup_AdjustmentsServiceProvider {
         userFunction: self.clearMaskCache(request:context:)
       )
 
+    case "LensProfile":
+      return UnaryServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_LensProfileRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_LensProfileResponse>(),
+        interceptors: self.interceptors?.makeLensProfileInterceptors() ?? [],
+        userFunction: self.lensProfile(request:context:)
+      )
+
     case "ExportRendered":
       return UnaryServerHandler(
         context: context,
@@ -10969,6 +11051,16 @@ internal protocol Vurio_Dedup_AdjustmentsServiceAsyncProvider: CallHandlerProvid
     request: Vurio_Dedup_Empty,
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_MaskStatusResponse
+
+  /// Looks up the lens profile for a photograph and returns the settings
+  /// of the `lens` tool that correct it. Nothing is saved: the client puts
+  /// the settings on a `lens` step. The camera, lens, focal length and
+  /// aperture are the ones the catalogue read from the file.
+  /// NOT_FOUND: the file is not in the library.
+  func lensProfile(
+    request: Vurio_Dedup_LensProfileRequest,
+    context: GRPCAsyncServerCallContext
+  ) async throws -> Vurio_Dedup_LensProfileResponse
 
   /// Renders the saved chain at full resolution and writes a NEW file into
   /// `folder`. The source is never touched and an existing name is never
@@ -11101,6 +11193,15 @@ extension Vurio_Dedup_AdjustmentsServiceAsyncProvider {
         wrapping: { try await self.clearMaskCache(request: $0, context: $1) }
       )
 
+    case "LensProfile":
+      return GRPCAsyncServerHandler(
+        context: context,
+        requestDeserializer: ProtobufDeserializer<Vurio_Dedup_LensProfileRequest>(),
+        responseSerializer: ProtobufSerializer<Vurio_Dedup_LensProfileResponse>(),
+        interceptors: self.interceptors?.makeLensProfileInterceptors() ?? [],
+        wrapping: { try await self.lensProfile(request: $0, context: $1) }
+      )
+
     case "ExportRendered":
       return GRPCAsyncServerHandler(
         context: context,
@@ -11172,6 +11273,10 @@ internal protocol Vurio_Dedup_AdjustmentsServiceServerInterceptorFactoryProtocol
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeClearMaskCacheInterceptors() -> [ServerInterceptor<Vurio_Dedup_Empty, Vurio_Dedup_MaskStatusResponse>]
 
+  /// - Returns: Interceptors to use when handling 'lensProfile'.
+  ///   Defaults to calling `self.makeInterceptors()`.
+  func makeLensProfileInterceptors() -> [ServerInterceptor<Vurio_Dedup_LensProfileRequest, Vurio_Dedup_LensProfileResponse>]
+
   /// - Returns: Interceptors to use when handling 'exportRendered'.
   ///   Defaults to calling `self.makeInterceptors()`.
   func makeExportRenderedInterceptors() -> [ServerInterceptor<Vurio_Dedup_ExportRequest, Vurio_Dedup_ExportResponse>]
@@ -11199,6 +11304,7 @@ internal enum Vurio_Dedup_AdjustmentsServiceServerMetadata {
       Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.snapshotHistory,
       Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.maskStatus,
       Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.clearMaskCache,
+      Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.lensProfile,
       Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.exportRendered,
       Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.getExportSettings,
       Vurio_Dedup_AdjustmentsServiceServerMetadata.Methods.setExportSettings,
@@ -11257,6 +11363,12 @@ internal enum Vurio_Dedup_AdjustmentsServiceServerMetadata {
     internal static let clearMaskCache = GRPCMethodDescriptor(
       name: "ClearMaskCache",
       path: "/vurio.dedup.AdjustmentsService/ClearMaskCache",
+      type: GRPCCallType.unary
+    )
+
+    internal static let lensProfile = GRPCMethodDescriptor(
+      name: "LensProfile",
+      path: "/vurio.dedup.AdjustmentsService/LensProfile",
       type: GRPCCallType.unary
     )
 

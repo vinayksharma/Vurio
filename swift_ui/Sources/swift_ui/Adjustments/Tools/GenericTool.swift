@@ -390,6 +390,16 @@ struct GenericInspector: View {
             .toggleStyle(.switch)
             .controlSize(.mini)
             .disabled(!hasImage)
+        case .text where p.id == "profile" && tool.descriptor.id == "lens":
+            // CATCHUP-3: the step's numbers can come from a lens profile.
+            LensProfilePicker(label: p.label, filePath: model.filePath ?? "",
+                              profile: tool.strings[p.id] ?? "",
+                              apply: { numbers, name in
+                                  for (id, value) in numbers { tool.setNumber(id, value) }
+                                  tool.strings[p.id] = name
+                                  model.paramChanged(nodeID: nodeID, label: "\(tool.descriptor.label) profile", interactive: false)
+                              })
+                .disabled(!hasImage)
         case .text where p.id == "lut":
             // CATCHUP-7: the step names a table of the library.
             LutPicker(label: p.label,

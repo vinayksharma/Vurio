@@ -21,11 +21,11 @@ namespace MediaDedup::Adjustments
         descriptor_.lane_allowed = false;
         descriptor_.summary = "d {distortion:+.3f} · v {vignetting:+.2f}";
         text("profile", "Profile", "");
+        flag("fill", "Fill the frame", true);
         group("Distortion");
         number("distortion", "Distortion", -1, 1, 0, 0.001);
         number("distortion_r3", "Edge term", -1, 1, 0, 0.001);
         number("distortion_r1", "Linear term", -1, 1, 0, 0.001);
-        flag("fill", "Fill the frame", true);
         group("Colour fringes");
         number("ca_red", "Red", -0.02, 0.02, 0, 0.0001);
         number("ca_blue", "Blue", -0.02, 0.02, 0, 0.0001);

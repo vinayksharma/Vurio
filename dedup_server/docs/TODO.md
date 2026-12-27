@@ -1385,6 +1385,33 @@ built. Most important first; 1 to 4 close most of the everyday gap.*
 - **CATCHUP-3 — lens corrections.** Distortion, chromatic aberration,
   lens vignetting and defringe from lens profiles. *Same item as CAP-1d
   "lens"; the Lensfun database could supply the profiles.*
+  *Built 2026-12-27 (container 14): a geometry tool `lens` ("Lens") that
+  corrects distortion, lateral colour fringes and lens vignetting from
+  ten numbers, measured on the picture before any crop or turn; formula
+  in `spec/pipeline/v1/rendering.md` §6, vectors `lens/a`, `lens/b`. A
+  chain holds the numbers, never a lens name, so it renders the same on
+  a server without profiles. The numbers are set by hand (sliders in
+  three groups) or by "Find" on the step's Profile row: the call
+  `AdjustmentsService.LensProfile` finds the camera and lens the
+  catalogue read from the file among Lensfun's calibrations (948
+  cameras, 1,294 lenses) and returns the settings; when the file names
+  no lens (every EOS 20D photograph of the owner's) the lenses that fit
+  the camera at that focal length are offered to choose from.*
+  *Dependency (run rule 5): the Lensfun 0.3.4 database, CC BY-SA 3.0,
+  shipped as `assets/lens_profiles/lensfun.json` and embedded in the
+  server; the Lensfun library is not used. The licence asks for credit
+  and that the adapted data stays under it: the README beside the file
+  carries both. The app has no acknowledgements page to show the credit
+  on; that is open.*
+  *Open: defringe (purple fringes that are not lateral colour) is not
+  built. A JPEG a camera already corrected (Fujifilm, Sony compacts) is
+  corrected twice if the profile is applied to it: the app cannot tell
+  and applies nothing by itself. A mask placed on the base is not moved
+  by the step. Fisheye lenses get their profile's numbers but are not
+  turned into a rectilinear picture. Between calibrated focal lengths
+  the numbers are interpolated linearly (Lensfun uses a spline). Not in
+  the data: 5 `poly5` distortion entries and the `c` terms of 208
+  colour entries. Profiles cannot be added by the user.*
 - **CATCHUP-4 — retouching.** Spot healing and clone, generative
   remove, red-eye. *HEAL-1 is the generative part.*
 - **CATCHUP-5 — raw development controls.** Camera colour profiles
