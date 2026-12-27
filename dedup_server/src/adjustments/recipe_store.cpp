@@ -1,5 +1,6 @@
 #include "adjustments/recipe_store.hpp"
 #include "adjustments/recipe_calls.hpp"
+#include "adjustments/lut3d.hpp"
 #include "adjustments/drivers.hpp"
 #include "adjustments/condition.hpp"
 #include "adjustments/conditions.hpp"
@@ -632,7 +633,98 @@ namespace MediaDedup::Adjustments
             recipes.push_back(r);
         }
         file["pipelines"] = recipes;
+        // CATCHUP-7: the tables the recipes' LUT steps name travel with
+        // them, as `.cube` text. One that is not in the library is left
+        // out; the reader will refuse the recipe that wants it.
+        std::set<std::string> luts;
+        LutRefs::collect(recipes, luts);
+        for (const std::string &id : luts)
+        {
+            const std::shared_ptr<const Lut3D> table = LutLibrary::instance().find(id);
+            if (!table)
+                continue;
+            LutInfo info;
+            nlohmann::json entry;
+            entry["name"] = LutStore::instance().info(id, info) ? info.name : table->title;
+            entry["cube"] = table->toCube();
+            file[LutRefs::kFileKey][id] = entry;
+        }
         return file.dump(2);
+    }
+
+    namespace
+    {
+        // CATCHUP-7: the tables a pipeline file carries, and what becomes
+        // of a recipe's LUT steps on import.
+        struct FileLuts
+        {
+            struct Table
+            {
+                std::string name;
+                std::shared_ptr<const Lut3D> lut; // null: `error` says why
+                std::string error;
+            };
+            std::map<std::string, Table> tables;
+
+            explicit FileLuts(const nlohmann::json &file)
+            {
+                if (!file.is_object() || !file.contains(LutRefs::kFileKey) || !file[LutRefs::kFileKey].is_object())
+                    return;
+                for (const auto &[key, value] : file[LutRefs::kFileKey].items())
+                {
+                    Table t;
+                    t.name = value.is_object() ? value.value("name", std::string()) : std::string();
+                    if (!value.is_object() || !value.contains("cube") || !value["cube"].is_string())
+                        t.error = "it has no `cube` text";
+                    else
+                        t.lut = Lut3D::parseCube(value["cube"].get<std::string>(), t.error);
+                    tables[key] = std::move(t);
+                }
+            }
+
+            // Stores the tables `chain` names and gives its steps the ids
+            // they are stored under. False with the reason when a table
+            // is neither readable in the file nor already in the library.
+            bool settle(nlohmann::json &chain, std::string &error) const
+            {
+                std::set<std::string> used;
+                LutRefs::collect(chain, used);
+                std::map<std::string, std::string> stored_as;
+                for (const std::string &key : used)
+                {
+                    const auto it = tables.find(key);
+                    if (it == tables.end())
+                    {
+                        if (LutLibrary::instance().find(key))
+                            continue; // already here
+                        error = "it uses a LUT that is not in the file (" + key.substr(0, 12) + ")";
+                        return false;
+                    }
+                    const Table &t = it->second;
+                    const std::string called = t.name.empty() ? key.substr(0, 12) : t.name;
+                    if (!t.lut)
+                    {
+                        error = "its LUT '" + called + "' cannot be read: " + t.error;
+                        return false;
+                    }
+                    if (LutStore::instance().isInitialized())
+                    {
+                        LutInfo info;
+                        std::string why;
+                        if (LutStore::instance().add(t.lut, t.name, info, why) != LutStore::Outcome::Ok)
+                        {
+                            error = "its LUT '" + called + "' could not be stored: " + why;
+                            return false;
+                        }
+                        stored_as[key] = info.id;
+                    }
+                    else
+                        stored_as[key] = LutLibrary::instance().put(t.lut);
+                }
+                LutRefs::rename(chain, stored_as);
+                return true;
+            }
+        };
     }
 
     namespace
@@ -816,6 +908,7 @@ namespace MediaDedup::Adjustments
         if (!fileEntries(file, entries, result.error))
             return result;
         result.ok = true;
+        const FileLuts file_luts(file);
         for (const FileEntry &entry : entries)
         {
             ImportOutcome o;
@@ -832,6 +925,9 @@ namespace MediaDedup::Adjustments
             if (v.ok)
                 v.ok = Drivers::validateParameters(ready, v.error) && Conditions::validateParameters(ready, v.error) &&
                        RecipeCalls::validate(ready, o.name, v.error);
+            // CATCHUP-7: the file's tables, kept under their own ids.
+            if (v.ok)
+                v.ok = file_luts.settle(ready, v.error);
             if (!v.ok)
             {
                 o.outcome = "error";

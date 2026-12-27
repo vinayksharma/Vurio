@@ -4,6 +4,7 @@
 #include "filesmanager/media_availability.hpp"
 #include "core/server_initializer.hpp"
 #include "core/grpc_server/full_res_cache_registry.hpp"
+#include "adjustments/lut3d.hpp"
 #include "adjustments/adjustment_store.hpp"
 #include "adjustments/recipe_store.hpp"
 #include "adjustments/sidecar_store.hpp"
@@ -250,6 +251,8 @@ namespace MediaDedup
                 // CHAIN-3: recipes; starter recipes seed an empty table.
                 // CAT-1: they belong to the app, not to one catalogue.
                 Adjustments::RecipeStore::instance().initialize(Catalogue::Manager::instance().appDatabase(), config_manager_);
+                // CATCHUP-7: the tables LUT steps name, beside the recipes.
+                Adjustments::LutStore::instance().initialize(Catalogue::Manager::instance().appDatabase());
                 int seeded = Adjustments::RecipeStore::instance().seedBuiltins();
                 logger.information("Recipe store initialized (%d starter recipes seeded)", seeded);
             }

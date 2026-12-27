@@ -12,12 +12,15 @@
 // (SPEC-3 rule 5); until then a change of the maths rewrites them.
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/chain_engine.hpp"
+#include "adjustments/lut3d.hpp"
 #include "adjustments/pipeline_graph.hpp"
 #include "adjustments/render_plan.hpp"
 #include "adjustments/tool_registry.hpp"
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
+#include <map>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -104,7 +107,57 @@ namespace
         std::string says;
         std::string input;
         json chain;
+        json luts = nullptr; // CATCHUP-7: the tables the chain's LUT steps name, as a pipeline file carries them
     };
+
+    // A 3D table as `.cube` text, its entries from a function of the grid
+    // point, written with four decimals so that the text is the table.
+    std::string cubeText(int n, const char *head, const std::function<void(double r, double g, double b, double *out)> &f)
+    {
+        std::string text = "LUT_3D_SIZE " + std::to_string(n) + "\n" + head;
+        char line[64];
+        for (int b = 0; b < n; ++b)
+            for (int g = 0; g < n; ++g)
+                for (int r = 0; r < n; ++r)
+                {
+                    double out[3];
+                    f(r / double(n - 1), g / double(n - 1), b / double(n - 1), out);
+                    std::snprintf(line, sizeof(line), "%.4f %.4f %.4f\n", out[0], out[1], out[2]);
+                    text += line;
+                }
+        return text;
+    }
+
+    // One LUT case: the table goes into the vector under its id, which is
+    // what the step names.
+    Case lutCase(const std::string &name, const std::string &says, const std::string &input, const std::string &cube)
+    {
+        std::string error;
+        const auto table = Lut3D::parseCube(cube, error);
+        EXPECT_NE(table, nullptr) << error;
+        const std::string id = table ? table->id() : std::string();
+        Case c{name, says, input, json::array({{{"id", "n1"}, {"tool", "lut"}, {"params", {{"version", 1}, {"lut", id}}}}})};
+        c.luts = json{{id, {{"name", name}, {"cube", cube}}}};
+        return c;
+    }
+
+    // Makes a vector's tables known to the engine and gives the pipeline's
+    // steps the ids they are known by (a file may key them as it likes).
+    bool knowLuts(const json &luts, json &pipeline, std::string &error)
+    {
+        if (!luts.is_object())
+            return true;
+        std::map<std::string, std::string> known_as;
+        for (const auto &[key, value] : luts.items())
+        {
+            const auto table = Lut3D::parseCube(value.value("cube", std::string()), error);
+            if (!table)
+                return false;
+            known_as[key] = LutLibrary::instance().put(table);
+        }
+        LutRefs::rename(pipeline, known_as);
+        return true;
+    }
 
     std::vector<Case> cases()
     {
@@ -209,14 +262,34 @@ namespace
                                     node("n3", "white_balance", {{"temperature", 0.2}})})});
         out.push_back({"clip/curve-reads-0-1", "A curve clips its own input: what is outside 0..1 reads the curve's ends.", "wide",
                        json::array({node("n1", "curves", curve_a)})});
+        // CATCHUP-7: the 3D LUT. A two-point table (every colour is between
+        // its eight corners) and a three-point one with a domain narrower
+        // than 0..1 and entries beyond it, on the picture that leaves 0..1.
+        out.push_back(lutCase("lut/a", "The table is read with encoded values, trilinear between its points.", "ramp",
+                              cubeText(2, "", [](double r, double g, double b, double *o) {
+                                  o[0] = 0.1 + 0.8 * r;
+                                  o[1] = 0.9 * g + 0.1 * b;
+                                  o[2] = 1.0 - 0.8 * b;
+                              })));
+        out.push_back(lutCase("lut/b",
+                              "The input is clipped to the table's domain; an entry outside 0..1 is kept until the chain's one clip.",
+                              "wide",
+                              cubeText(3, "DOMAIN_MIN 0.1 0.1 0.1\nDOMAIN_MAX 0.9 0.9 0.9\n", [](double r, double g, double b, double *o) {
+                                  o[0] = 1.1 * std::sqrt(r) - 0.05;
+                                  o[1] = g * g + 0.2 * r * (1.0 - b);
+                                  o[2] = 0.3 + 0.9 * b * (1.0 - 0.5 * g);
+                              })));
         return out;
     }
 
     // The picture a pipeline leaves, as the file stores it: encoded
     // values after the one clip, R, G, B, row by row.
-    bool render(const json &input, const json &pipeline, json &output, int &width, int &height, std::string &error,
-                bool optimise = true)
+    bool render(const json &input, const json &given, json &output, int &width, int &height, std::string &error,
+                bool optimise = true, const json &luts = nullptr)
     {
+        json pipeline = given;
+        if (!knowLuts(luts, pipeline, error))
+            return false;
         json chain;
         if (!PipelineGraph::toChain(pipeline, chain, error))
             return false;
@@ -260,7 +333,8 @@ namespace
         file["tolerance"] = kTolerance;
         file["about"] = "Render vectors of the pipeline specification (rendering.md). `input` is a picture of `width` x `height` "
                         "linear values, R, G, B, row by row; `pipeline` is the graph of one pipeline; `output` is what it leaves, as "
-                        "encoded values after the one clip, `output_width` x `output_height`. An engine conforms when every value "
+                        "encoded values after the one clip, `output_width` x `output_height`. A vector whose pipeline has LUT steps "
+                        "carries the tables they name in `luts`, as a pipeline file does. An engine conforms when every value "
                         "of every vector is within `tolerance`.";
         file["vectors"] = json::array();
         for (const Case &c : cases())
@@ -272,10 +346,12 @@ namespace
             v["height"] = kSide;
             v["input"] = picture(c.input);
             v["pipeline"] = PipelineGraph::fromChain(c.chain);
+            if (c.luts.is_object())
+                v["luts"] = c.luts;
             json output;
             int w = 0, h = 0;
             std::string error;
-            EXPECT_TRUE(render(v["input"], v["pipeline"], output, w, h, error)) << c.name << ": " << error;
+            EXPECT_TRUE(render(v["input"], v["pipeline"], output, w, h, error, true, c.luts)) << c.name << ": " << error;
             v["output_width"] = w;
             v["output_height"] = h;
             v["output"] = output;
@@ -333,7 +409,7 @@ TEST(RenderConformance, TheEngineRendersEveryPublishedVector)
         json output;
         int w = 0, h = 0;
         std::string error;
-        ASSERT_TRUE(render(v["input"], v["pipeline"], output, w, h, error)) << name << ": " << error;
+        ASSERT_TRUE(render(v["input"], v["pipeline"], output, w, h, error, true, v.value("luts", json()))) << name << ": " << error;
         EXPECT_EQ(w, v.value("output_width", 0)) << name;
         EXPECT_EQ(h, v.value("output_height", 0)) << name;
         ASSERT_EQ(output.size(), v["output"].size()) << name;
@@ -425,7 +501,8 @@ TEST(RenderConformance, TheUnmergedPlanConformsToo)
         json output;
         int w = 0, h = 0;
         std::string error;
-        ASSERT_TRUE(render(v["input"], v["pipeline"], output, w, h, error, /*optimise=*/false)) << name << ": " << error;
+        ASSERT_TRUE(render(v["input"], v["pipeline"], output, w, h, error, /*optimise=*/false, v.value("luts", json())))
+            << name << ": " << error;
         ASSERT_EQ(output.size(), v["output"].size()) << name;
         double worst = 0;
         for (size_t i = 0; i < output.size(); ++i)

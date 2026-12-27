@@ -366,6 +366,10 @@ void GrpcServerCore::start(const std::string& instance_dir,
     auto server_creds = grpc::experimental::LocalServerCredentials(UDS);
     server_creds->SetAuthMetadataProcessor(std::make_shared<GrpcAuth::SessionAuthProcessor>());
     builder.AddListeningPort(endpoint_, server_creds);
+    // CATCHUP-7: a pipeline file may carry 3D colour tables (a 65-point one
+    // is about 8 MB of text), so a request may be larger than gRPC's 4 MB.
+    // The app reads up to this much in a reply already.
+    builder.SetMaxReceiveMessageSize(64 * 1024 * 1024);
     // AR-4: bound the sync server's worker threads — previously unbounded,
     // so a thumbnail-scroll burst could spawn threads without limit.
     grpc::ResourceQuota quota("vurio-grpc");

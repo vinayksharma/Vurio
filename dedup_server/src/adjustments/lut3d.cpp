@@ -6,7 +6,6 @@
 #include <Poco/Data/Statement.h>
 #include <Poco/Logger.h>
 #include <ctime>
-#include <fstream>
 #include <Poco/DigestEngine.h>
 #include <Poco/SHA2Engine.h>
 #include <algorithm>
@@ -403,15 +402,6 @@ namespace MediaDedup::Adjustments
             return out;
         }
 
-        std::string baseName(const std::string &path)
-        {
-            size_t slash = path.find_last_of('/');
-            std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
-            const size_t dot = name.find_last_of('.');
-            if (dot != std::string::npos && dot > 0)
-                name = name.substr(0, dot);
-            return name;
-        }
     }
 
     LutStore &LutStore::instance()
@@ -620,37 +610,6 @@ namespace MediaDedup::Adjustments
         return add(lut, name, out, error);
     }
 
-    LutStore::Outcome LutStore::addFile(const std::string &path, const std::string &name, LutInfo &out, std::string &error)
-    {
-        std::ifstream in(path, std::ios::binary);
-        if (!in)
-        {
-            error = "the file could not be read";
-            return Outcome::NotFound;
-        }
-        std::string text;
-        char chunk[65536];
-        while (in.read(chunk, sizeof(chunk)) || in.gcount() > 0)
-        {
-            text.append(chunk, static_cast<size_t>(in.gcount()));
-            if (text.size() > kMaxFileBytes)
-            {
-                error = "the file is too large to be a table this build reads";
-                return Outcome::Invalid;
-            }
-        }
-        std::string given = name;
-        if (given.empty())
-        {
-            // The file's own title when it has one, else the file's name.
-            std::string ignored;
-            const auto parsed = Lut3D::parseCube(text, ignored);
-            if (!parsed || parsed->title.empty())
-                given = baseName(path);
-        }
-        return addCube(text, given, out, error);
-    }
-
     LutStore::Outcome LutStore::remove(const std::string &id)
     {
         auto held = db();
@@ -673,5 +632,51 @@ namespace MediaDedup::Adjustments
         }
         LutLibrary::instance().forget(id);
         return Outcome::Ok;
+    }
+
+    // ---------------------------------------------------------------- refs
+
+    namespace LutRefs
+    {
+        namespace
+        {
+            template <typename Json, typename Fn>
+            void walk(Json &j, const Fn &fn)
+            {
+                if (j.is_array())
+                {
+                    for (auto &item : j)
+                        walk(item, fn);
+                    return;
+                }
+                if (!j.is_object())
+                    return;
+                if (j.contains("tool") && j["tool"].is_string() && j["tool"].template get<std::string>() == kTool &&
+                    j.contains("params") && j["params"].is_object() && j["params"].contains(kParam) &&
+                    j["params"][kParam].is_string())
+                    fn(j["params"][kParam]);
+                for (auto it = j.begin(); it != j.end(); ++it)
+                    if (it.value().is_structured() && it.key() != "params")
+                        walk(it.value(), fn);
+            }
+        }
+
+        void collect(const nlohmann::json &chain, std::set<std::string> &ids)
+        {
+            walk(chain, [&ids](const nlohmann::json &id) {
+                const std::string value = id.get<std::string>();
+                if (!value.empty())
+                    ids.insert(value);
+            });
+        }
+
+        void rename(nlohmann::json &chain, const std::map<std::string, std::string> &from_to)
+        {
+            walk(chain, [&from_to](nlohmann::json &id) {
+                const auto it = from_to.find(id.get<std::string>());
+                if (it != from_to.end())
+                    id = it->second;
+            });
+        }
     }
 }

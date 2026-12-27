@@ -103,6 +103,7 @@ B order.
 | `levels` | curve | `t = clip01((v − in_black) / max(in_white − in_black, 1e-6))`, `f(v) = clip01(out_black + t^(1/gamma)·(out_white − out_black))` |
 | `curves` | curve | per channel `f(v) = channel(rgb(v))`: the master curve, then the channel's own |
 | `color_grade` | kernel | on encoded values, below |
+| `lut` | kernel | a 3D table read with encoded values, below |
 
 Monochrome presets, as (red, green, blue) before the division by their
 sum: `neutral` (0.2126, 0.7152, 0.0722), `red_filter` (0.7, 0.2, 0.1),
@@ -124,11 +125,34 @@ hue `h`, amount `a` and luminance `u`: `C` = the colour of HSV (`h`, 1, 1),
 `lc` its encoded luma, and every channel `c` gains
 `w_r·((C_c − lc)·a/2 + u/4)`. The result is encoded and is not clipped.
 
+**`lut`.** `params.lut` names a table: N × N × N entries of R, G, B with
+a domain `min`, `max` per channel (0 and 1 when the file gives none). The
+table is the content of a 3D `.cube` file (Adobe's Cube LUT specification
+1.0): entry (r, g, b) is the `((b·N + g)·N + r)`-th of the file, red
+changing fastest. A pipeline file carries the tables its steps name under
+`luts` (docs §5g). With `v` the pixel's encoded R, G, B, per channel `c`:
+
+```
+t_c = clip01((v_c − min_c) / (max_c − min_c)) · (N − 1)
+i_c = min(floor(t_c), N − 2)          f_c = t_c − i_c
+out = Σ over a, b, c in {0, 1} of
+      entry(i_r + a, i_g + b, i_b + c) · w(a, f_r) · w(b, f_g) · w(c, f_b)
+      with w(0, f) = 1 − f and w(1, f) = f
+```
+
+That is trilinear interpolation between the eight entries around the
+colour. The input is clipped to the domain (the tool reads 0..1 of it
+only); the output is the table's own numbers, taken as encoded values,
+and is not clipped. A step that names no table, or a table the engine
+does not have, changes nothing. A 1D table and a table for values that
+are not display-referred sRGB (a camera's log encoding) are not what
+this reads: the first is refused, the second is read as if it were sRGB.
+
 **Strength and blend of a step.** Every step has a `strength` `s` (1 when
 absent) and a `blend` (`normal` when absent). With `normal`, the result
 is `in + s·(f(in) − in)`, taken in the domain the primitive works on: on
-linear values for a matrix, on encoded values for an affine, a curve and
-`color_grade`. Any other blend is §4.
+linear values for a matrix, on encoded values for an affine, a curve,
+`color_grade` and `lut`. Any other blend is §4.
 
 ## 4. Blend modes
 
@@ -283,7 +307,8 @@ for strength below 1 on a matrix, on a curve and on a blend, for lanes
 (a luminance mask, two lanes, a lane inside a lane, light added), and for
 the clip: a pipeline with no step, one that leaves 0..1 and comes back,
 one that is clipped at the end, values outside 0..1 passed through
-matrices and an affine, and a curve reading them.
+matrices and an affine, and a curve reading them. A vector whose pipeline
+has a `lut` step carries the table in `luts`, as a pipeline file does.
 
 The reference engine is held to them twice: as it compiles a pipeline
 (steps merged, lanes without their own copy of the picture, a row of

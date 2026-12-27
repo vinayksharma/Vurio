@@ -1446,3 +1446,211 @@ TEST_F(RecipeStoreTest, LiveEveryKnobOfEveryPackagedRecipeChangesTheRender)
     Exporter::instance().reset();
     SignalService::instance().reset();
 }
+
+// ---- CATCHUP-7: the LUT library, and the tables a pipeline file carries ----
+
+#include "adjustments/lut3d.hpp"
+
+namespace
+{
+    using MediaDedup::Adjustments::Lut3D;
+    using MediaDedup::Adjustments::LutInfo;
+    using MediaDedup::Adjustments::LutLibrary;
+    using MediaDedup::Adjustments::LutStore;
+
+    // The LUT store on the test's database for one test.
+    struct Luts
+    {
+        explicit Luts(std::shared_ptr<DatabaseManager> db) { LutStore::instance().initialize(std::move(db)); }
+        ~Luts() { LutStore::instance().reset(); }
+    };
+
+    // A warm fade as `.cube` text: a 3-point table.
+    std::string warmCube(const char *title = "Warm fade", double lift = 0.06)
+    {
+        std::string text = std::string("TITLE \"") + title + "\"\nLUT_3D_SIZE 3\n";
+        char line[64];
+        for (int b = 0; b < 3; ++b)
+            for (int g = 0; g < 3; ++g)
+                for (int r = 0; r < 3; ++r)
+                {
+                    std::snprintf(line, sizeof(line), "%.4f %.4f %.4f\n", lift + 0.94 * (r / 2.0), lift / 2 + 0.9 * (g / 2.0),
+                                  0.85 * (b / 2.0));
+                    text += line;
+                }
+        return text;
+    }
+
+    std::string lutChain(const std::string &id)
+    {
+        return json::array({{{"tool", "lut"}, {"params", {{"version", 1}, {"lut", id}}}},
+                            {{"tool", "exposure"}, {"params", {{"version", 1}, {"ev", 0.2}}}}})
+            .dump();
+    }
+}
+
+TEST_F(RecipeStoreTest, TheLutLibraryKeepsATableOnceUnderItsId)
+{
+    Luts luts(db_);
+    auto &store = LutStore::instance();
+    EXPECT_TRUE(store.list().empty());
+
+    LutInfo warm;
+    std::string error;
+    ASSERT_EQ(store.addCube(warmCube(), "", warm, error), LutStore::Outcome::Ok) << error;
+    EXPECT_EQ(warm.id.size(), 64u);
+    EXPECT_EQ(warm.name, "Warm fade") << "the file's TITLE when no name is given";
+    EXPECT_EQ(warm.size, 3);
+    EXPECT_GT(warm.created_at, 1700000000);
+
+    // The same numbers again, under another name and title: the table
+    // that is there, as it is.
+    LutInfo again;
+    ASSERT_EQ(store.addCube(warmCube("Another title"), "Renamed", again, error), LutStore::Outcome::Ok) << error;
+    EXPECT_EQ(again.id, warm.id);
+    EXPECT_EQ(again.name, "Warm fade");
+    EXPECT_EQ(store.list().size(), 1u);
+
+    // Other numbers are another table; the list is by name.
+    LutInfo cool;
+    ASSERT_EQ(store.addCube(warmCube("x", 0.02), "A cooler one", cool, error), LutStore::Outcome::Ok) << error;
+    EXPECT_NE(cool.id, warm.id);
+    ASSERT_EQ(store.list().size(), 2u);
+    EXPECT_EQ(store.list()[0].name, "A cooler one");
+    LutInfo untitled;
+    ASSERT_EQ(store.addCube(Lut3D::identity(2).toCube(), "", untitled, error), LutStore::Outcome::Ok) << error;
+    EXPECT_EQ(untitled.name, "LUT " + untitled.id.substr(0, 8));
+
+    // What is not a table is refused with the reader's reason.
+    LutInfo none;
+    EXPECT_EQ(store.addCube("LUT_1D_SIZE 4\n", "", none, error), LutStore::Outcome::Invalid);
+    EXPECT_NE(error.find("1D table"), std::string::npos) << error;
+    EXPECT_EQ(store.list().size(), 3u);
+
+    // Read back from the database, entry for entry: the library forgets
+    // what it holds and asks the store.
+    std::string ignored;
+    const auto original = Lut3D::parseCube(warmCube(), ignored);
+    LutLibrary::instance().forget(warm.id);
+    const auto loaded = LutLibrary::instance().find(warm.id);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->table, original->table);
+    EXPECT_EQ(loaded->id(), warm.id);
+    // A domain survives the database.
+    Lut3D narrow = Lut3D::identity(2);
+    narrow.domain_min[1] = 0.125f;
+    narrow.domain_max[2] = 0.875f;
+    LutInfo narrow_info;
+    ASSERT_EQ(store.add(std::make_shared<Lut3D>(narrow), "Narrow", narrow_info, error), LutStore::Outcome::Ok) << error;
+    LutLibrary::instance().forget(narrow_info.id);
+    const auto narrow_back = store.load(narrow_info.id);
+    ASSERT_NE(narrow_back, nullptr);
+    EXPECT_FLOAT_EQ(narrow_back->domain_min[1], 0.125f);
+    EXPECT_FLOAT_EQ(narrow_back->domain_max[2], 0.875f);
+    EXPECT_EQ(narrow_back->id(), narrow_info.id);
+
+    // Removed: gone from the list and from the library.
+    EXPECT_EQ(store.remove(warm.id), LutStore::Outcome::Ok);
+    EXPECT_EQ(store.remove(warm.id), LutStore::Outcome::NotFound);
+    EXPECT_EQ(LutLibrary::instance().find(warm.id), nullptr);
+    EXPECT_EQ(store.list().size(), 3u);
+    LutInfo gone;
+    EXPECT_FALSE(store.info(warm.id, gone));
+}
+
+TEST_F(RecipeStoreTest, APipelineFileCarriesTheTablesItsRecipesUse)
+{
+    Luts luts(db_);
+    auto &store = RecipeStore::instance();
+    LutInfo warm;
+    std::string error;
+    ASSERT_EQ(LutStore::instance().addCube(warmCube(), "Warm fade", warm, error), LutStore::Outcome::Ok) << error;
+    ASSERT_EQ(store.save("Faded", "", lutChain(warm.id), "", false).outcome, RecipeStore::Outcome::Ok);
+    ASSERT_EQ(store.save("Mono", "", kMono, "", false).outcome, RecipeStore::Outcome::Ok);
+
+    // Export: the table goes with the recipe that names it, once, as
+    // `.cube` text, and the recipe says it needs the tool.
+    const json file = json::parse(store.exportJson({}));
+    ASSERT_TRUE(file.contains("luts"));
+    ASSERT_EQ(file["luts"].size(), 1u);
+    ASSERT_TRUE(file["luts"].contains(warm.id));
+    EXPECT_EQ(file["luts"][warm.id]["name"], "Warm fade");
+    std::string ignored;
+    const auto carried = Lut3D::parseCube(file["luts"][warm.id]["cube"].get<std::string>(), ignored);
+    ASSERT_NE(carried, nullptr) << ignored;
+    EXPECT_EQ(carried->id(), warm.id);
+    const json &faded = file["pipelines"][0];
+    ASSERT_EQ(faded["name"], "Faded");
+    EXPECT_EQ(faded["nodes"][0]["params"]["lut"], warm.id);
+    bool needs = false;
+    for (const auto &r : faded["requires"])
+        needs = needs || r == "tool.lut@1";
+    EXPECT_TRUE(needs);
+    // A file of recipes without LUT steps has no tables.
+    const std::string mono_id = store.list()[1].id;
+    EXPECT_FALSE(json::parse(store.exportJson({mono_id})).contains("luts"));
+
+    // Into a library that has neither: the table arrives with the recipe.
+    for (const auto &row : store.list())
+        store.remove(row.id);
+    ASSERT_EQ(LutStore::instance().remove(warm.id), LutStore::Outcome::Ok);
+    auto imported = store.importJson(file.dump(), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_TRUE(imported.ok) << imported.error;
+    EXPECT_EQ(imported.imported, 2);
+    ASSERT_EQ(LutStore::instance().list().size(), 1u);
+    EXPECT_EQ(LutStore::instance().list()[0].id, warm.id);
+    EXPECT_EQ(LutStore::instance().list()[0].name, "Warm fade");
+    EXPECT_NE(LutLibrary::instance().find(warm.id), nullptr);
+
+    // A hand-written file may key its table as it likes: the step is
+    // given the id the table is kept under.
+    json by_hand = {{"format", "vurio-pipeline"}, {"version", 1}};
+    by_hand["luts"] = {{"cool", {{"name", "Cool fade"}, {"cube", warmCube("c", 0.02)}}}};
+    by_hand["pipelines"] = json::array(
+        {{{"name", "Cooled"},
+          {"nodes", json::array({{{"id", "look"}, {"tool", "lut"}, {"params", {{"version", 1}, {"lut", "cool"}}}}})},
+          {"edges", json::array({{{"from", "in"}, {"to", "look"}}, {{"from", "look"}, {"to", "out"}}})}}});
+    auto hand = store.importJson(by_hand.dump(), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_TRUE(hand.ok) << hand.error;
+    ASSERT_EQ(hand.outcomes.size(), 1u);
+    EXPECT_EQ(hand.outcomes[0].outcome, "imported") << hand.outcomes[0].message;
+    const auto cooled = store.list()[0];
+    ASSERT_EQ(cooled.name, "Cooled");
+    const std::string cool_id = json::parse(cooled.chain)[0]["params"]["lut"].get<std::string>();
+    EXPECT_EQ(cool_id.size(), 64u);
+    EXPECT_EQ(cool_id, Lut3D::parseCube(warmCube("c", 0.02), ignored)->id());
+    LutInfo cool;
+    ASSERT_TRUE(LutStore::instance().info(cool_id, cool));
+    EXPECT_EQ(cool.name, "Cool fade");
+
+    // Refused, with the reason: a table the file names and does not
+    // carry, and one it carries that cannot be read. The other recipes of
+    // the file still import.
+    json missing = by_hand;
+    missing["luts"] = json::object();
+    missing["pipelines"][0]["name"] = "No table";
+    missing["pipelines"].push_back(json::parse(R"({"name":"Fine","nodes":[{"id":"g","tool":"gamma","params":{"version":1,"gamma":1.3}}],
+                                                   "edges":[{"from":"in","to":"g"},{"from":"g","to":"out"}]})"));
+    auto refused = store.importJson(missing.dump(), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_TRUE(refused.ok);
+    ASSERT_EQ(refused.outcomes.size(), 2u);
+    EXPECT_EQ(refused.outcomes[0].outcome, "error");
+    EXPECT_NE(refused.outcomes[0].message.find("a LUT that is not in the file"), std::string::npos) << refused.outcomes[0].message;
+    EXPECT_EQ(refused.outcomes[1].outcome, "imported");
+    json broken = by_hand;
+    broken["luts"]["cool"]["cube"] = "LUT_3D_SIZE 3\n0 0 0\n";
+    broken["pipelines"][0]["name"] = "Broken table";
+    auto unread = store.importJson(broken.dump(), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_EQ(unread.outcomes.size(), 1u);
+    EXPECT_EQ(unread.outcomes[0].outcome, "error");
+    EXPECT_NE(unread.outcomes[0].message.find("'Cool fade' cannot be read"), std::string::npos) << unread.outcomes[0].message;
+    EXPECT_NE(unread.outcomes[0].message.find("1 entries"), std::string::npos) << unread.outcomes[0].message;
+    // A step that names a table already in the library needs nothing from the file.
+    json known = missing;
+    known["pipelines"] = json::array({missing["pipelines"][0]});
+    known["pipelines"][0]["name"] = "Known table";
+    known["pipelines"][0]["nodes"][0]["params"]["lut"] = warm.id;
+    auto found = store.importJson(known.dump(), RecipeStore::ConflictPolicy::KeepBoth);
+    ASSERT_EQ(found.outcomes.size(), 1u);
+    EXPECT_EQ(found.outcomes[0].outcome, "imported") << found.outcomes[0].message;
+}

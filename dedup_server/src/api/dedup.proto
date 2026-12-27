@@ -1010,6 +1010,16 @@ service RecipesService {
   // Stores the recipes in a pipeline file's text and reports what became
   // of each.
   rpc ImportRecipes(ImportRecipesRequest) returns (ImportRecipesResult);
+  // The 3D colour tables a LUT step can name (`params.lut` of the `lut`
+  // tool), by name. They are kept with the recipes and belong to the app,
+  // not to one catalogue.
+  rpc ListLuts(Empty) returns (LutList);
+  // Reads the text of a 3D `.cube` file and keeps the table. A table
+  // with the same numbers as one already kept is not stored twice: the
+  // reply is the one that is there, under the name it has.
+  rpc AddLut(AddLutRequest) returns (LutResponse);
+  // Forgets a table. A step that names it then changes nothing.
+  rpc RemoveLut(LutIdRequest) returns (LutResponse);
   // The scene signals a value may follow, with the photograph's readings.
   // An empty `file_path` returns the list without readings.
   rpc GetSceneSignals(SceneSignalsRequest) returns (SceneSignalsResponse);
@@ -1332,6 +1342,50 @@ message RecipesFile {
   // The file's text.
   // @json urn:vurio:pipeline:v1
   string json = 1;
+}
+
+// One 3D colour table of the LUT library.
+message LutRecord {
+  // What a LUT step calls it by: 64 hexadecimal characters, the SHA-256
+  // of the table's size, domain and entries.
+  string id = 1;
+  // Its name: the one given when it was added, else the file's TITLE.
+  string name = 2;
+  // N: the table has N × N × N entries.
+  int32 size = 3;
+  // When it was added, in seconds since 1970 (UTC).
+  int64 created_at = 4;
+}
+
+// The LUT library.
+message LutList {
+  // The tables, by name.
+  repeated LutRecord luts = 1;
+}
+
+// A table to add.
+message AddLutRequest {
+  // What to call it; "" = the file's TITLE, or "LUT" and the start of
+  // its id when the file has none.
+  string name = 1;
+  // The text of a 3D `.cube` file (LUT_3D_SIZE 2 to 65).
+  string cube_text = 2;
+}
+
+// One table, by identifier.
+message LutIdRequest {
+  // The table.
+  string id = 1;
+}
+
+// What became of a table.
+message LutResponse {
+  // False: nothing was done; `error_message` says why.
+  bool success = 1;
+  // Why not ("line 12: an entry is not three numbers"); "" otherwise.
+  string error_message = 2;
+  // The table as it is kept. Unset when `success` is false.
+  LutRecord lut = 3;
 }
 
 // A pipeline file to import.

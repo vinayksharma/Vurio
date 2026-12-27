@@ -10,6 +10,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
+#include <set>
 #include <opencv2/core.hpp>
 #include <string>
 #include <vector>
@@ -78,7 +80,7 @@ namespace MediaDedup::Adjustments
 
     // The tables the running server can render with, by id. A table is
     // looked for in memory first, then asked of the loader (the server's:
-    // the catalogue's `luts` table) and kept. A step whose table is
+    // the `luts` table kept beside the recipes) and kept. A step whose table is
     // nowhere changes nothing.
     class LutLibrary
     {
@@ -114,8 +116,8 @@ namespace MediaDedup::Adjustments
         int64_t created_at = 0; // seconds since 1970
     };
 
-    // The catalogue's tables: rows of `luts` (id, name, size, domain, the
-    // entries as little-endian 32-bit floats). A table is stored once,
+    // The tables the app keeps, beside its recipes: rows of `luts` (id,
+    // name, size, domain, the entries as little-endian 32-bit floats). A table is stored once,
     // under its id: adding the same numbers again finds the row that is
     // there and leaves its name alone. LutLibrary reads through this.
     class LutStore
@@ -136,20 +138,30 @@ namespace MediaDedup::Adjustments
         // not a 3D `.cube` table.
         Outcome addCube(const std::string &cube_text, const std::string &name, LutInfo &out, std::string &error);
         Outcome add(const std::shared_ptr<const Lut3D> &lut, const std::string &name, LutInfo &out, std::string &error);
-        // Reads the file (at most kMaxFileBytes) and adds it, named after
-        // the file when `name` is empty.
-        Outcome addFile(const std::string &path, const std::string &name, LutInfo &out, std::string &error);
         std::vector<LutInfo> list() const; // by name, then id
         bool info(const std::string &id, LutInfo &out) const;
         std::shared_ptr<const Lut3D> load(const std::string &id) const;
         // Steps that name the table render as if they were not there.
         Outcome remove(const std::string &id);
 
-        static constexpr size_t kMaxFileBytes = 64u * 1024u * 1024u;
-
     private:
         mutable std::mutex mutex_;
         std::shared_ptr<MediaDedup::DatabaseManager> db_;
         std::shared_ptr<MediaDedup::DatabaseManager> db() const;
     };
+
+    // The tables a chain (or a pipeline's node list) names: every step
+    // whose tool is the LUT tool, in lanes too.
+    namespace LutRefs
+    {
+        constexpr const char *kTool = "lut";
+        constexpr const char *kParam = "lut";
+        // The key under which a pipeline file carries its tables:
+        // { "<id>": { "name": "…", "cube": "<the .cube text>" }, … }.
+        constexpr const char *kFileKey = "luts";
+
+        void collect(const nlohmann::json &chain, std::set<std::string> &ids);
+        // Gives each step that names a key of `from_to` the value instead.
+        void rename(nlohmann::json &chain, const std::map<std::string, std::string> &from_to);
+    }
 }
