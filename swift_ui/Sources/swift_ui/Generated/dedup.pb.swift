@@ -2936,6 +2936,14 @@ struct Vurio_Dedup_ToolDescriptors: Sendable {
   /// server's encoders have them.
   var exportFormats: [String] = []
 
+  /// The space a chain's steps work in: "linear-srgb", linear light with
+  /// the sRGB primaries (spec/pipeline/v1/rendering.md).
+  var workingSpace: String = String()
+
+  /// Raised whenever what a chain does to pixels changes. A render kept
+  /// under another epoch is stale.
+  var engineEpoch: Int32 = 0
+
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
   init() {}
@@ -8736,7 +8744,7 @@ extension Vurio_Dedup_ToolDescriptor: SwiftProtobuf.Message, SwiftProtobuf._Mess
 
 extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".ToolDescriptors"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}tools\0\u{3}document_version\0\u{3}blend_modes\0\u{3}mask_sources\0\u{3}export_default_format\0\u{3}export_default_quality\0\u{3}export_denoise_available\0\u{3}export_upscale_available\0\u{3}pipeline_environment\0\u{3}pipeline_minor\0\u{1}features\0\u{3}export_formats\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{1}tools\0\u{3}document_version\0\u{3}blend_modes\0\u{3}mask_sources\0\u{3}export_default_format\0\u{3}export_default_quality\0\u{3}export_denoise_available\0\u{3}export_upscale_available\0\u{3}pipeline_environment\0\u{3}pipeline_minor\0\u{1}features\0\u{3}export_formats\0\u{3}working_space\0\u{3}engine_epoch\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -8756,6 +8764,8 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
       case 10: try { try decoder.decodeSingularInt32Field(value: &self.pipelineMinor) }()
       case 11: try { try decoder.decodeRepeatedStringField(value: &self.features) }()
       case 12: try { try decoder.decodeRepeatedStringField(value: &self.exportFormats) }()
+      case 13: try { try decoder.decodeSingularStringField(value: &self.workingSpace) }()
+      case 14: try { try decoder.decodeSingularInt32Field(value: &self.engineEpoch) }()
       default: break
       }
     }
@@ -8798,6 +8808,12 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if !self.exportFormats.isEmpty {
       try visitor.visitRepeatedStringField(value: self.exportFormats, fieldNumber: 12)
     }
+    if !self.workingSpace.isEmpty {
+      try visitor.visitSingularStringField(value: self.workingSpace, fieldNumber: 13)
+    }
+    if self.engineEpoch != 0 {
+      try visitor.visitSingularInt32Field(value: self.engineEpoch, fieldNumber: 14)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -8814,6 +8830,8 @@ extension Vurio_Dedup_ToolDescriptors: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.pipelineMinor != rhs.pipelineMinor {return false}
     if lhs.features != rhs.features {return false}
     if lhs.exportFormats != rhs.exportFormats {return false}
+    if lhs.workingSpace != rhs.workingSpace {return false}
+    if lhs.engineEpoch != rhs.engineEpoch {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }
