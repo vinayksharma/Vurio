@@ -155,7 +155,7 @@ One row per container; the agent keeps it current (rule 3).
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
 | 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
-| 1 | `run/verify-built` | to do | | |
+| 1 | `run/verify-built` | in progress | | 2026-12-27: EJECT-FOLD-1 and AUDIT-1's first part pass (eject and restore are both in `audit_events`). EXPORT-1: ⇧⌘E on a RAW file, a whole day from its card, the "(2)" name, the progress line and the settings carry-over pass. Still to run: EXPORT-1's two switches, search results and cancel; CAT-1..5's open points; CAP-1b's knob sliders; SPEC-1 1e. Works in the worktree `../vurio-worktrees/offline-watcher` (already built). |
 | 2 | `eject-fold-manual` | to do | | |
 | 3 | `audit-trail` | to do | | |
 | 4 | `strip-fill-width` | to do | | not started: the fault has to be seen in a resized window first (screen locked) |
@@ -634,7 +634,9 @@ One row per container; the agent keeps it current (rule 3).
   clip their input (`curves`, `levels`, `hsl`). Not checked by the
   run: the second floor machine (RTX 4070 class).
 
-- **AUDIT-1 — audit trail.** *First part built 2026-12-26, not yet run in
+- **AUDIT-1 — audit trail.** *First part built 2026-12-26; run in the
+  trial app 2026-12-27 (an eject and a restore each left a row in
+  `audit_events` with the paths). Was: not yet run in
   the app.* A table `audit_events` (event, file, path before, a JSON
   detail, who asked, when) that is only ever added to; `AuditOps` writes
   it. Today it records each eject and each restore done through the
@@ -643,7 +645,11 @@ One row per container; the agent keeps it current (rule 3).
   (delete, export, edits, catalogue changes), a real device or user
   identity for the actor, and a place in the app to read the trail.
 - **EJECT-FOLD-1 — old ejects fold into one tile a day.** *Built
-  2026-12-26, not yet run in the app.* A photo ejected longer ago than
+  2026-12-26; run in the trial app 2026-12-27: Delete ejects in the
+  viewer and moves on, an eject aged three days shows as one tile with
+  its count at the tail of the day on VU, the viewer leaves it out of
+  the strip and its restore capsule brought it back. Not run: the tile's
+  own click on VU, the delay in Settings, a search being active.* A photo ejected longer ago than
   the delay (Settings › Ejected Photos, a day by default, kept in the
   catalogue) is not shown on its own: VU shows one tile at the tail of
   the day's reel with the count, which restores them all, and the viewer

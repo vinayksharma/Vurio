@@ -126,3 +126,23 @@ Taller than wide: 21. With ISO recorded: 207. With a lens named: 206.
 | The exported JPEGs as originals | they are the owner's exports: already edited, 8 bit, most from one camera (Canon EOS 20D) |
 | Faces of known people, named clusters | nothing in the set says who is in a picture |
 | Very large libraries (speed, paging) | 207 files |
+
+## Found while checking in the trial app (2026-12-27)
+
+- **Exports go to `~/.vurio-trial/<name>/exports_out`.** The app carries
+  its export folder from the shared defaults into a new catalogue, and
+  the owner's is the real exports folder, which the run may only read.
+  `start` now points both the defaults and the catalogue at the trial's
+  own folder; `stop` puts the defaults back.
+- **Keys: use `osascript`, not `cliclick kp:`.** `cliclick kp:delete` and
+  `kp:return` did not reach the app; `osascript -e 'tell application
+  "System Events" to key code 51'` (Delete), `53` (Esc) and `keystroke
+  "e" using {shift down, command down}` did.
+- **A folder picker** takes `cliclick kd:cmd,shift t:g ku:cmd,shift`, the
+  typed path, then a double-click on the suggested row and a click on
+  Open (Return was not taken).
+- **A double-click on a duplicate group's tile opens the group**, not the
+  viewer; the positions of the tiles after it change.
+- **An eject older than a day** is made by stopping the trial and setting
+  `ejected_at` back in the trial catalogue's `ejected_files_history`.
+

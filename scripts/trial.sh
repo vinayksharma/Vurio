@@ -153,6 +153,15 @@ start)
   # The app's preferences domain is shared with the owner's app: keep what
   # is there and put it back on stop.
   [ -f "$T/defaults.before.plist" ] || defaults export VURIO "$T/defaults.before.plist" 2>/dev/null
+  # The app carries its export folder from these defaults into a new
+  # catalogue. The owner's is their real exports folder, which the run may
+  # only read: a trial exports into the trial instead. Both places are
+  # set, the defaults (a new catalogue) and the catalogue (an old one).
+  mkdir -p "$T/exports_out"
+  defaults write VURIO exportFolder "$T/exports_out"
+  if [ -f "$CAT/catalogue.db" ]; then
+    sqlite3 "$CAT/catalogue.db" "update user_settings set value = json_set(value,'\$.folder','$T/exports_out') where key='export.settings'" 2>/dev/null
+  fi
   server_start
   VURIO_INSTANCE_GROUP="$GROUP" "$APP_BIN" >>"$T/app.log" 2>&1 &
   echo $! > "$T/app.pid"
