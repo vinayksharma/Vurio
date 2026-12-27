@@ -155,7 +155,7 @@ One row per container; the agent keeps it current (rule 3).
 | # | Branch | State | Pull request | Note |
 |---|---|---|---|---|
 | 0 | `run/trial-harness` | merged | #101 | Merged 2026-12-27. Checked in the trial app with the screen unlocked: the window is placed, a screenshot is taken, a double-click opens a RAW file in the viewer, a click adds a tool, the drag helper moves a slider, the scroll helper scrolls the library; stop leaves nothing running. |
-| 1 | `run/verify-built` | to do | | |
+| 1 | `run/verify-built` | in progress | #107 | 2026-12-27: EJECT-FOLD-1 and AUDIT-1's first part pass. EXPORT-1: ⇧⌘E on a RAW file, a whole day, the "(2)" name, the progress line and the settings carry-over pass. Still to run: see the checklist in #107. Works in the worktree `../vurio-worktrees/offline-watcher` (already built, branch `run/verify-built` checked out there). |
 | 2 | `eject-fold-manual` | to do | | |
 | 3 | `audit-trail` | to do | | |
 | 4 | `strip-fill-width` | to do | | not started: the fault has to be seen in a resized window first (screen locked) |
