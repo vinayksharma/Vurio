@@ -1,0 +1,74 @@
+{
+  "format": "vurio-pipeline",
+  "version": 1,
+  "environment": "vurio.pipeline.v1",
+  "pipelines": [
+    {
+      "name": "Window light portrait",
+      "description": "Darkens the top of the frame, puts a warm oval of light on the face, blurs the bottom-right corner, holds back the brightest highlights and deepens blues outside the face.",
+      "nodes": [
+        {"id": "top_darker", "tool": "exposure", "params": {"version": 1, "ev": -1.0}},
+        {"id": "top", "name": "Top third darker",
+         "merge": {"blend": "normal", "strength": 1},
+         "mask": {"components": [
+           {"source": "linear", "params": {"version": 1, "x0": 0.5, "y0": 0.33, "x1": 0.5, "y1": 0.5}}
+         ], "feather": 0.02}},
+
+        {"id": "face_brighter", "tool": "exposure", "params": {"version": 1, "ev": 0.5}},
+        {"id": "face_warmer", "tool": "white_balance", "params": {"version": 2, "temperature": 0.05}},
+        {"id": "face", "name": "Light on the face",
+         "merge": {"blend": "normal", "strength": 1},
+         "mask": {"components": [
+           {"source": "radial", "params": {"version": 1, "cx": 0.4, "cy": 0.35, "rx": 0.19, "ry": 0.24, "rotation": 0, "softness": 0.6}}
+         ]}},
+
+        {"id": "blues_deeper", "tool": "hsl", "params": {"version": 1, "blue_sat": 0.2, "blue_lum": -0.15}},
+        {"id": "blues", "name": "Deeper blues outside the face",
+         "merge": {"blend": "normal", "strength": 1},
+         "mask": {"components": [
+           {"source": "full", "params": {"version": 1}},
+           {"source": "radial", "op": "subtract", "params": {"version": 1, "cx": 0.4, "cy": 0.35, "rx": 0.19, "ry": 0.24, "rotation": 0, "softness": 0.6}}
+         ]}},
+
+        {"id": "highlights_down", "tool": "exposure", "params": {"version": 1, "ev": -0.25}},
+        {"id": "highlights", "name": "Brightest highlights held back",
+         "merge": {"blend": "normal", "strength": 1},
+         "mask": {"components": [
+           {"source": "luminance", "params": {"version": 1, "lo": 0.95, "hi": 1.0, "knee": 0.1}}
+         ]}},
+
+        {"id": "corner_blur", "tool": "blur", "params": {"version": 1, "radius": 0.02, "linear": true}},
+        {"id": "corner", "name": "Blurred bottom-right corner",
+         "merge": {"blend": "normal", "strength": 1},
+         "mask": {"components": [
+           {"source": "brush", "params": {"version": 1, "softness": 0.8,
+             "strokes": [{"r": 0.1, "p": [[0.70, 0.95], [0.84, 0.825], [0.98, 0.70]]}]}}
+         ]}}
+      ],
+      "edges": [
+        {"from": "in", "to": "top_darker"},
+        {"from": "top_darker", "to": "top", "port": "layer"},
+        {"from": "in", "to": "top"},
+
+        {"from": "top", "to": "face_brighter"},
+        {"from": "face_brighter", "to": "face_warmer"},
+        {"from": "face_warmer", "to": "face", "port": "layer"},
+        {"from": "top", "to": "face"},
+
+        {"from": "face", "to": "blues_deeper"},
+        {"from": "blues_deeper", "to": "blues", "port": "layer"},
+        {"from": "face", "to": "blues"},
+
+        {"from": "blues", "to": "highlights_down"},
+        {"from": "highlights_down", "to": "highlights", "port": "layer"},
+        {"from": "blues", "to": "highlights"},
+
+        {"from": "highlights", "to": "corner_blur"},
+        {"from": "corner_blur", "to": "corner", "port": "layer"},
+        {"from": "highlights", "to": "corner"},
+
+        {"from": "corner", "to": "out"}
+      ]
+    }
+  ]
+}

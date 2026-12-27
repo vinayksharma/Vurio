@@ -125,6 +125,24 @@ namespace MediaDedup::Adjustments::PipelineGraph
                 return true;
             }
 
+            // Whether walking back from `end` along default inputs arrives
+            // at `start`.
+            bool reaches(const std::string &start, const std::string &end) const
+            {
+                std::string at = end;
+                size_t guard = nodes.size() + 2;
+                while (at != start)
+                {
+                    if (at == kIn || guard-- == 0)
+                        return false;
+                    auto it = base_input.find(at);
+                    if (it == base_input.end())
+                        return false;
+                    at = it->second;
+                }
+                return true;
+            }
+
             // The chain for the line from `start` to `end`.
             bool chainFor(const std::string &start, const std::string &end, nlohmann::json &chain, int depth)
             {
@@ -135,9 +153,12 @@ namespace MediaDedup::Adjustments::PipelineGraph
                 if (!line(start, end, path, "'" + end + "' is not reached from '" + start + "'"))
                     return false;
                 std::string fork = start; // the nearest node before a run of merges
+                std::string before = start; // the node this one's base comes from
                 nlohmann::json *split = nullptr;
                 for (const std::string &id : path)
                 {
+                    const std::string base = before;
+                    before = id;
                     if (!placed.insert(id).second)
                         return fail("'" + id + "' is used in two places; a step's picture can go on to one step, "
                                                "or fork into branches that are merged back");
@@ -151,6 +172,14 @@ namespace MediaDedup::Adjustments::PipelineGraph
                     auto layer = layer_input.find(id);
                     if (layer == layer_input.end())
                         return fail("merge '" + id + "' has no \"layer\" input");
+                    // A branch that reads the picture after the merge before
+                    // it starts a fork of its own there: one split after
+                    // another, not one more branch of the same split.
+                    if (split && base != fork && reaches(base, layer->second))
+                    {
+                        fork = base;
+                        split = nullptr;
+                    }
                     nlohmann::json lane = nodes[id];
                     nlohmann::json steps;
                     std::vector<std::string> probe;

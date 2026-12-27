@@ -3269,7 +3269,7 @@ struct Vurio_Dedup_MaskSourceStatus: Sendable {
   // `Message` and `Message+*Additions` files in the SwiftProtobuf library for
   // methods supported on all messages.
 
-  /// The source: "subject", "sky", "people", "faces" or "prompt".
+  /// The source: "subject", "sky", "people", "skin", "faces" or "prompt".
   var id: String = String()
 
   /// What computes it: "vision", "onnx" or "database".

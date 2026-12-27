@@ -87,7 +87,7 @@ namespace MediaDedup::Adjustments
 
     const std::vector<std::string> &MaskService::detectedSources()
     {
-        static const std::vector<std::string> ids = {"subject", "sky", "people", "faces", "prompt"};
+        static const std::vector<std::string> ids = {"subject", "sky", "people", "skin", "faces", "prompt"};
         return ids;
     }
 
@@ -189,7 +189,7 @@ namespace MediaDedup::Adjustments
             return static_cast<bool>(faces_);
         if (source == "prompt" || source == "sky")
             return MaskDetectors::promptStatus().available;
-        if (source == "people")
+        if (source == "people" || source == "skin")
             return MaskDetectors::peopleStatus().available;
         if (source == "subject")
             return MaskDetectors::subjectBackendRegistered() || MaskDetectors::promptStatus().available;
@@ -238,6 +238,11 @@ namespace MediaDedup::Adjustments
             s.loaded = people.loaded;
             s.available = enabled && people.available;
             s.note = people.available ? "MediaPipe selfie segmentation" : people.note;
+            out.push_back(s);
+            // Skin is the people detector's coverage, kept where the
+            // picture is skin coloured: it is there when people is.
+            s.id = "skin";
+            s.note = people.available ? "the people mask, where the picture is skin coloured" : people.note;
             out.push_back(s);
         }
         {

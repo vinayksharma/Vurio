@@ -800,6 +800,77 @@
                 }
               },
               {
+                "title": "Skin",
+                "description": "The skin of the people in the photograph: the area the people mask covers, kept only where the picture is skin coloured, so clothes, hair, eyes and the background are left out. Skin of every depth is taken, pale to dark, lit or in shade, because the test is on colour with the brightness divided out; skin under strongly coloured light, skin so underexposed that it has gone grey, and any skin in a black-and-white picture are missed. It needs the same person segmentation model as people: if that is not installed, is still working, or finds nobody, the coverage is zero everywhere.",
+                "type": "object",
+                "required": [
+                  "source"
+                ],
+                "properties": {
+                  "source": {
+                    "const": "skin"
+                  },
+                  "version": {
+                    "type": "integer"
+                  },
+                  "op": {
+                    "enum": [
+                      "add",
+                      "subtract",
+                      "intersect"
+                    ],
+                    "description": "How a component combines with the coverage built by the components before it: add (union, the larger of the two), subtract (remove this component's area), intersect (keep only where both cover). Default add. The first component's op is ignored: it simply starts the coverage."
+                  },
+                  "params": {
+                    "type": "object",
+                    "properties": {
+                      "version": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1
+                      },
+                      "tolerance": {
+                        "title": "Colour tolerance",
+                        "description": "How far a pixel's colour may be from typical skin colour and still count, 0 to 1. Lower keeps only what is plainly skin; higher takes in flushed or tanned skin, lips, and more of anything skin coloured that a person wears or holds.",
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1.0,
+                        "default": 0.5
+                      },
+                      "refine": {
+                        "title": "Sharpen edges (SAM)",
+                        "description": "Sharpens the detector's coarse outline with a segmentation model (SAM). Ignored when that model is not installed.",
+                        "type": "boolean",
+                        "default": true
+                      },
+                      "threshold": {
+                        "title": "Threshold",
+                        "description": "The people detector's confidence (0 to 1) at which a pixel counts as half inside a person, before the colour test. Lower includes more of the picture, higher only what the detector is sure of.",
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 1.0,
+                        "default": 0.5
+                      },
+                      "softness": {
+                        "title": "Softness",
+                        "description": "Half-width of the transition around the threshold: coverage rises from 0 at threshold minus softness to 1 at threshold plus softness. 0 gives a hard edge.",
+                        "type": "number",
+                        "minimum": 0.0,
+                        "maximum": 0.5,
+                        "default": 0.15
+                      },
+                      "snap": {
+                        "title": "Follow image edges",
+                        "description": "When on, the boundary of the people area is moved onto nearby edges in the picture (within about 2.5% of the shorter side) before the colour test.",
+                        "type": "boolean",
+                        "default": true
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              {
                 "title": "Faces",
                 "description": "A soft ellipse over each face the library has recorded for this photograph. It uses the library's stored face boxes, not a model run at render time. If face detection is disabled or the photograph has no recorded faces, the coverage is zero everywhere.",
                 "type": "object",
@@ -3480,7 +3551,7 @@
             },
             "lut": {
               "title": "Table",
-              "description": "The id of a table already stored in the server's LUT library (a hash of its contents, not a file path or name). Empty means no change. An id that is not in the library also changes nothing, without an error.",
+              "description": "Which table. In a pipeline file: the key of a table carried in the file's top-level `luts` (any name you choose); a key the file does not carry is refused, and the server replaces it on import with the id it stores the table under. In a photograph's stored chain: that id (a hash of the table, never a file path). Empty means no change, and so does an id that is no longer in the library, without an error.",
               "type": "string",
               "default": ""
             }

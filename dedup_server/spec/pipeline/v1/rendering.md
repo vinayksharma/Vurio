@@ -69,6 +69,12 @@ parameters change nothing does not run. A driver replaces a parameter's
 stored value with the value it gives for the photograph before anything
 is rendered, so this document only ever sees numbers.
 
+This document speaks of *splits* and *lanes*, the form a pipeline runs
+in. A pipeline file writes the same thing as forks, branches and merge
+nodes: the branches that fork from one step are the lanes of one split,
+each merge node being a lane's mask, blend and strength; a branch that
+forks from a merge node starts a new split there.
+
 A *split* node holds lanes. Every lane starts from the picture entering
 the split. The lanes are merged into that picture in their order: the
 second lane is merged over the result of the first, but its own steps
@@ -130,7 +136,7 @@ a domain `min`, `max` per channel (0 and 1 when the file gives none). The
 table is the content of a 3D `.cube` file (Adobe's Cube LUT specification
 1.0): entry (r, g, b) is the `((b·N + g)·N + r)`-th of the file, red
 changing fastest. A pipeline file carries the tables its steps name under
-`luts` (docs §5g). With `v` the pixel's encoded R, G, B, per channel `c`:
+`luts`, each as the text of its `.cube` file. With `v` the pixel's encoded R, G, B, per channel `c`:
 
 ```
 t_c = clip01((v_c − min_c) / (max_c − min_c)) · (N − 1)
@@ -207,8 +213,10 @@ parent's coverage.
 A mask that depends on the picture reads the picture entering the split.
 `luminance` and `color_range` read *encoded* values, so their parameters
 mean what a person sees (a luminance mask from 0.5 covers what looks
-half bright or brighter). Geometric masks (`full`, `linear`, `radial`)
-and detected masks do not read pixel values. A mask's coordinates are
+half bright or brighter). `skin` is the `people` detection multiplied
+by a colour test on encoded values. Geometric masks (`full`, `linear`,
+`radial`, `brush`) and the other detected masks do not read pixel
+values. A mask's coordinates are
 fractions of the picture before any geometry step, so a mask stays on
 the same part of the picture when a step above it turns or crops.
 

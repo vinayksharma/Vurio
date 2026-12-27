@@ -134,6 +134,37 @@ namespace MediaDedup::Adjustments
                                    0.3 * std::sqrt(mean_rg[0] * mean_rg[0] + mean_yb[0] * mean_yb[0]);
             out.values[kColourfulness] = clamp01(measure / 100.0);
         }
+        {
+            cv::Mat smooth, lab;
+            cv::blur(gamma, smooth, cv::Size(5, 5));
+            cv::cvtColor(smooth, lab, cv::COLOR_BGR2Lab); // L 0..100, a and b about -127..127
+            constexpr int kBands = 64;
+            double sum_a[kBands] = {0}, sum_b[kBands] = {0};
+            int count[kBands] = {0};
+            auto band = [](float l) { return std::min(kBands - 1, std::max(0, static_cast<int>(l / 100.0f * kBands))); };
+            for (int y = 0; y < lab.rows; ++y)
+            {
+                const cv::Vec3f *row = lab.ptr<cv::Vec3f>(y);
+                for (int x = 0; x < lab.cols; ++x)
+                {
+                    const int k = band(row[x][0]);
+                    sum_a[k] += row[x][1], sum_b[k] += row[x][2], ++count[k];
+                }
+            }
+            double left = 0;
+            for (int y = 0; y < lab.rows; ++y)
+            {
+                const cv::Vec3f *row = lab.ptr<cv::Vec3f>(y);
+                for (int x = 0; x < lab.cols; ++x)
+                {
+                    const int k = band(row[x][0]);
+                    const double da = row[x][1] - sum_a[k] / count[k], db = row[x][2] - sum_b[k] / count[k];
+                    left += da * da + db * db;
+                }
+            }
+            const double residual = std::sqrt(left / static_cast<double>(std::max<size_t>(1, lab.total())));
+            out.values[kMonochrome] = residual < kMonochromeResidual ? 1.0 : 0.0;
+        }
 
         if (!has_iso && small.cols > 4 && small.rows > 4)
         {

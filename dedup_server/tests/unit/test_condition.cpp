@@ -94,7 +94,7 @@ TEST(ConditionTest, AFailureWhileRunningIsAnErrorNotAnAnswer)
 TEST(ConditionTest, TheFieldsAreTheEnvironmentsDeclarations)
 {
     const auto fields = ConditionEngine::instance().fields();
-    ASSERT_EQ(fields.size(), 24u);
+    ASSERT_EQ(fields.size(), 25u);
     EXPECT_EQ(fields[0].path, "source.iso");
     EXPECT_EQ(fields[0].kind, "number");
     EXPECT_TRUE(fields[0].optional);

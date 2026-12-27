@@ -2470,7 +2470,7 @@ message SharedFrame {
 
 // The state of one detected mask source.
 message MaskSourceStatus {
-  // The source: "subject", "sky", "people", "faces" or "prompt".
+  // The source: "subject", "sky", "people", "skin", "faces" or "prompt".
   string id = 1;
   // What computes it: "vision", "onnx" or "database".
   string backend = 2;

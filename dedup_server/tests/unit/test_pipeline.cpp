@@ -95,6 +95,42 @@ TEST(PipelineTest, AChainBecomesAFlatGraphAndComesBackTheSame)
     EXPECT_EQ(PipelineGraph::fromChain(back)["edges"], graph["edges"]);
 }
 
+// One masked change after another: the second branch reads the picture
+// the first merge made. It is a split of its own, not a second lane, and
+// what a recipe with two splits in a row is exported as is read back.
+TEST(PipelineTest, ABranchMayForkFromTheMergeBeforeIt)
+{
+    const json chain = json::parse(R"([
+        {"tool":"exposure","params":{"version":1,"ev":0.2}},
+        {"tool":"split","lanes":[{"name":"Top","merge":{},"steps":[{"tool":"exposure","params":{"version":1,"ev":-1.0}}]},
+                                 {"name":"Also top","merge":{},"steps":[]}]},
+        {"tool":"split","lanes":[{"name":"Face","merge":{},"steps":[{"tool":"exposure","params":{"version":1,"ev":0.5}}]}]},
+        {"tool":"split","lanes":[{"name":"Nothing","merge":{},"steps":[]}]}
+    ])");
+    const json graph = PipelineGraph::fromChain(chain);
+    json back;
+    std::string error;
+    ASSERT_TRUE(PipelineGraph::toChain(graph, back, error)) << error;
+    EXPECT_EQ(AdjustmentDocument::canonicalOf(back), AdjustmentDocument::canonicalOf(chain));
+    ASSERT_EQ(back.size(), 4u);
+    EXPECT_EQ(back[1]["lanes"].size(), 2u) << "two branches of one fork stay one split";
+    EXPECT_EQ(back[2]["lanes"][0]["name"], "Face");
+    EXPECT_EQ(back[3]["lanes"][0]["name"], "Nothing");
+    EXPECT_EQ(PipelineGraph::fromChain(back)["edges"], graph["edges"]);
+
+    // Written by hand, straight from "in".
+    const json by_hand = json::parse(R"({"nodes":[
+        {"id":"dark","tool":"exposure","params":{"version":1,"ev":-1.0}},{"id":"top","merge":{}},
+        {"id":"lift","tool":"exposure","params":{"version":1,"ev":0.5}},{"id":"face","merge":{}}],
+      "edges":[{"from":"in","to":"dark"},{"from":"dark","to":"top","port":"layer"},{"from":"in","to":"top"},
+               {"from":"top","to":"lift"},{"from":"lift","to":"face","port":"layer"},{"from":"top","to":"face"},
+               {"from":"face","to":"out"}]})");
+    ASSERT_TRUE(PipelineGraph::toChain(by_hand, back, error)) << error;
+    ASSERT_EQ(back.size(), 2u);
+    EXPECT_EQ(back[0]["lanes"][0]["steps"][0]["id"], "dark");
+    EXPECT_EQ(back[1]["lanes"][0]["steps"][0]["id"], "lift");
+}
+
 TEST(PipelineTest, AnEmptyChainIsInStraightToOut)
 {
     const json graph = PipelineGraph::fromChain(json::array());
@@ -167,13 +203,8 @@ TEST(PipelineTest, AGraphTheEngineCannotRunIsRefused)
     EXPECT_NE(late.find("'m'"), std::string::npos) << late;
     EXPECT_NE(late.find("fork"), std::string::npos) << late;
 
-    // The second branch reads the first merge's result instead of the fork.
-    const std::string chained = refusal(graphOf(
-        {tool("a"), tool("x"), merge("m1"), tool("y"), merge("m2")},
-        {edge("in", "a"), edge("a", "x"), edge("x", "m1", "layer"), edge("a", "m1"), edge("m1", "y"),
-         edge("y", "m2", "layer"), edge("m1", "m2"), edge("m2", "out")}));
-    EXPECT_NE(chained.find("'m1'"), std::string::npos) << chained;
-    EXPECT_NE(chained.find("two places"), std::string::npos) << chained;
+    // (A second branch that reads the first merge's result is a split of
+    // its own, which the engine runs: ABranchMayForkFromTheMergeBeforeIt.)
 
     // One step feeding two branches' worth of merges through the same step.
     const std::string shared = refusal(graphOf(

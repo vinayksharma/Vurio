@@ -62,7 +62,7 @@ namespace
 TEST(MaskSourceTest, RegistryServesFiveProceduralSourcesFirst)
 {
     const auto &sources = MaskRegistry::instance().sources();
-    ASSERT_EQ(sources.size(), 11u) << "six procedural (brush since CHAIN-7c), five detected (CHAIN-5, sky)";
+    ASSERT_EQ(sources.size(), 12u) << "six procedural (brush since CHAIN-7c), six detected (CHAIN-5, sky, skin)";
     EXPECT_EQ(sources[0]->id(), "full");
     EXPECT_NE(MaskRegistry::instance().find("radial"), nullptr);
     for (size_t i = 0; i < 5; ++i)

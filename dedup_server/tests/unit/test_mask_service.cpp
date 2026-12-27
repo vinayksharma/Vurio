@@ -137,8 +137,8 @@ TEST(MaskServiceTest, RegistryServesTheDetectedSourcesBehindTheSameInterface)
     for (const MaskSource *m : sources)
         if (m->detected())
             ++detected;
-    EXPECT_EQ(detected, 5);
-    for (const char *id : {"subject", "sky", "people", "faces", "prompt"})
+    EXPECT_EQ(detected, 6);
+    for (const char *id : {"subject", "sky", "people", "skin", "faces", "prompt"})
     {
         const MaskSource *m = MaskRegistry::instance().find(id);
         ASSERT_NE(m, nullptr) << id;
@@ -310,6 +310,41 @@ TEST_F(ServiceFixture, DetectedMaskFollowsThePictureThroughGeometryAboveTheSplit
     soft.render(g, 0, nullptr, options);
     ChainEngine::ensure(g, Frame::Domain::Encoded); // read below as encoded values
     EXPECT_NEAR(g.pixels.at<cv::Vec3f>(100, 100)[0], three_down, 0.01f);
+    EXPECT_EQ(calls.load(), 1);
+}
+
+// Skin is the people the detector found, kept where the picture is skin
+// coloured: pale and dark skin inside the person are taken, their blue
+// shirt is not, and nothing skin coloured outside the person is.
+TEST_F(ServiceFixture, SkinIsThePeopleMaskWhereThePictureIsSkinColoured)
+{
+    configure();
+    EXPECT_TRUE(MaskService::instance().available("skin")) << "there when people is";
+    // The detector covers the square at (90..110, 90..110). Rows of the
+    // picture: pale skin, dark skin, a blue shirt; all of them run across
+    // the whole width, so each is inside the person and outside it.
+    cv::Mat picture(200, 400, CV_8UC3, cv::Scalar(140, 170, 220)); // pale skin (B, G, R)
+    picture(cv::Rect(0, 97, 400, 6)).setTo(cv::Scalar(60, 80, 120));  // dark skin
+    picture(cv::Rect(0, 103, 400, 97)).setTo(cv::Scalar(200, 90, 40)); // blue
+    RenderPlan plan = compile(json::array({split(json::array(
+        {lane(json{{"components", json::array({{{"source", "skin"}, {"params", {{"softness", 0.0}, {"snap", false}}}}})}},
+              json::array({node("exposure", {{"version", 1}, {"ev", -3.0}})}))}))}));
+    Frame f = ChainEngine::fromBgr8(picture);
+    RenderPlan::RenderOptions options;
+    options.file_path = "/p/a.jpg";
+    options.inline_masks = true;
+    plan.render(f, 0, nullptr, options);
+    ChainEngine::ensure(f, Frame::Domain::Encoded);
+    auto red = [&](int x, int y) { return f.pixels.at<cv::Vec3f>(y, x)[2]; };
+    EXPECT_LT(red(100, 93), 0.45f) << "pale skin inside the person went dark";
+    EXPECT_LT(red(100, 100), 0.25f) << "dark skin inside the person went dark";
+    EXPECT_NEAR(red(100, 107), 40 / 255.0f, 2e-3) << "the shirt is not skin";
+    EXPECT_NEAR(red(300, 93), 220 / 255.0f, 2e-3) << "skin colour outside the person is left";
+    EXPECT_NEAR(red(300, 100), 120 / 255.0f, 2e-3);
+    EXPECT_EQ(calls.load(), 1) << "one detection, the people one";
+    cv::Mat people;
+    ASSERT_EQ(MaskService::instance().coverage("/p/a.jpg", "people", json{{"refine", true}}, false, people), MaskService::Status::Ready)
+        << "skin and people share the detection";
     EXPECT_EQ(calls.load(), 1);
 }
 

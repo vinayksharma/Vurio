@@ -121,6 +121,30 @@ TEST(SceneSignalsTest, WithoutExposureThePictureAloneAnswers)
     EXPECT_GT(SceneSignals::measure(vivid, {}).value("colourfulness"), 0.9);
     EXPECT_LT(SceneSignals::measure(flat(110, 118, 126), {}).value("colourfulness"), 0.1) << "a faint cast";
 
+    // Black and white, plain or toned, against colour however muted.
+    EXPECT_EQ(grey.value("monochrome", -1), 1.0);
+    EXPECT_EQ(SceneSignals::measure(halves, {}).value("monochrome", -1), 1.0);
+    EXPECT_EQ(SceneSignals::measure(vivid, {}).value("monochrome", -1), 0.0);
+    cv::Mat sepia(300, 400, CV_8UC3), split_toned(300, 400, CV_8UC3), muted(300, 400, CV_8UC3);
+    for (int y = 0; y < 300; ++y)
+        for (int x = 0; x < 400; ++x)
+        {
+            const double v = x / 399.0; // a ramp of tones, black to white
+            sepia.at<cv::Vec3b>(y, x) = cv::Vec3b(cv::saturate_cast<uchar>(255 * v * 0.72), cv::saturate_cast<uchar>(255 * v * 0.9),
+                                                  cv::saturate_cast<uchar>(255 * v));
+            // Blue shadows, yellow highlights.
+            split_toned.at<cv::Vec3b>(y, x) = cv::Vec3b(cv::saturate_cast<uchar>(255 * (v + 0.10 * (1 - v) - 0.08 * v)),
+                                                        cv::saturate_cast<uchar>(255 * v),
+                                                        cv::saturate_cast<uchar>(255 * (v - 0.06 * (1 - v) + 0.08 * v)));
+            // The same tones, faintly green above and faintly red below.
+            const double g = y < 150 ? 1.06 : 0.94, r = y < 150 ? 0.94 : 1.06;
+            muted.at<cv::Vec3b>(y, x) = cv::Vec3b(cv::saturate_cast<uchar>(255 * v * 0.95), cv::saturate_cast<uchar>(255 * v * 0.95 * g),
+                                                  cv::saturate_cast<uchar>(255 * v * 0.95 * r));
+        }
+    EXPECT_EQ(SceneSignals::measure(sepia, {}).value("monochrome", -1), 1.0) << "one tint that follows the tones";
+    EXPECT_EQ(SceneSignals::measure(split_toned, {}).value("monochrome", -1), 1.0) << "two tints that follow the tones";
+    EXPECT_EQ(SceneSignals::measure(muted, {}).value("monochrome", -1), 0.0) << "two colours at the same tone";
+
     SceneSignals none = SceneSignals::measure(cv::Mat(), {});
     EXPECT_TRUE(none.values.empty());
     EXPECT_TRUE(SceneSignals::measure(cv::Mat(), exposure(100, 0.01, 8)).has("scene_brightness"));
