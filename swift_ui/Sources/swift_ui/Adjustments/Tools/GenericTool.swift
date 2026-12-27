@@ -496,7 +496,8 @@ struct ParamSlider: View {
             }
             HStack(spacing: 6) {
                 NumericReadout(value: $value, range: range, step: step, defaultValue: defaultValue,
-                               format: { Self.text($0, in: range) }, decimals: Self.decimals(for: range),
+                               format: { Self.text($0, in: range, step: step) },
+                               decimals: Self.decimals(for: range, step: step),
                                isEnabled: isEnabled, onEditing: onEditing)
                 TickSlider(value: $value, range: range, step: step, defaultValue: defaultValue,
                            trackColors: trackColors, onEditing: onEditing)
@@ -508,16 +509,27 @@ struct ParamSlider: View {
     }
 
     /// Signed with two decimals for a small symmetric range (−1…1 EV),
-    /// two decimals up to a span of 20, whole numbers beyond.
-    static func text(_ value: Double, in range: ClosedRange<Double>) -> String {
+    /// two decimals up to a span of 20, whole numbers beyond; more
+    /// decimals when the step is finer than a hundredth.
+    static func text(_ value: Double, in range: ClosedRange<Double>, step: Double = 0) -> String {
         let span = range.upperBound - range.lowerBound
+        let fine = fineDecimals(step)
+        if fine > 2 { return String(format: "%+.\(fine)f", value) }
         if span <= 2.5 { return String(format: "%+.2f", value) }
         if span <= 20 { return String(format: "%.2f", value) }
         return String(format: "%.0f", value)
     }
 
-    static func decimals(for range: ClosedRange<Double>) -> Int {
-        range.upperBound - range.lowerBound <= 20 ? 2 : 0
+    static func decimals(for range: ClosedRange<Double>, step: Double = 0) -> Int {
+        max(fineDecimals(step), range.upperBound - range.lowerBound <= 20 ? 2 : 0)
+    }
+
+    /// CATCHUP-3: a step finer than a hundredth (a lens coefficient moves
+    /// in thousandths or less) is shown with the decimals it moves in, up
+    /// to four. 0 for any other step.
+    static func fineDecimals(_ step: Double) -> Int {
+        guard step > 0, step < 0.01 else { return 0 }
+        return min(4, Int((-log10(step)).rounded(.up)))
     }
 }
 

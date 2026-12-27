@@ -49,11 +49,11 @@ struct LensProfilePicker: View {
                             Button(name) { find(lens: name) }
                         }
                     } label: {
-                        Text("Choose lens")
+                        Text("Choose lens").font(.system(size: 11))
                     }
                     .menuStyle(.borderlessButton)
+                    .controlSize(.small)
                     .fixedSize()
-                    .font(.system(size: 11))
                 }
                 Button(busy ? "…" : "Find") { find(lens: "") }
                     .controlSize(.small)

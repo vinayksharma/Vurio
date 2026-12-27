@@ -166,11 +166,16 @@ namespace MediaDedup::Adjustments
             if (fits(l, *camera))
                 fitting.push_back(&l);
 
+        // A lens can be in the data more than once, calibrated on sensors
+        // of different sizes: the one nearest this camera's is used.
+        auto nearer = [&](const Lens *l, const Lens *than) {
+            return !than || std::fabs(l->crop - camera->crop) < std::fabs(than->crop - camera->crop);
+        };
         const Lens *lens = nullptr;
         if (!chosen.empty())
         {
             for (const Lens *l : fitting)
-                if (l->model == chosen)
+                if (l->model == chosen && nearer(l, lens))
                     lens = l;
             if (!lens)
             {
@@ -204,7 +209,7 @@ namespace MediaDedup::Adjustments
                         const bool same = key == want;
                         const bool part = want.find(key) != std::string::npos || key.find(want) != std::string::npos;
                         const size_t score = same ? 1000000 : (part ? std::min(key.size(), want.size()) : 0);
-                        if (score > best)
+                        if (score > best || (score > 0 && score == best && nearer(l, lens)))
                         {
                             best = score;
                             lens = l;
@@ -333,7 +338,7 @@ namespace MediaDedup::Adjustments
                                              {out.colour, "colour fringes"},
                                              {out.vignetting, "vignetting"}})
                 if (!have)
-                    missing += std::string(missing.empty() ? "" : ", ") + what;
+                    missing += std::string(missing.empty() ? "" : " or ") + what;
             if (!missing.empty())
                 out.message = "The profile has no " + missing + ".";
         }

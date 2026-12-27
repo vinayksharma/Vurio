@@ -21,3 +21,13 @@ import Foundation
     #expect(LensProfileReply.settings(fromJSON: "[1, 2]") == nil)
     #expect(LensProfileReply.settings(fromJSON: "{}")?.numbers.isEmpty == true)
 }
+
+@Test func aFineSliderShowsTheDecimalsItMovesIn() {
+    #expect(ParamSlider.text(0.0002, in: -0.02...0.02, step: 0.0001) == "+0.0002")
+    #expect(ParamSlider.text(-0.069, in: -1...1, step: 0.001) == "-0.069")
+    #expect(ParamSlider.decimals(for: -0.02...0.02, step: 0.0001) == 4)
+    // Every other slider reads as before.
+    #expect(ParamSlider.text(0.5, in: -1...1, step: 0.01) == "+0.50")
+    #expect(ParamSlider.text(0.5, in: -1...1) == "+0.50")
+    #expect(ParamSlider.decimals(for: 0...100, step: 1) == 0)
+}

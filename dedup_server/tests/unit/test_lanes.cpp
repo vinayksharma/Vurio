@@ -611,6 +611,12 @@ namespace
          "v": [[20, 4, 10, -0.5, 0.1, -0.05], [20, 8, 10, -0.2, 0, 0]]},
         {"maker": "Elder", "model": "Elder 50mm f/2", "mounts": ["Old"], "crop": 1.0, "aspect": 1.5, "type": "rectilinear",
          "d": [[50, 0, 0.01, 0]]},
+        {"maker": "Acme", "model": "Acme 85mm f/2", "mounts": ["M"], "crop": 1.0, "aspect": 1.5, "type": "rectilinear",
+         "d": [[85, 0, 0.09, 0]]},
+        {"maker": "Acme", "model": "Acme 85mm f/2", "mounts": ["M"], "crop": 1.5, "aspect": 1.5, "type": "rectilinear",
+         "d": [[85, 0, 0.03, 0]], "t": [[85, 1.0001, 1.0, 0, 0]]},
+        {"maker": "Acme", "model": "Acme 85mm f/2", "mounts": ["M"], "crop": 1.2, "aspect": 1.5, "type": "rectilinear",
+         "d": [[85, 0, 0.06, 0]]},
         {"maker": "Acme", "model": "Fixed 7 & compatibles", "mounts": ["acmeFixed7"], "crop": 2.0, "aspect": 1.5, "type": "rectilinear",
          "d": [[10, 0, -0.03, 0]]}
       ]})";
@@ -690,6 +696,21 @@ TEST(LensProfilesTest, TheLensIsFoundByNameByMountOrOffered)
     ASSERT_TRUE(m.found) << m.message;
     EXPECT_NEAR(m.params["distortion"].get<double>(), 0.01 / (1.5 * 1.5) / 0.99, 1e-6);
     EXPECT_FALSE(profiles.match(q, "No such lens").found);
+
+    // A lens calibrated on three sensors: the one of this camera's size,
+    // by name and when chosen. It is offered once.
+    LensQuery tele = q;
+    tele.focal = 85;
+    tele.lens = "85mm F2";
+    m = profiles.match(tele);
+    ASSERT_TRUE(m.found) << m.message;
+    EXPECT_NEAR(m.params["distortion"].get<double>(), 0.03 / 0.97, 1e-6);
+    EXPECT_EQ(m.message, "The profile has no vignetting.");
+    m = profiles.match(tele, "Acme 85mm f/2");
+    EXPECT_NEAR(m.params["distortion"].get<double>(), 0.03 / 0.97, 1e-6);
+    tele.lens.clear();
+    m = profiles.match(tele);
+    ASSERT_EQ(m.candidates.size(), 1u);
 
     // A camera with its lens built in needs no lens name.
     LensQuery fixed;
