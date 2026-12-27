@@ -1,3 +1,7 @@
+#include "database/scanned_files_ops.hpp"
+#include <nlohmann/json.hpp>
+#include "core/media_ready_bus.hpp"
+#include "filesmanager/media_availability.hpp"
 #include "core/server_initializer.hpp"
 #include "core/grpc_server/full_res_cache_registry.hpp"
 #include "adjustments/adjustment_store.hpp"
@@ -569,6 +573,65 @@ namespace MediaDedup
             // integrity check. Owned thread, stopped at shutdown; skipped
             // when the integrity check's own sweep is already running.
             PlaceResolver::instance().startBackgroundBackfill(database_manager_);
+
+            // OFFLINE-1: tell the clients when a volume comes or goes, so
+            // tiles change state without waiting for the next fetch.
+            VolumeWatcher::instance().start([db = database_manager_](const VolumeWatcher::Change &change) {
+                Poco::Logger::get("VolumeWatcher")
+                    .information("volume %s %s", change.volume_root, std::string(change.mounted ? "mounted" : "unmounted"));
+                MediaReadyBus::Event event;
+                event.file_path = change.volume_root;
+                event.media_type = "availability";
+                event.success = change.mounted;
+                MediaReadyBus::instance().publish(event);
+                if (!change.mounted)
+                    return;
+                // Part 2: is this a disconnected location's drive, back
+                // under another name? Only locations whose own volume is
+                // not mounted are tried, with a small sample each.
+                try
+                {
+                    if (!db)
+                        return;
+                    const auto mounts = MediaAvailability::mountedFilesystems();
+                    for (const auto &kv : UserSettingsOps::list(*db))
+                    {
+                        if (kv.first.rfind("mediaLocation:", 0) != 0 || MediaAvailability::isPathAvailable(kv.second, mounts))
+                            continue;
+                        std::vector<MediaAvailability::RelinkSample> samples;
+                        for (const auto &row : ScannedFilesOps::getRandomFilesByLocationKey(*db, kv.first, 20))
+                        {
+                            MediaAvailability::RelinkSample sample;
+                            sample.file_path = row.file_path;
+                            try
+                            {
+                                auto metadata = nlohmann::json::parse(row.file_metadata);
+                                if (metadata.contains("sizeBytes"))
+                                    sample.size = metadata["sizeBytes"].get<uint64_t>();
+                            }
+                            catch (...)
+                            {
+                            }
+                            samples.push_back(std::move(sample));
+                        }
+                        const auto probe = MediaAvailability::probeRelink(kv.second, change.volume_root, samples);
+                        Poco::Logger::get("VolumeWatcher")
+                            .information("relink probe of %s on %s: %d of %d sampled files found", kv.second,
+                                         change.volume_root, probe.matched, probe.sampled);
+                        if (!probe.offer())
+                            continue;
+                        MediaReadyBus::Event offer;
+                        offer.file_path = kv.second;
+                        offer.media_type = "relink_offer";
+                        offer.relink_to = probe.new_path;
+                        MediaReadyBus::instance().publish(offer);
+                    }
+                }
+                catch (const std::exception &e)
+                {
+                    Poco::Logger::get("VolumeWatcher").warning("relink probe failed: %s", std::string(e.what()));
+                }
+            });
 
             return true;
         }

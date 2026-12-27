@@ -1475,7 +1475,7 @@ struct Vurio_Dedup_MediaReadyEvent: Sendable {
 
   var filePath: String = String()
 
-  /// "thumbnail" | "preview" | "preview_full" | "adjustments" | "mask" (CHAIN-5: a detected mask finished) | "export" (CHAIN-6: an export finished; success says how)
+  /// "thumbnail" | "preview" | "preview_full" | "adjustments" | "mask" (CHAIN-5: a detected mask finished) | "export" (CHAIN-6: an export finished; success says how) | "availability" (OFFLINE-1: a volume came or went; file_path is its root, e.g. "/Volumes/USB", success says whether it is mounted now) | "relink_offer" (OFFLINE-1: see relink_to)
   var mediaType: String = String()
 
   var success: Bool = false
@@ -1495,6 +1495,13 @@ struct Vurio_Dedup_MediaReadyEvent: Sendable {
   var displayWidth: Int32 = 0
 
   var displayHeight: Int32 = 0
+
+  /// OFFLINE-1: media_type "relink_offer": a volume that was just mounted
+  /// holds the files of a disconnected location under another path.
+  /// file_path is the location's registered path, relink_to the path it
+  /// seems to have now; ChangePath(old_path, new_path) with the two relinks
+  /// it. Sent once per mount; nothing is changed until the client asks.
+  var relinkTo: String = String()
 
   var unknownFields = SwiftProtobuf.UnknownStorage()
 
@@ -6208,7 +6215,7 @@ extension Vurio_Dedup_MediaPathResponse: SwiftProtobuf.Message, SwiftProtobuf._M
 
 extension Vurio_Dedup_MediaReadyEvent: SwiftProtobuf.Message, SwiftProtobuf._MessageImplementationBase, SwiftProtobuf._ProtoNameProviding {
   static let protoMessageName: String = _protobuf_package + ".MediaReadyEvent"
-  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{3}media_type\0\u{1}success\0\u{3}error_message\0\u{1}size\0\u{3}render_revision\0\u{3}display_width\0\u{3}display_height\0")
+  static let _protobuf_nameMap = SwiftProtobuf._NameMap(bytecode: "\0\u{3}file_path\0\u{3}media_type\0\u{1}success\0\u{3}error_message\0\u{1}size\0\u{3}render_revision\0\u{3}display_width\0\u{3}display_height\0\u{3}relink_to\0")
 
   mutating func decodeMessage<D: SwiftProtobuf.Decoder>(decoder: inout D) throws {
     while let fieldNumber = try decoder.nextFieldNumber() {
@@ -6224,6 +6231,7 @@ extension Vurio_Dedup_MediaReadyEvent: SwiftProtobuf.Message, SwiftProtobuf._Mes
       case 6: try { try decoder.decodeSingularInt32Field(value: &self.renderRevision) }()
       case 7: try { try decoder.decodeSingularInt32Field(value: &self.displayWidth) }()
       case 8: try { try decoder.decodeSingularInt32Field(value: &self.displayHeight) }()
+      case 9: try { try decoder.decodeSingularStringField(value: &self.relinkTo) }()
       default: break
       }
     }
@@ -6254,6 +6262,9 @@ extension Vurio_Dedup_MediaReadyEvent: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if self.displayHeight != 0 {
       try visitor.visitSingularInt32Field(value: self.displayHeight, fieldNumber: 8)
     }
+    if !self.relinkTo.isEmpty {
+      try visitor.visitSingularStringField(value: self.relinkTo, fieldNumber: 9)
+    }
     try unknownFields.traverse(visitor: &visitor)
   }
 
@@ -6266,6 +6277,7 @@ extension Vurio_Dedup_MediaReadyEvent: SwiftProtobuf.Message, SwiftProtobuf._Mes
     if lhs.renderRevision != rhs.renderRevision {return false}
     if lhs.displayWidth != rhs.displayWidth {return false}
     if lhs.displayHeight != rhs.displayHeight {return false}
+    if lhs.relinkTo != rhs.relinkTo {return false}
     if lhs.unknownFields != rhs.unknownFields {return false}
     return true
   }

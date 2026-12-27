@@ -1291,3 +1291,119 @@ TEST(ThumbnailServiceTest, GenerateAndCacheEndToEnd)
     std::filesystem::remove_all(std::filesystem::current_path() / cache_dir, ec);
 }
 #endif // HAVE_OPENCV
+
+// ---- OFFLINE-1, part 1: the volume watcher
+
+TEST(VolumeWatcherTest, DiffReportsOnlyRemovableVolumeRoots)
+{
+    using MediaDedup::VolumeWatcher;
+    const std::vector<std::string> before = {"/", "/System/Volumes/Data", "/Volumes/A", "/Volumes/Gone/"};
+    const std::vector<std::string> after = {"/", "/System/Volumes/Data", "/Volumes/A", "/Volumes/New", "/dev"};
+    const auto changes = VolumeWatcher::diff(before, after);
+    ASSERT_EQ(changes.size(), 2u);
+    EXPECT_EQ(changes[0].volume_root, "/Volumes/Gone");
+    EXPECT_FALSE(changes[0].mounted);
+    EXPECT_EQ(changes[1].volume_root, "/Volumes/New");
+    EXPECT_TRUE(changes[1].mounted);
+    EXPECT_TRUE(VolumeWatcher::diff(after, after).empty());
+}
+
+TEST(VolumeWatcherTest, AChangeIsReportedOnceTwoPollsAgree)
+{
+    MediaDedup::VolumeWatcher w;
+    const std::vector<std::string> base = {"/", "/Volumes/A"};
+    const std::vector<std::string> with_b = {"/", "/Volumes/A", "/Volumes/B"};
+    EXPECT_TRUE(w.poll(base).empty()) << "what is mounted at the start is not news";
+    EXPECT_TRUE(w.poll(with_b).empty()) << "one reading is not yet settled";
+    auto settled = w.poll(with_b);
+    ASSERT_EQ(settled.size(), 1u);
+    EXPECT_EQ(settled[0].volume_root, "/Volumes/B");
+    EXPECT_TRUE(settled[0].mounted);
+    EXPECT_TRUE(w.poll(with_b).empty()) << "reported once";
+    // A flicker (gone for one poll, back the next) is never reported.
+    EXPECT_TRUE(w.poll(base).empty());
+    EXPECT_TRUE(w.poll(with_b).empty());
+    EXPECT_TRUE(w.poll(with_b).empty());
+    // Gone for good.
+    EXPECT_TRUE(w.poll(base).empty());
+    settled = w.poll(base);
+    ASSERT_EQ(settled.size(), 1u);
+    EXPECT_FALSE(settled[0].mounted);
+}
+
+TEST(VolumeWatcherTest, TheThreadTellsTheListenerAndStopsPromptly)
+{
+    MediaDedup::VolumeWatcher w;
+    std::mutex m;
+    std::vector<std::string> table = {"/"};
+    std::vector<MediaDedup::VolumeWatcher::Change> seen;
+    w.start([&](const MediaDedup::VolumeWatcher::Change &c) { std::lock_guard<std::mutex> l(m); seen.push_back(c); },
+            std::chrono::milliseconds(10), [&] { std::lock_guard<std::mutex> l(m); return table; });
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    { std::lock_guard<std::mutex> l(m); table.push_back("/Volumes/Stick"); }
+    for (int i = 0; i < 200; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::lock_guard<std::mutex> l(m);
+        if (!seen.empty())
+            break;
+    }
+    {
+        std::lock_guard<std::mutex> l(m);
+        ASSERT_EQ(seen.size(), 1u);
+        EXPECT_EQ(seen[0].volume_root, "/Volumes/Stick");
+        EXPECT_TRUE(seen[0].mounted);
+    }
+    // A long interval must not hold stop() up.
+    MediaDedup::VolumeWatcher slow;
+    slow.start(nullptr, std::chrono::hours(1), [] { return std::vector<std::string>{"/"}; });
+    const auto from = std::chrono::steady_clock::now();
+    slow.stop();
+    EXPECT_LT(std::chrono::steady_clock::now() - from, std::chrono::seconds(2));
+    w.stop();
+}
+
+// ---- OFFLINE-1, part 2: the relink probe
+
+TEST(RelinkProbeTest, OffersWhenFourInFiveSampledFilesAreOnTheNewVolume)
+{
+    namespace fs = std::filesystem;
+    using MediaDedup::MediaAvailability;
+    // The "new volume" is a temporary folder: the probe only joins paths.
+    const fs::path vol = fs::temp_directory_path() / "vurio_relink_probe";
+    fs::remove_all(vol);
+    fs::create_directories(vol / "Photos" / "2019");
+    auto write = [&](const std::string &rel, size_t bytes) {
+        std::ofstream(vol / "Photos" / rel, std::ios::binary) << std::string(bytes, 'x');
+    };
+    write("a.jpg", 10);
+    write("b.jpg", 20);
+    write("2019/c.jpg", 30);
+    write("2019/d.jpg", 40);
+    write("wrong_size.jpg", 5);
+    const std::string old_location = "/Volumes/OldName/Photos";
+    std::vector<MediaAvailability::RelinkSample> samples = {
+        {old_location + "/a.jpg", 10},
+        {old_location + "/b.jpg", 20},
+        {old_location + "/2019/c.jpg", 30},
+        {old_location + "/2019/d.jpg", 0}, // size not known: existing is enough
+        {old_location + "/gone.jpg", 7},
+        {"/Volumes/Elsewhere/x.jpg", 1}, // not under the location: not counted
+    };
+    auto probe = MediaAvailability::probeRelink(old_location + "/", vol.string(), samples);
+    EXPECT_EQ(probe.new_path, vol.string() + "/Photos");
+    EXPECT_EQ(probe.sampled, 5);
+    EXPECT_EQ(probe.matched, 4);
+    EXPECT_TRUE(probe.offer());
+    // A file of the right name and the wrong size is another file.
+    samples.push_back({old_location + "/wrong_size.jpg", 500});
+    probe = MediaAvailability::probeRelink(old_location, vol.string(), samples);
+    EXPECT_EQ(probe.sampled, 6);
+    EXPECT_EQ(probe.matched, 4);
+    EXPECT_FALSE(probe.offer()) << "4 of 6 is under 80 %";
+    // Nothing sampled, a location on the boot volume, or the same volume: no offer.
+    EXPECT_FALSE(MediaAvailability::probeRelink(old_location, vol.string(), {}).offer());
+    EXPECT_TRUE(MediaAvailability::probeRelink("/Users/x/Photos", "/Volumes/New", samples).new_path.empty());
+    EXPECT_TRUE(MediaAvailability::probeRelink(old_location, "/Volumes/OldName", samples).new_path.empty());
+    fs::remove_all(vol);
+}

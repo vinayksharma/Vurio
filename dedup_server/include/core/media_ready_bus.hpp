@@ -37,6 +37,9 @@ namespace MediaDedup
             int render_revision = 0;
             int display_width = 0;
             int display_height = 0;
+            // OFFLINE-1: media_type "relink_offer": where the location in
+            // file_path seems to be now.
+            std::string relink_to;
         };
 
         struct Subscription

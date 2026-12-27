@@ -1,3 +1,4 @@
+#include "filesmanager/media_availability.hpp"
 #include "core/server_shutdown.hpp"
 #include "config/unified_observable_config.hpp"
 #include "database/database_manager.hpp"
@@ -28,6 +29,16 @@ namespace MediaDedup
         Poco::Logger &logger = Poco::Logger::get("ServerShutdown");
 
         logger.information("Shutting down server...");
+
+        // OFFLINE-1: no more availability events.
+        try
+        {
+            VolumeWatcher::instance().stop();
+        }
+        catch (const std::exception &e)
+        {
+            logger.error("Exception stopping the volume watcher: %s", e.what());
+        }
 
         // PLACE-1: the boot place sweep writes scanned_files; stop it before
         // anything it depends on goes away.

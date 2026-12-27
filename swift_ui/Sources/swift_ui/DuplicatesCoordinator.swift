@@ -68,6 +68,14 @@ final class DuplicatesCoordinator: ObservableObject {
         subscribe(NSWorkspace.shared.notificationCenter, NSWorkspace.didUnmountNotification) { [weak self] _ in
             await self?.volumesChanged()
         }
+        // OFFLINE-1: the server's own watcher. The notifications above are
+        // about this Mac's volumes; when the server runs on another machine
+        // only it knows that one of its volumes came or went. With a local
+        // server the two would say the same thing twice.
+        subscribe(NotificationCenter.default, .mediaAvailabilityChanged) { [weak self] _ in
+            guard !VurioGrpcClient.shared.isServerLocal else { return }
+            await self?.volumesChanged()
+        }
     }
 
     private func subscribe(_ center: NotificationCenter, _ name: Notification.Name,

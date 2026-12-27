@@ -28,6 +28,8 @@ struct VurioApp: App {
         VurioGrpcClient.shared.connect()
         // CAT-3: the catalogue list, and a word if the catalogue did not open.
         Task { @MainActor in CatalogueModel.shared.start() }
+        // OFFLINE-1: hear the server's events from the start.
+        Task { await ServerImageLoader.shared.start() }
     }
     
     var body: some Scene {
@@ -37,6 +39,7 @@ struct VurioApp: App {
                 .environmentObject(MessageCenter.shared)
                 .preferredColorScheme(.dark)
                 .modifier(CatalogueDropTarget()) // CAT-5
+                .modifier(RelinkOfferPrompt()) // OFFLINE-1
                 .onReceive(NotificationCenter.default.publisher(for: .catalogueContentsChanged)) { _ in
                     Task { await appState.fetchStatus() }
                 }
