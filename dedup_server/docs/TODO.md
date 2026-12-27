@@ -203,7 +203,7 @@ hourly job cannot do (see "Needs the owner"), so it will park there.
 | 3 | `audit-trail` | merged | #114 | Merged 2026-12-27 by the owner's interactive session, which has the screen. After main was merged in: 982 unit tests pass, the app builds. App check in the trial app, all six steps of the pull request passed: Settings › Audit Trail opens and "Catalogues" shows the catalogue created; an eject, a restore, a rotation, its undo and an export give five rows, newest first, with local times and "this Mac"; the filter lists only the kinds present and narrows the list; a catalogue created, renamed and deleted shows its rows; with 125 rows "Show older" continues to the first event; in a narrow window paths shorten in the middle. Not run in the app: errored and ignored ejects, a location moved, a missing file located. Seen and left: no row for the switch back to the default after the open catalogue is deleted; a renamed catalogue lists its import folder again under the old path (on main too). |
 | 4 | `strip-fill-width` | merged | #108 | Merged 2026-12-27 by the owner's interactive session, which has the screen. No change to the app or the server: six tests that hold the rows to the list's width through a resize. App check in the trial app: the window dragged by its corner narrower (1027) and wider (1633) on VU, the sidebar hidden and shown, BINNED wide and narrow (1092); the cards reached the right edge each time, screenshots looked at. No fault seen. |
 | 5 | `offline-watcher` | merged | #106 | Merged 2026-12-27. Checked in the trial app: a disk image registered as a location, unmounted, mounted again under another name; the probe found 6 of 6, the prompt appeared, Relink moved the location. Fixed on the way: the app opened the event stream only when a picture had to wait. Not seen: a tile changing state when the drive goes (that path is the app's own, older, mount notification). |
-| 6 | `api-spec-services` | in progress | | Started 2026-12-27 by the owner's interactive session. |
+| 6 | `api-spec-services` | merged | #117 | Merged 2026-12-27 by the owner's interactive session. The seven services not yet described are described from their handlers (431 descriptions); `spec/api/v1/reference.md` and `api.lock.json` cover all ten services, 93 calls and 141 messages, and enums with their values; `ApiSpecTest` names every service and refuses an enum value removed or renamed. 995 unit tests pass. The app's generated client code was regenerated (comments only); app check: the trial app built at the commit pairs with its server, lists the days and opens a photograph with its chain. Faults seen while reading the handlers are listed under API-FIX-1, none fixed, none confirmed by running. |
 | 7 | `pipe-fix-nested-lanes` | merged | #103 | Merged 2026-12-27. Checked in the trial app on a RAW sunset: a sky lane, a split inside it, a linear-gradient lane, exposure +2.35. The picture brightens only the gradient inside the sky; solo shows grey outside the sky; the overlay tints only that part; the inner lane's thumbnail is bright only there. |
 | 8 | `processing-pipe-optimization` | merged | #105 | Merged 2026-12-27. Checked in the trial app on a RAW file: the picture follows a slow drag of the exposure slider and is sharp at rest. Not seen: the drag size stepping along its ladder (nothing in the app shows it), and an export's timing line (unit test only). Not done: visible-region rendering, showing the stages in the app. |
 | 8a | `pipe-compile` | merged | #109 | Merged 2026-12-27 by the owner's interactive session. §11 steps 1 to 8 built; 954 unit tests pass. Measured against §12: first of six colour steps dragged 4.6 ms a tick at 2560 (was 7.4), no benchmark chain more than 10 % slower, export and preview within one level, packaged recipes within 3.6 levels of the old engine on 119 photographs. Checked on the trial catalogue: each packaged recipe on ten photographs and five RAW files (server renders, contact sheets), then in the trial app on a RAW file: a three-lane split, each of the four recipes clicked on, a recipe knob dragged, an export with ⇧⌘E written to the trial's export folder. One fault found there and fixed: an export with lanes and a size limit failed. Not done: formulas for the spatial tools in `rendering.md`. |
@@ -1089,8 +1089,67 @@ hourly job cannot do (see "Needs the owner"), so it will park there.
   environment they follow (`$defs/chain` and `$defs/document` were added to
   the schema for this); `ApiSpecTest` fails on a missing description, a
   stale generated file, a change that breaks a client, or server output
-  that does not validate. Not done: the other seven services (library,
-  duplicates, catalogues, settings, pairing, config, media).*
+  that does not validate.*
+  *The other seven services done 2026-12-27 (container 6): pairing,
+  config, media locations, duplicates (days, ejects, search, people),
+  maintenance, media and catalogues are described from their handlers,
+  431 descriptions; the reference page and the lock now cover all ten
+  services (93 calls and 141 messages; 32 and 62 before), enums and
+  their values included (`DuplicateGroupUpdate.UpdateType`). A
+  description says what the server does today; where that looked like a
+  fault it is listed under API-FIX-1 and left alone.*
+- **API-FIX-1 — faults seen while describing the API.**
+  *Found 2026-12-27 by reading the handlers for SPEC-2; none was run to
+  confirm it and none is fixed. Most serious first:*
+  - *`StartDatabaseIntegrityCheck` tests only whether a file exists, with
+    no check that its volume is mounted: as the code reads, a check run
+    with a drive unplugged removes those files' catalogue records.*
+  - *`EjectErrors` ejects every file with `processed < 0`, which takes in
+    files that are only queued (-99) or held back (-2); `ResetErrors`
+    skips those on purpose.*
+  - *`UndoEjectErrors`, `UndoEjectIgnored` copy back with overwrite: a
+    different file now at the original path is replaced.
+    `UndoEjectDuplicates` with `undo_all` takes every eject record whose
+    path contains "/ejected_", and a file gone from disk is counted as
+    failed with no message while its eject record is deleted.*
+  - *`DeregisterLocation` for a path that is not registered answers
+    `success` false after it has already cleared the work queues,
+    removed eject settings, restored ejected files and deleted rows with
+    that location key.*
+  - *`ChangePath` does not move the edit rows
+    (`AdjustmentStore::onFilePathChanged` is called only from
+    `RegisterLocation`'s own path update), so edits may not follow a
+    relink.*
+  - *With `media.image.transcoding.enabled` false, `GetPreview` answers
+    "Preview generating" for ever: the queued job does nothing and sends
+    no event.*
+  - *The duplicate update stream only ever sends RELOAD: ADDED and
+    UPDATED are built but the finder never calls the callback, DELETED
+    has no sender. `DuplicateFile.resolution` is never filled.*
+  - *`GetDuplicateGroups` pages can come back short: groups with fewer
+    than two members are dropped after paging while the totals count
+    them.*
+  - *Success flags disagree: an empty `EjectDuplicates` is false, an
+    empty `UndoEjectDuplicates` true; `ChangePath` is true only when no
+    file failed, `LocateMissingFile` when at least one worked; the bulk
+    ejects are true with a non-zero `failure_count`. Neither eject call
+    checks that a catalogue is open.*
+  - *Unknown ids: `SetFaceClusterHidden` answers success;
+    `NameFaceCluster` with a name creates the person and then fails.*
+  - *`GetConfigRequest.key` is never read (every setting is returned);
+    `UpdateConfigRequest.value_json` is plain text, not JSON;
+    `UpdateConfig` gives one error text for three different refusals.*
+  - *`CatalogueActionResponse`: the embedded catalogue's `current` is
+    always false; `CurrentCatalogue.notice` is sent on every call until
+    the server restarts.*
+  - *`GetPreview` and `GetThumbnail` set `render_revision` in a reply
+    that gRPC drops because the status is not OK; "preview_full" events
+    carry no revision; a full-size render trimmed from the queue gets no
+    event; a thumbnail cancel with size 0 matches nothing.*
+  - *`ResetErrors` knows its count and does not report it;
+    `IntegrityCheckStatusResponse.progress` returns to 0 after 100 and
+    `groups_removed` can count a group twice;
+    `ClearCachesResponse.disk_cache_cleared` is the preview cache.*
 - **LAYER-1 — branch the image into layers, so conditions and tools can
   apply to parts of the picture.**
   *Discussed 2026-12-18. Today conditions see only the source and its

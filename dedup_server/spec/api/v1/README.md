@@ -1,9 +1,24 @@
 # Vurio API specification, version 1
 
-The published description of the Vurio server's API, for the services
-that carry pipelines: `AdjustmentsService`, `RecipesService` and
-`PreviewService`. The other services (library, duplicates, catalogues,
-settings, pairing) are defined in the same file but are not published yet.
+The published description of the Vurio server's API: all ten services.
+
+| Service | What it is for |
+|---|---|
+| `SecurityService` | Pairing: one app with one server, and the session that keeps the server alive |
+| `ConfigService` | The server's settings |
+| `MediaLocationsService` | The folders a catalogue watches, their state, missing files |
+| `DuplicatesService` | Days and their photographs, duplicate groups, ejecting and restoring, search, people |
+| `AdvancedSettingsService` | Maintenance: retries, bulk ejects, the integrity check, caches, the audit trail |
+| `MediaService` | Thumbnails, previews and full-size renders, and the events that say one is ready |
+| `AdjustmentsService` | A photograph's edit: its chain, history, export |
+| `RecipesService` | Recipes, pipeline files, colour tables |
+| `PreviewService` | The live preview while editing |
+| `CatalogueService` | Catalogues: create, open, rename, move, delete |
+
+A description says what the server does today, including where that is
+less than a reader would expect (a field that is never filled, a call
+that reports success for an unknown id). Those places are listed in
+`docs/TODO.md` under API-FIX-1.
 
 | File | What it is |
 |---|---|
@@ -31,13 +46,15 @@ app's controls all follow them.
 
 The unit tests in `tests/unit/test_api_spec.cpp` (`ApiSpecTest`) fail when:
 
-- a call, message or field of the published services has no description;
+- a service, call, message, field, enum or enum value has no description;
 - a field that carries JSON does not say which schema, or names one that
-  does not exist;
+  does not exist (`@json none`: JSON with no published schema; `@text`: a
+  field named `*_json` that holds plain text);
 - `reference.md` or `api.lock.json` differs from what the definition
   generates;
-- a change would break a client: a call, message or field removed, or a
-  field's number, name or type changed. Adding is always allowed;
+- a change would break a client: a call, message or field removed, a
+  field's number, name or type changed, or an enum value removed or
+  renamed. Adding is always allowed;
 - the starter recipes, the published example, or the chain and document
   the server makes from them do not validate against the schema.
 

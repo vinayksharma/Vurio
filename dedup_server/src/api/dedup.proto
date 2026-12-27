@@ -16,6 +16,18 @@ package vurio.dedup;
 // the UI quit or died — the instance shuts down: a server is single-use.
 // ---------------------------------------------------------
 service SecurityService {
+  // Exchanges the server's startup cookie for the session token. The only
+  // call
+  // that needs no token; every other call without a valid one is closed with
+  // UNAUTHENTICATED.
+  // A refusal is reported in the reply (`ok` false, `error_message`), not as
+  // a
+  // status. The checks run in this order: the cookie, then the build (version
+  // and commit must equal the server's), then whether another client holds
+  // the
+  // Session stream.
+  // UNAVAILABLE: the server is about to start again on another catalogue; try
+  // again and pair with the new one.
   rpc Handshake(HandshakeRequest) returns (HandshakeResponse);
   // Requires the session token. The server writes a SessionEvent about once
   // a second for as long as the pairing stands; a second concurrent caller is
@@ -23,156 +35,347 @@ service SecurityService {
   rpc Session(SessionRequest) returns (stream SessionEvent);
 }
 
+// Asks for the pairing lock.
 message SessionRequest {
   // Free-form client identity for the server log (e.g. "VURIO pid 1234").
   string client_description = 1;
 }
 
+// A sign that the pairing stands. The first is written as soon as the lock
+// is taken, then one about every second until the client closes the stream
+// or the server shuts down.
 message SessionEvent {
   // Unix milliseconds at the server when the event was written.
   int64 timestamp_ms = 1;
 }
 
+// The cookie and the client's build identity.
 message HandshakeRequest {
+  // The server's startup cookie, as read from its cookie file. Compared in
+  // full; a wrong or empty one is refused.
   string cookie = 1;
-  // VER-1: client build identity, checked by the server. Version and commit
-  // must equal the server's for pairing to succeed; branch/dirty are logged
-  // only.
+  // The client's version, e.g. "1.4.0". Must equal the server's. Empty is
+  // refused as a version mismatch.
   string client_version = 2;
+  // The commit the client was built from. Must equal the server's. Empty is
+  // refused as a version mismatch.
   string client_commit = 3;
+  // The branch the client was built from. Logged and quoted in the mismatch
+  // message only; not checked.
   string client_branch = 4;
+  // True when the client was built from a tree with uncommitted changes.
+  // Logged only; not checked.
   bool client_dirty = 5;
 }
 
+// The session token, or why pairing was refused.
 message HandshakeResponse {
+  // True when the client is paired and `session_token` is set.
   bool ok = 1;
+  // The token to send in the "x-vurio-token" metadata header of every other
+  // call. The same for the life of this server process. "" when `ok` is
+  // false.
   string session_token = 2;
+  // Why pairing was refused; "" when `ok` is true. One of three, told apart
+  // by
+  // how the text starts: "Handshake failed: invalid pairing cookie";
+  // "VERSION_MISMATCH: " followed by both builds; "BUSY: instance already
+  // paired with " followed by the holder's `client_description`. Clients
+  // match
+  // on those prefixes.
   string error_message = 3;
-  // VER-1: server build identity. Filled whenever the cookie was valid
-  // (success or version mismatch); left empty on cookie rejection so an
-  // unpaired caller learns nothing about the build.
+  // The server's version. Set whenever the cookie was valid, whether or not
+  // pairing then succeeded; "" when the cookie was refused, so an unpaired
+  // caller learns nothing about the build.
   string server_version = 4;
+  // The commit the server was built from. "" when the cookie was refused.
   string server_commit = 5;
+  // The branch the server was built from. "" when the cookie was refused.
   string server_branch = 6;
+  // True when the server was built from a tree with uncommitted changes.
+  // False
+  // when the cookie was refused.
   bool server_dirty = 7;
 }
 
-// ---------------------------------------------------------
-// Config & Settings Services
-// ---------------------------------------------------------
+// The server's settings: named values of four kinds (true or false, whole
+// number, number, text), each with a description. A change is kept in the
+// server's configuration file and takes effect in the parts of the server
+// that watch that setting.
 service ConfigService {
+  // Every setting with its value and descriptions, as one JSON text. The
+  // request's `key` is not read: the reply always holds all of them.
   rpc GetConfig(GetConfigRequest) returns (GetConfigResponse);
+  // Sets one setting and saves the configuration. A refusal is reported in
+  // the
+  // reply (`success` false, `error_message`), not as a status: the key is not
+  // a setting, the text cannot be read as the setting's kind, or the
+  // setting's
+  // own check turned the value down. Nothing is saved then.
   rpc UpdateConfig(UpdateConfigRequest) returns (UpdateConfigResponse);
 }
 
+// Asks for the settings.
 message GetConfigRequest {
-  string key = 1; // empty for all
+  // Not read by the server: every setting is returned whatever is sent here.
+  // Leave it empty.
+  string key = 1;
 }
 
+// The settings.
 message GetConfigResponse {
+  // A JSON object with one member per setting, named by the setting's key
+  // (e.g. "logging.level"). Each member is an object of four strings: `value`
+  // (the value as text: "true" or "false", a whole number, a number with six
+  // decimals, or the text itself), `description` (a line for the user),
+  // `longDescription` (a paragraph; may be empty) and `options` (the values
+  // the setting takes, separated by ", "; "" when it takes any). The set of
+  // keys depends on the build. No published schema describes this text yet.
+  // @json none
   string json_payload = 1;
 }
 
+// One setting to change.
 message UpdateConfigRequest {
+  // The setting's key, as GetConfig names it. An unknown key is refused.
   string key = 1;
+  // The new value as plain text, not JSON, despite the field's name. A
+  // true-or-false setting takes true, 1, yes, on, false, 0, no or off, in any
+  // case; a whole number or number setting takes its digits with nothing
+  // after
+  // them; a text setting takes the text as it is, so quotation marks sent
+  // here
+  // become part of the value.
+  // @text
   string value_json = 2;
 }
 
+// What became of the change.
 message UpdateConfigResponse {
+  // True when the value was set and the configuration saved.
   bool success = 1;
+  // "Failed to parse or set configuration value for key: " and the key when
+  // the change was refused; "" otherwise. It does not say which of the
+  // reasons
+  // applied.
   string error_message = 2;
 }
 
-// ---------------------------------------------------------
-// Media Locations Service
-// ---------------------------------------------------------
+// Media locations: the folders the catalogue scans for photographs and
+// videos.
+//
+// A location is named by its path as it was registered. Paths are matched
+// without regard to case, to "\" against "/" or to a trailing slash. The
+// calls here answer OK and report a refusal in `success` and
+// `error_message`; no call moves or deletes a photograph, except that
+// DeregisterLocation puts ejected files back.
 service MediaLocationsService {
+  // Registers a folder as a media location and starts scanning it.
+  // Registering
+  // a folder that is already registered scans it again. The folder is not
+  // required to exist: a location on a drive that is not connected can be
+  // registered.
+  //
+  // `success` false: the path is empty, the registration could not be stored,
+  // or the edits folder is in use by another location (nothing is registered
+  // then). When the location was registered but its edits folder could not be
+  // set, `success` is true and `error_message` says why.
   rpc RegisterLocation(RegisterLocationRequest) returns (RegisterLocationResponse);
+  // Removes a media location: the catalogue forgets its files, their
+  // duplicate
+  // groups, cached images and edits. The photographs stay on disk. Files that
+  // were ejected from the location are moved back to where they were first.
+  // Work waiting in the server's queues is dropped and a running scan is
+  // stopped.
+  //
+  // `success` false: the location is the open catalogue's own imports or
+  // linked folder (nothing is changed), or the path was not registered.
   rpc DeregisterLocation(DeregisterLocationRequest) returns (DeregisterLocationResponse);
+  // Tells the catalogue that a location's folder is now at another path,
+  // after
+  // the user moved it or a drive came back under another name. Nothing is
+  // moved on disk: the stored path of every file of the location is
+  // rewritten.
+  //
+  // Before anything changes the server looks for up to 20 of the location's
+  // files under `new_path`, by relative path and byte size, and refuses
+  // unless
+  // at least 80% are there. `success` false also when a path is empty,
+  // `old_path` is not a location, `new_path` is not an existing folder, or
+  // the
+  // location has no files.
+  //
+  // When only some files could be rewritten `success` is false,
+  // `files_updated` is above 0, and both paths stay registered so the call
+  // can
+  // be repeated.
   rpc ChangePath(ChangePathRequest) returns (ChangePathResponse);
+  // The registered locations and the counts behind the status bar: files
+  // scanned, processed and failed, duplicate finding, face scanning, worker
+  // threads. Cheap enough to poll; the app asks every 2 seconds. Never
+  // refuses: a count the server cannot read is 0.
   rpc GetStatus(GetStatusRequest) returns (GetStatusResponse);
-  // Relink a disconnected media location: the user points to a file they
-  // located on disk; the server validates it against stored metadata, derives
-  // the new root, and remaps the whole location.
+  // Relinks a disconnected location from one file the user found.
+  // `located_path` must be the same file as `member_path`: same byte size and
+  // same path below the location's root. The server takes the new root from
+  // it
+  // and then does what ChangePath does, with the same check of a sample of
+  // files.
+  //
+  // `success` is true when at least one file was relinked; `error_message`
+  // may
+  // still name files that were not. `success` false: a path is empty,
+  // `member_path` is not in the catalogue, `located_path` is not a file, the
+  // size or sub-path differs, or ChangePath refused.
   rpc LocateMissingFile(LocateMissingFileRequest) returns (LocateMissingFileResponse);
 }
 
+// The folder to register.
 message RegisterLocationRequest {
+  // Absolute path of the folder. Empty is refused.
   string path = 1;
-  // ADJ-1: optional folder for the location's edit files (sidecars). Empty =
-  // the location itself. Refused (success=false) when another location
-  // already uses it or nests with it.
+  // Folder for the location's edit files (sidecars). Empty: the location
+  // itself. Refused (`success` false, nothing registered) when it is, holds
+  // or
+  // lies inside another location or another location's edits folder. Created
+  // when it does not exist. Ignored while the server's edit store is not
+  // running.
   string edits_root = 2;
 }
 
+// What became of the registration.
 message RegisterLocationResponse {
+  // True: the location is registered and its scan was started.
   bool success = 1;
+  // Why the request was refused; "" otherwise. Also set with `success` true
+  // when the location was registered but `edits_root` could not be applied
+  // (its volume is not mounted, or the folder is not writable).
   string error_message = 2;
 }
 
+// The location to remove.
 message DeregisterLocationRequest {
+  // The location's path, as registered.
   string path = 1;
-  // ADJ-1: also unlink the location's sidecar files (the user's choice in
-  // the confirmation; the edit rows always go with the registration).
+  // True: the location's edit files (sidecars) are deleted from disk as well.
+  // False: they are kept, and an edit still waiting to be written is written
+  // first if its folder can be reached. The catalogue forgets the edits
+  // either
+  // way.
   bool delete_adjustment_files = 2;
 }
 
+// What became of the removal.
 message DeregisterLocationResponse {
+  // True: the location was registered and is now removed.
   bool success = 1;
+  // Why the location was not removed; "" otherwise.
   string error_message = 2;
-  int32 adjustment_files_deleted = 3; // ADJ-1
+  // Number of edit files deleted from disk. 0 unless
+  // `delete_adjustment_files`
+  // was set.
+  int32 adjustment_files_deleted = 3;
 }
 
+// A location and the path it has now.
 message ChangePathRequest {
+  // The location's path, as registered. A trailing slash more or less is
+  // accepted.
   string old_path = 1;
+  // Absolute path of the folder that holds the location's files now. It must
+  // exist and be a folder.
   string new_path = 2;
 }
 
+// What became of the path change.
 message ChangePathResponse {
+  // True: every file of the location now has its path under `new_path` and
+  // the
+  // location is registered there. False with `files_updated` above 0: some
+  // files were rewritten and some were not.
   bool success = 1;
+  // Why the request was refused, or how many files could not be rewritten; ""
+  // otherwise.
   string error_message = 2;
+  // Number of files whose stored path was rewritten. 0 when refused.
   int32 files_updated = 3;
 }
 
+// A file of a disconnected location and where the user found it.
 message LocateMissingFileRequest {
   string member_path = 1;  // path of a member file as stored in the DB (on the disconnected location)
   string located_path = 2; // the file the user pointed to on disk
 }
 
+// What became of the relink.
 message LocateMissingFileResponse {
+  // True: at least one file of the location was relinked.
   bool success = 1;
+  // Why the request was refused; "" otherwise. May be set with `success` true
+  // when some files could not be relinked.
   string error_message = 2;
+  // Number of files whose stored path was rewritten.
   int32 files_updated = 3;
-  string old_path = 4; // old registered root
-  string new_path = 5; // newly remapped root
+  // The location's root before the relink. "" when the request was refused
+  // before the root was known.
+  string old_path = 4;
+  // The root taken from `located_path`. "" when the request was refused
+  // before
+  // it was known. Set even when the relink itself was then refused.
+  string new_path = 5;
 }
 
+// Takes nothing.
 message GetStatusRequest {}
 
+// The locations and the progress counts. Every count is of the open
+// catalogue as a whole, not of one location.
 message GetStatusResponse {
+  // Path of every registered location, as registered. In no particular order;
+  // the order may differ between calls.
   repeated string registered_dirs = 1;
+  // Files the scan has found.
   int32 scanned_files_count = 2;
+  // Files whose analysis is finished: analysed with success, or left out on
+  // purpose (an image below the smallest size the catalogue takes).
   int32 processed_files_count = 3;
+  // Files whose analysis failed. Files that are queued, or were put off
+  // because the server was busy, are not counted.
   int32 error_files_count = 4;
+  // Tasks running on the server's worker threads now.
   int32 thread_count = 5;
+  // The most tasks the server runs at once, as currently limited.
   int32 max_threads = 6;
+  // Duplicate groups found.
   int32 duplicate_groups_count = 7;
+  // The folders ejected files are moved to: up to three per location
+  // (duplicates, failed files, ignored files). The list does not say which
+  // location or kind a folder belongs to.
   repeated string ejected_dirs = 8;
+  // Files that are duplicates of another: the members of all groups, not
+  // counting the one file each group keeps.
   int32 duplicate_files_count = 9;
+  // Files that are to be compared for duplicates: the ones analysed with
+  // success.
   int32 duplicate_finding_total = 10;
+  // How many of `duplicate_finding_total` have been compared.
   int32 duplicate_finding_completed = 11;
+  // True while the user has paused background processing.
   bool is_paused = 12;
   // DF-5: edge re-discovery ("realignment") currently in flight — the queue
   // drained after a discovery-correctness fix, or files that finished behind
   // the id watermark. Both are 0 whenever no repair episode is running, which
   // is the signal the UI uses to hide the indicator entirely.
   int32 repair_total = 13;
+  // How many of `repair_total` are done. 0 when no repair is running.
   int32 repair_completed = 14;
   // FACE-1 sweep progress: eligible images vs images already face-scanned
   // at the current version. Rendered as a thin overlay on the status bar
   // (the repair-indicator pattern); equal (or zero) = hidden. Both stay 0
   // when media.face.enabled is off.
   int32 face_scan_total = 15;
+  // How many of `face_scan_total` have been scanned for faces. 0 while face
+  // scanning is switched off.
   int32 face_scan_completed = 16;
   // ADJ-1: parallel to registered_dirs — the effective edits folder of each
   // location ("" when it is the location itself).
@@ -183,320 +386,569 @@ message GetStatusResponse {
 // FACE-3: People (face clusters)
 // ---------------------------------------------------------
 
+// A face cluster: the faces the face scan takes to be one person.
 message FaceClusterInfo {
+  // The cluster's id. It ends when the cluster is merged away or dissolved.
   int32 id = 1;
-  string name = 2;          // empty = unnamed
+  // The person's name; empty when the cluster is not named.
+  string name = 2;
+  // How many faces are in the cluster.
   int32 face_count = 3;
-  int32 file_count = 4;     // distinct photos
-  // Cover face: crop the cover file's thumbnail with this normalized bbox
-  // (top-left origin) client-side — no extra image RPC needed.
+  // How many different photographs those faces are in.
+  int32 file_count = 4;
+  // The photograph the cover face is in. The client crops it with the box
+  // below. When the cover's photograph is no longer in the catalogue, the
+  // best
+  // face that still has one stands in. Empty when no face of the cluster has
+  // a
+  // photograph.
   string cover_file_path = 5;
+  // Left edge of the cover face's box, as a fraction of the photograph's
+  // width
+  // (0 to 1, from the left).
   double cover_x = 6;
+  // Top edge of the box, as a fraction of the photograph's height (0 to 1,
+  // from the top).
   double cover_y = 7;
+  // Width of the box, as a fraction of the photograph's width.
   double cover_w = 8;
+  // Height of the box, as a fraction of the photograph's height.
   double cover_h = 9;
+  // The cluster is hidden from the list of people (SetFaceClusterHidden).
   bool hidden = 10;
-  // FACE-5: the person's alternative names ("mom", "ma"); search resolves
-  // them like the canonical name (canonical wins on collision).
+  // The person's other names ("mom", "ma"). Search finds the person by any of
+  // them. Empty for an unnamed cluster.
   repeated string aliases = 11;
-  // FACE-6: the cover face was pinned by the user (survives automatic
-  // quality-based re-election), and which face is the cover today — the
-  // popup rings it so the user can see the current representative.
+  // The cover was chosen by the user (SetFaceClusterCover) and is not
+  // replaced
+  // by a better face.
   bool cover_pinned = 12;
+  // The face that is the cover now; 0 when the cluster has none.
   int32 cover_face_id = 13;
-  // CHAIN-5: the person this cluster is named as (0 = unnamed); the
-  // faces mask's `person_ids` picker uses it.
+  // The person the cluster is named as; 0 when it is not named. The faces
+  // mask
+  // of an edit names people by this id.
   int32 person_id = 14;
 }
 
+// Which clusters to list.
 message ListFaceClustersRequest {
+  // List hidden clusters too.
   bool include_hidden = 1;
 }
 
+// The clusters.
 message ListFaceClustersResponse {
-  repeated FaceClusterInfo clusters = 1; // size desc
+  // Largest cluster first, then by id. Empty when the catalogue could not be
+  // read.
+  repeated FaceClusterInfo clusters = 1;
 }
 
+// The name to give a cluster.
 message NameFaceClusterRequest {
+  // The cluster.
   int32 cluster_id = 1;
-  string name = 2; // empty clears the name
-  repeated string aliases = 3; // FACE-5: replaces the person's alias set
+  // The person's name. Empty clears the name; `aliases` is then ignored.
+  string name = 2;
+  // The person's other names. They replace the ones stored: an empty list
+  // removes them all. A name another person already has is left out without
+  // an
+  // error.
+  repeated string aliases = 3;
 }
 
+// The clusters to merge into one.
 message MergeFaceClustersRequest {
+  // The cluster that stays.
   int32 target_id = 1;
+  // The clusters whose faces move into the target. Ids that name no cluster
+  // are ignored; at least one must exist.
   repeated int32 source_ids = 2;
 }
 
+// A cluster to hide or show.
 message SetFaceClusterHiddenRequest {
+  // The cluster.
   int32 cluster_id = 1;
+  // True hides it, false shows it again.
   bool hidden = 2;
 }
 
+// Whether a change to the people was made.
 message FaceClusterActionResponse {
+  // False when the change was refused or could not be saved.
   bool success = 1;
+  // Why, in a short English sentence, when success is false; empty otherwise.
   string error_message = 2;
-  // FACE-8: faces detached back to the unclustered pool by the merge-time
-  // purge filter (0 when purging is disabled or nothing fell below the
-  // cutoff). The client surfaces the count so members don't silently vanish.
+  // How many faces a merge set loose because they fit the merged cluster
+  // worse
+  // than the setting media.face.mergePurgeCutoff allows. Set by
+  // NameFaceCluster and MergeFaceClusters only. 0 when nothing fell below it
+  // or the setting is 0.
   int32 purged_faces = 3;
 }
 
-// FACE-3b: the cluster's individual faces, for the review grid.
+// One face of a cluster.
 message ClusterFaceInfo {
+  // The face's id.
   int32 face_id = 1;
-  string file_path = 2;   // crop the thumbnail with the bbox client-side
+  // The photograph the face is in; empty when it is no longer in the
+  // catalogue. The client crops it with the box below.
+  string file_path = 2;
+  // Left edge of the face's box, as a fraction of the photograph's width (0
+  // to
+  // 1, from the left).
   double x = 3;
+  // Top edge of the box, as a fraction of the photograph's height (0 to 1,
+  // from the top).
   double y = 4;
+  // Width of the box, as a fraction of the photograph's width.
   double w = 5;
+  // Height of the box, as a fraction of the photograph's height.
   double h = 6;
+  // How good the face is for recognition; higher is better.
   double quality = 7;
-  // FACE-7d: the face's score against its own cluster (best of centroid and
-  // exemplars, the exemplar set excluding the face itself). `suspect` marks
-  // it for review in the popup — surfaced, never auto-removed; the pinned
-  // cover is never suspect.
+  // How well the face matches the rest of its cluster: a cosine similarity, 1
+  // is a perfect match.
   double fit = 8;
+  // The fit is below the setting media.face.mergePurgeCutoff: the face may be
+  // someone else. It is only marked for the user to look at; nothing removes
+  // it. The pinned cover is never suspect.
   bool suspect = 9;
 }
 
+// A page of one cluster's faces.
 message ListClusterFacesRequest {
+  // The cluster.
   int32 cluster_id = 1;
+  // How many faces to skip.
   int32 offset = 2;
+  // The most faces to return. 0 or less means 200.
   int32 limit = 3;
 }
 
+// The faces of the page.
 message ListClusterFacesResponse {
-  repeated ClusterFaceInfo faces = 1; // quality desc
+  // Best quality first. Empty for a cluster that does not exist.
+  repeated ClusterFaceInfo faces = 1;
+  // How many faces the cluster has in all.
   int32 total = 2;
 }
 
-// "Not this person": detach the face from its cluster, record a
-// cannot-link so re-clustering never re-joins it (the constraint follows
-// merges), and let the sweep's catch-up re-adopt the face elsewhere.
+// The face to take out of its cluster.
 message RemoveFaceFromClusterRequest {
+  // The face, a ClusterFaceInfo.face_id.
   int32 face_id = 1;
 }
 
-// FACE-7e "Regroup faces": dissolve the cluster — detach its faces
-// (embeddings kept), delete the cluster/exemplars/pin, orphan-clean the
-// person + aliases, drop cannot-links against it. The sweep's catch-up
-// regroups the loose faces within a few ticks under current match rules.
+// The cluster to dissolve.
 message DissolveFaceClusterRequest {
+  // The cluster.
   int32 cluster_id = 1;
 }
 
-// FACE-6: pin a specific face as the cluster's representative (cover) face.
-// A pinned cover survives automatic quality-based re-election permanently;
-// it unpins only when that face leaves the cluster.
+// The face to pin as a cluster's cover.
 message SetFaceClusterCoverRequest {
+  // The cluster.
   int32 cluster_id = 1;
+  // The face. It must be in the cluster.
   int32 face_id = 2;
 }
 
-// ---------------------------------------------------------
-// Duplicates Service
-// ---------------------------------------------------------
+// The photographs of the open catalogue as the app lists them: by capture
+// day, with search and the people filter, and by duplicate group. Also
+// ejecting (moving a file aside into its location's eject folder) and
+// restoring, folding old ejects into one tile a day, and the people the face
+// scan has grouped.
+// A call answers INTERNAL "Database missing" when no catalogue is open.
+// Calls that move files or change people answer OK and report a refusal in
+// the reply's success flag and error_message.
 service DuplicatesService {
+  // One page of the duplicate groups, each with all its members. Groups are
+  // ordered by their representative's date, newest first, then by id, highest
+  // first. A group with fewer than two members is left out of the reply but
+  // still counted in the offset and in total_groups, so a page can hold fewer
+  // groups than `limit`.
   rpc GetDuplicateGroups(GetGroupsRequest) returns (GetGroupsResponse);
-  // Day-based "ALL" view: every scanned file grouped by capture day
-  // (EXIF datetime, falling back to file mtime, then scan time),
-  // paginated over days (newest day first).
+  // One page of the day view: the photographs grouped by capture day, newest
+  // day first. Videos, ignored files and files that failed processing are
+  // left
+  // out. The capture time is the EXIF date and time, else the file's
+  // modification time, else the time it was scanned.
+  // Without a search, a duplicate group is shown whole on its
+  // representative's
+  // day: the other members sit beside it whatever their own day. With
+  // `search_query` or `filter_cluster_id` set, only the matches are listed,
+  // each on its own day.
+  // UNIMPLEMENTED: a query was given and text search is not available.
+  // UNAVAILABLE: the search failed (the message says why), or the catalogue
+  // was busy; the client keeps what it has and asks again.
   rpc GetDayGroups(GetDayGroupsRequest) returns (GetDayGroupsResponse);
-  // FACE-3: People tab.
+  // The face clusters (people) the face scan has made, largest first.
   rpc ListFaceClusters(ListFaceClustersRequest) returns (ListFaceClustersResponse);
+  // Names a cluster as a person, or clears its name, and replaces that
+  // person's other names. A name is matched without regard to case. When
+  // another cluster already carries the name, all clusters of that person are
+  // merged into the largest one, and faces that fit the merged cluster badly
+  // are set loose again (purged_faces). A person left with no cluster is
+  // deleted.
+  // Refused with success false and "Failed to name cluster".
   rpc NameFaceCluster(NameFaceClusterRequest) returns (FaceClusterActionResponse);
+  // Moves the faces of the source clusters into the target and deletes the
+  // sources. The target keeps its name, or takes the first named source's
+  // when
+  // it has none. A pinned cover is kept; the target's wins when both are
+  // pinned. Faces that fit the merged cluster badly are set loose again
+  // (purged_faces).
+  // Refused with success false and "Failed to merge clusters" when the target
+  // does not exist or none of the sources does.
   rpc MergeFaceClusters(MergeFaceClustersRequest) returns (FaceClusterActionResponse);
+  // Hides a cluster from the list of people, or shows it again. Its faces and
+  // name are kept. An id that names no cluster changes nothing and is not
+  // reported.
   rpc SetFaceClusterHidden(SetFaceClusterHiddenRequest) returns (FaceClusterActionResponse);
+  // One page of a cluster's faces, best quality first, each with how well it
+  // fits the cluster.
   rpc ListClusterFaces(ListClusterFacesRequest) returns (ListClusterFacesResponse);
+  // Takes one face out of its cluster ("not this person"). The server
+  // remembers that the face does not belong there, so grouping never puts it
+  // back, also after a merge. The face scan may place it in another cluster
+  // later. A cluster left with no face is deleted.
+  // Refused with success false and "Failed to remove face" when the face does
+  // not exist or is in no cluster.
   rpc RemoveFaceFromCluster(RemoveFaceFromClusterRequest) returns (FaceClusterActionResponse);
+  // Pins one face as the cluster's cover. A pinned cover is no longer
+  // replaced
+  // by a better face; the pin ends only when that face leaves the cluster.
+  // Refused with success false and "face is not in this cluster".
   rpc SetFaceClusterCover(SetFaceClusterCoverRequest) returns (FaceClusterActionResponse);
+  // Deletes a cluster and sets its faces loose, so the face scan groups them
+  // again under the current rules. The person and their other names are
+  // deleted when this was their only cluster. What "not this person" recorded
+  // against the cluster is forgotten.
+  // Refused with success false and "Failed to dissolve cluster" when the
+  // cluster does not exist.
   rpc DissolveFaceCluster(DissolveFaceClusterRequest) returns (FaceClusterActionResponse);
-  // Fetch more files for a single day (horizontal-scroll pagination within a
-  // day row); offset/limit page over the day's files in taken_time order.
+  // More photographs of one day of the day view, in the order GetDayGroups
+  // lists them. Send the same search fields the day list was fetched with. A
+  // day with no photographs answers an empty list.
+  // INVALID_ARGUMENT: `day` is empty. UNIMPLEMENTED and UNAVAILABLE: as
+  // GetDayGroups.
   rpc GetDayFiles(GetDayFilesRequest) returns (GetDayFilesResponse);
+  // Ejects files: moves each into the eject folder of its location and points
+  // the catalogue at the new place. Any file of the catalogue can be ejected,
+  // not only a duplicate. The eject folder is a folder "ejected_<uuid>" in
+  // the
+  // location, made at the location's first eject. A file whose name is taken
+  // there goes into a sub-folder "<name>_<n>". Each eject is written to the
+  // audit trail.
+  // The catalogue is updated once, after all the moves. If that fails every
+  // move is taken back and every file counts as failed. A file already in an
+  // eject folder counts as a success. A file on a disconnected volume is
+  // skipped.
+  // Always answers OK; the reply carries the counts.
   rpc EjectDuplicates(EjectDuplicatesRequest) returns (EjectDuplicatesResponse);
+  // Restores ejected files: moves each back to the place it was ejected from
+  // and points the catalogue at it again. Each restore is written to the
+  // audit
+  // trail. An eject folder left empty is removed.
+  // A file is skipped when the volume of its eject folder or of its original
+  // place is disconnected. An ejected file that is gone from the disk counts
+  // as failed and its eject record is dropped.
+  // Always answers OK; the reply carries the counts.
   rpc UndoEjectDuplicates(UndoEjectDuplicatesRequest) returns (UndoEjectDuplicatesResponse);
-  // EJECT-FOLD-1: restores every folded ejected photo of one day of the
-  // day view (DayGroup.folded_ejected of them).
+  // Restores every folded ejected photograph of one day of the day view, as
+  // UndoEjectDuplicates does. Ejected photographs of the day that are still
+  // shown on their own are left alone. A day with nothing folded answers
+  // success with all counts 0.
+  // INVALID_ARGUMENT: `day` is empty.
   rpc RestoreDayEjected(RestoreDayEjectedRequest) returns (UndoEjectDuplicatesResponse);
-  // EJECT-FOLD-2: folds every ejected photo of one day into the day's
-  // tile, or unfolds them so each is shown on its own again. Moves no file
-  // and is not written to the audit trail.
+  // Folds every ejected photograph of one day into the day's tile, or unfolds
+  // them so each is shown on its own again. Moves no file and is not written
+  // to the audit trail.
+  // INVALID_ARGUMENT: `day` is empty. INTERNAL: the change could not be
+  // saved.
   rpc SetDayEjectFold(SetDayEjectFoldRequest) returns (SetDayEjectFoldResponse);
-  // EJECT-FOLD-1: when an ejected photo stops being shown on its own.
+  // When an ejected photograph stops being shown on its own. Until something
+  // is stored: folding on, after 24 hours.
   rpc GetEjectSettings(Empty) returns (EjectSettings);
+  // Stores the eject settings in the catalogue and answers what was stored.
+  // INVALID_ARGUMENT: fold_after_hours is below 0 or above 87600 (ten years).
+  // INTERNAL: the settings could not be saved.
   rpc SetEjectSettings(EjectSettings) returns (EjectSettings);
-  // Paths-only queries for bulk eject/restore: the client keeps its chunked
-  // operation (per-chunk progress, cancellable between chunks) without first
-  // downloading every group's full member payload just to build a path list.
+  // The paths an "eject all duplicates" would take: every member of a group
+  // of
+  // two or more that is not the representative, is not ejected yet and is
+  // within `tightness` of the representative. Only paths are returned, so the
+  // client can eject them in chunks. A catalogue that cannot be read answers
+  // an empty list.
   rpc GetEligibleDuplicatePaths(GetEligibleDuplicatePathsRequest) returns (DuplicatePathsResponse);
+  // The paths a "restore all duplicates" would take: every member of a group
+  // of two or more, representatives included, that lies in an eject folder.
+  // Files ejected for another reason (failed or ignored files) are not
+  // listed.
   rpc GetEjectedDuplicatePaths(Empty) returns (DuplicatePathsResponse);
+  // A stream that tells the client the duplicate groups changed. Nothing is
+  // sent when the stream opens. One RELOAD is sent each time the duplicate
+  // finder has rebuilt the groups; a RELOAD is not queued behind one the
+  // client has not read yet. The stream stays open until the client cancels
+  // it.
+  // The server sends RELOAD only: ADDED, UPDATED and DELETED are never sent.
   rpc SubscribeToDuplicateUpdates(Empty) returns (stream DuplicateGroupUpdate);
-  // Current row index of one group in the BINNED display order. The client
-  // uses it to re-anchor its scroll position after a re-cluster moves rows.
+  // The row of one group in the order GetDuplicateGroups lists them, so a
+  // client can find a group again after a RELOAD moved the rows.
   rpc GetGroupIndex(GetGroupIndexRequest) returns (GetGroupIndexResponse);
 }
 
+// The group to look up.
 message GetGroupIndexRequest {
+  // The group's id, a DuplicateGroup.group_id. Text that is not a number
+  // answers found false.
   string group_id = 1;
 }
 
+// Where the group is in the list.
 message GetGroupIndexResponse {
-  bool found = 1;  // false when the group no longer exists
-  int32 index = 2; // 0-based row index in GetDuplicateGroups order
+  // False when the group no longer exists; `index` is then 0.
+  bool found = 1;
+  // The group's row, counted from 0, in GetDuplicateGroups order: the
+  // `offset`
+  // that makes it the first group of a page. Groups with fewer than two
+  // members are counted.
+  int32 index = 2;
 }
 
+// How close to its representative a member must be to be listed.
 message GetEligibleDuplicatePathsRequest {
-  // Max distance (1 - similarity_score) for a non-representative, not-yet-
-  // ejected member to count as eligible; members with score <= 0 are treated
-  // as distance 0 (exact duplicates). Mirrors the client-side slider rule.
+  // The largest distance from the representative that is still listed, where
+  // distance is 1 minus DuplicateFile.similarity_score. 0 lists exact
+  // duplicates only. A member with a score of 0 or less counts as distance 0.
   double tightness = 1;
 }
 
+// A list of file paths.
 message DuplicatePathsResponse {
-  // Newest group first, best match first within a group — the same order the
-  // BINNED view displays, so chunked progress walks the list top-down.
+  // Absolute paths. Newest group first, and within a group the best match
+  // first: the order the duplicate list shows them.
   repeated string file_paths = 1;
 }
 
+// A page of duplicate groups.
 message GetGroupsRequest {
+  // The most groups to return. 0 or less means 100.
   int32 limit = 1;
+  // How many groups to skip. Below 0 means 0.
   int32 offset = 2;
 }
 
+// A photograph as a member of a duplicate group.
 message DuplicateFile {
+  // The file's id in the catalogue, a whole number as text.
   string id = 1;
+  // The file's absolute path. For an ejected file, its place in the eject
+  // folder.
   string file_path = 2;
+  // The file's size in bytes.
   int64 size_bytes = 3;
+  // Never filled: always empty. Use display_width and display_height.
   string resolution = 4;
+  // The member the group is shown by and the others are compared with. One
+  // per
+  // group.
   bool is_representative = 5;
+  // How alike the file and the representative are, 0 to 1. 1 for the
+  // representative itself.
   double similarity_score = 6;
+  // The file lies in an eject folder.
   bool is_ejected = 7;
+  // The thumbnail file to use for a 256-pixel tile, a path on the server's
+  // machine. Empty when no thumbnail has been made yet.
   string cached_thumbnail_path = 8;
-  bool is_available = 9; // false when the volume this file lives on is disconnected
-  // THUMB-1: the image's DISPLAY geometry — the dimensions it will have once
-  // rendered. Today that is the source's auto-oriented size; once the
-  // non-destructive edit pipeline lands it is that size with the user's
-  // crop/rotate chain applied (docs/todo_aspect_ratio_thumbnails.md §3.1).
-  // 0 when unknown — the client falls back to a square tile.
+  // False when the volume the file is on is disconnected.
+  bool is_available = 9;
+  // The width in pixels the photograph is shown at: turned upright, with the
+  // crop and rotation of its edit applied. 0 when not known; the client then
+  // draws a square tile.
   int32 display_width = 10;
+  // The height in pixels, as display_width.
   int32 display_height = 11;
-  // STRIP-2: every cached thumbnail bucket that exists for this file, so the
-  // client can pick the smallest one that covers its current tile size and
-  // decode it straight from disk. cached_thumbnail_path stays as the
-  // best fit for the 256 bucket (older clients).
+  // Every thumbnail file that exists for the file at its current revision, so
+  // the client can take the smallest one that covers its tile. Empty when
+  // none
+  // has been made yet.
   repeated CachedThumbnail cached_thumbnails = 12;
-  // ADJ-1: the file's render revision (0 = no edits). Part of every
-  // thumbnail cache key on the client; display_width/height above are the
-  // post-edit geometry.
+  // The revision of the file's edit; 0 when it has no edit. It changes with
+  // every saved edit, so a client keeps it in the key of whatever it caches
+  // for the file.
   int32 render_revision = 13;
 }
 
-// STRIP-2: one on-disk thumbnail asset of a file: its pixel bucket (128,
-// 256, 512, 1024) and server-local path.
+// One thumbnail file of a photograph.
 message CachedThumbnail {
+  // The thumbnail file, a path on the server's machine.
   string path = 1;
+  // The thumbnail's size class in pixels: 128, 256, 512 or 1024.
   int32 size = 2;
 }
 
+// A set of photographs the duplicate finder takes to be the same picture.
 message DuplicateGroup {
+  // The group's id, a whole number as text. A rebuild of the groups keeps the
+  // id of a group whose representative is still in it.
   string group_id = 1;
+  // The members, most alike first; the representative leads.
   repeated DuplicateFile files = 2;
 }
 
+// A page of duplicate groups.
 message GetGroupsResponse {
+  // The groups of the page that have two or more members.
   repeated DuplicateGroup groups = 1;
+  // How many groups there are in all, those with fewer than two members
+  // included. `offset` runs over this count.
   int32 total_groups = 2;
 }
 
+// A page of the day view, with an optional search and people filter.
 message GetDayGroupsRequest {
-  int32 limit = 1;         // days per page
-  int32 offset = 2;        // day offset (0 = newest day)
-  int32 files_per_day = 3; // max files returned per day (0 = all files)
-  // Semantic text filter (CLIP text->image search). Empty = no filter.
-  // When set, days/files are restricted to the ranked matches; each matched
-  // file appears on its own capture day (group anchoring is bypassed).
+  // The most days to return. 0 or less means 30.
+  int32 limit = 1;
+  // How many days to skip, counted from the newest. Below 0 means 0.
+  int32 offset = 2;
+  // The most photographs to return for each day; the rest come from
+  // GetDayFiles. 0 or less returns them all.
+  int32 files_per_day = 3;
+  // What to search for, in the user's words ("beach at sunset", "iso 100 last
+  // summer", a person's name). Empty means no search. The server splits it
+  // into a part matched against what the pictures show and facts matched
+  // against EXIF data, places and people. With a query, only the matches are
+  // listed, each on its own capture day.
   string search_query = 4;
-  // The ai/xf toggles: select which PIPELINE answers the query. Only-ai
-  // re-runs it as pure CLIP over the parsed semantic part (facts ignored);
-  // only-xf as the fact algebra alone (no facts parsed => empty result).
-  // Both true — or both false, from an older client — is the hybrid
-  // default.
+  // Let the query be answered by what the pictures show. The three
+  // search_include_ fields choose which parts of the search run: one switched
+  // off is left out of the query, which then runs on the others alone. All
+  // three false means all three on.
   bool search_include_ai = 5;
+  // Let the query be answered by EXIF facts: camera, ISO, aperture, date,
+  // place. See search_include_ai.
   bool search_include_exif = 6;
-  // FACE-3: restrict the day view to one face cluster's photos (the People
-  // tab drill-down). 0 = no filter. Combines with search_query by
-  // intersection when both are set.
+  // Lists only the photographs with a face of this cluster (a
+  // FaceClusterInfo.id). 0 means no filter. With a query as well, a
+  // photograph
+  // must satisfy both. Like a query, it lists each match on its own day and
+  // nothing is folded.
   int32 filter_cluster_id = 7;
-  // Third route beside ai/xf: face facts (person names, face counts).
-  // All three false, from an older client, is the everything-on default.
+  // Let the query be answered by face facts: people's names and how many
+  // faces
+  // a photograph has. See search_include_ai.
   bool search_include_face = 8;
 }
 
+// A photograph in the day view.
 message DayFile {
+  // The file's id in the catalogue, a whole number as text.
   string id = 1;
+  // The file's absolute path. For an ejected file, its place in the eject
+  // folder.
   string file_path = 2;
-  string taken_time = 3; // normalized "YYYY-MM-DD HH:MM:SS"
+  // The file's own capture time, "YYYY-MM-DD HH:MM:SS", with no time zone:
+  // the
+  // EXIF date and time, else the file's modification time, else the time it
+  // was scanned.
+  string taken_time = 3;
+  // The file's size in bytes; 0 when not known.
   int64 size_bytes = 4;
+  // The thumbnail file to use for a 256-pixel tile, a path on the server's
+  // machine. Empty when none has been made yet.
   string cached_thumbnail_path = 5;
+  // The file lies in an eject folder.
   bool is_ejected = 6;
   bool is_available = 7; // false when the volume this file lives on is disconnected
-  string group_id = 8;   // duplicate group id; empty when the file is unique
+  // The duplicate group the file is in, a DuplicateGroup.group_id; empty when
+  // it is in none.
+  string group_id = 8;
+  // The file is its group's representative. False when it is in no group.
   bool is_representative = 9;
+  // How alike the file and its group's representative are, 0 to 1; 0 when it
+  // is in no group.
   double similarity_score = 10;
-  int32 display_width = 11;  // THUMB-1, see DuplicateFile
+  // The width in pixels the photograph is shown at; see
+  // DuplicateFile.display_width. 0 when not known.
+  int32 display_width = 11;
+  // The height in pixels, as display_width.
   int32 display_height = 12;
-  // How the active search_query admitted THIS file (all false when no
-  // search is active): matched_ai = CLIP ranked it for the semantic text;
-  // matched_exif = it satisfied the parsed EXIF constraints; matched_face =
-  // it satisfied the parsed face facts (person names, face counts). Results
-  // are a union of the routes, so any combination can appear.
+  // The query matched what the picture shows. The three matched_ fields say
+  // which parts of the search let this file in; more than one can be true.
+  // All
+  // false when there is no query, also when only filter_cluster_id is set.
   bool matched_ai = 13;
+  // The file satisfied the query's EXIF facts. See matched_ai.
   bool matched_exif = 14;
+  // The file satisfied the query's face facts. See matched_ai.
   bool matched_face = 15;
-  repeated CachedThumbnail cached_thumbnails = 16; // STRIP-2, see DuplicateFile
+  // Every thumbnail file that exists for the file; see
+  // DuplicateFile.cached_thumbnails.
+  repeated CachedThumbnail cached_thumbnails = 16;
   // PLACE-1: where the photo was taken, most specific first
   // ("Fairy Falls · Yellowstone National Park · Wyoming"); empty when the
   // file has no GPS fix or it has not been resolved yet.
   string place_label = 17;
-  int32 render_revision = 18; // ADJ-1, see DuplicateFile
-  // EJECT-FOLD-1: ejected longer ago than EjectSettings allows. The client
-  // does not show this file on its own; it is one of the day's
-  // DayGroup.folded_ejected. Never set while a search is active.
+  // The revision of the file's edit, 0 when it has none; see
+  // DuplicateFile.render_revision.
+  int32 render_revision = 18;
+  // The file is ejected and folded: by hand (SetDayEjectFold), or because it
+  // was ejected longer ago than EjectSettings allows. The client does not
+  // show
+  // it on its own; it is one of the day's DayGroup.folded_ejected. Never set
+  // while a search or a people filter is active.
   bool ejected_folded = 19;
 }
 
+// One day of the day view.
 message DayGroup {
-  string day = 1;               // "YYYY-MM-DD"
-  repeated DayFile files = 2;   // ascending taken_time; may be a prefix when
-                                // GetDayGroupsRequest.files_per_day is set
-  int32 total_files = 3;        // total files in this day
-  // EJECT-FOLD-1: how many of total_files are folded ejected photos, over
-  // the whole day and not only the files returned. 0 while a search is
+  // The day, "YYYY-MM-DD".
+  string day = 1;
+  // The day's photographs, earliest first. A duplicate group stands at its
+  // representative's time: the representative, then the other members, most
+  // alike first. With a search, each match stands at its own time. Only the
+  // first files_per_day of them when that is set.
+  repeated DayFile files = 2;
+  // How many photographs the day has in all, folded ones included; with a
+  // search, how many match.
+  int32 total_files = 3;
+  // How many of total_files are folded ejected photographs, over the whole
+  // day
+  // and not only the files returned. 0 while a search or a people filter is
   // active.
   int32 folded_ejected = 4;
-  // EJECT-FOLD-2: how many of total_files are ejected photos still shown
-  // on their own (the ones SetDayEjectFold would fold), over the whole day.
-  // 0 while a search is active.
+  // How many of total_files are ejected photographs still shown on their own
+  // (the ones SetDayEjectFold would fold), over the whole day. 0 while a
+  // search or a people filter is active.
   int32 unfolded_ejected = 5;
 }
 
-// EJECT-FOLD-1: when an ejected photo is folded into its day's single
-// restore tile. Stored in the catalogue.
+// When an ejected photograph is folded into its day's single restore tile.
+// Stored in the catalogue.
 message EjectSettings {
-  // Off: an ejected photo is always shown on its own.
+  // Fold ejected photographs by themselves once fold_after_hours have passed.
+  // Off: an ejected photograph is shown on its own until it is folded by
+  // hand.
   bool fold = 1;
-  // How long after its eject a photo is folded, in hours. 0: at once.
+  // How long after its eject, or after it was last unfolded by hand, a
+  // photograph is folded, in hours. 0: at once. 0 to 87600.
   int32 fold_after_hours = 2;
 }
 
+// The day whose folded ejected photographs to restore.
 message RestoreDayEjectedRequest {
-  string day = 1; // "YYYY-MM-DD", a DayGroup.day
+  // The day, "YYYY-MM-DD", a DayGroup.day.
+  string day = 1;
 }
 
-// EJECT-FOLD-2: fold or unfold the ejected photos of one day by hand.
+// A day whose ejected photographs to fold or unfold by hand.
 message SetDayEjectFoldRequest {
-  string day = 1; // "YYYY-MM-DD", a DayGroup.day
+  // The day, "YYYY-MM-DD", a DayGroup.day.
+  string day = 1;
   // True: every ejected photo of the day still shown on its own is folded
   // into the day's tile and stays there until unfolded or restored.
   // False: every folded one is shown on its own again; with automatic
@@ -506,149 +958,341 @@ message SetDayEjectFoldRequest {
   bool folded = 2;
 }
 
+// What a fold or unfold changed.
 message SetDayEjectFoldResponse {
   // How many photos changed state. 0 is not an error: nothing was left to
   // fold or unfold.
   int32 changed = 1;
-  // The day's counts after the change, as DayGroup carries them outside a
-  // search.
+  // The day's folded ejected photographs after the change, as
+  // DayGroup.folded_ejected outside a search.
   int32 folded_ejected = 2;
+  // The day's ejected photographs still shown on their own after the change,
+  // as DayGroup.unfolded_ejected outside a search.
   int32 unfolded_ejected = 3;
 }
 
+// A page of the day view and what the search did.
 message GetDayGroupsResponse {
+  // The days of the page, newest first. Empty when a search matched nothing.
   repeated DayGroup days = 1;
+  // How many days there are in all; with a search, how many have a match.
   int32 total_days = 2;
-  // Which routes of the hybrid search RAN for the active query (all false
-  // when no query): search_used_ai = the CLIP semantic half succeeded;
-  // search_used_exif = EXIF constraints were parsed and evaluated;
-  // search_used_face = face facts (person names, face counts) were parsed
-  // and evaluated. Per-file attribution lives on DayFile.matched_*.
+  // The query was matched against what the pictures show. The three
+  // search_used_ fields say which parts of the search ran for the query; all
+  // false when there is no query. Which part let a file in is on
+  // DayFile.matched_ai and its neighbours.
   bool search_used_ai = 3;
+  // EXIF facts were found in the query and applied. See search_used_ai.
   bool search_used_exif = 4;
+  // Face facts (people's names, face counts) were found in the query and
+  // applied. See search_used_ai.
   bool search_used_face = 6;
-  // True when the query was answered by the fallback pattern parser even
-  // though the LLM structurer was expected to run (model failed, stalled,
-  // or its output was fully rejected). Fact semantics may be simplified —
-  // e.g. camera MODEL names are only understood by the LLM path. Lets the
-  // client show "simplified query parsing" instead of degrading silently.
+  // The query was read by the simple pattern reader although the language
+  // model was meant to read it (it failed, took too long, or its answer was
+  // refused). Facts may be understood more coarsely: camera model names, for
+  // one, are only understood by the model. The client can say so.
   bool search_parse_degraded = 5;
-  // How many files of the active query's result set each route admitted
-  // (0 when no query, and after filter_cluster_id has been intersected in,
-  // so they always describe the set the day list is actually showing). The
-  // routes overlap — a file matched by both ai and xf counts in both — so
-  // these do not sum to the total. Drives the per-route counts on the
-  // ai/xf/fc chips.
+  // How many of the listed matches the query matched by what the picture
+  // shows. The three counts are taken after filter_cluster_id has been
+  // applied. A file let in by two parts counts in both, so they do not add up
+  // to the total. 0 when there is no query.
   int32 search_match_count_ai = 7;
+  // How many of the listed matches satisfied the query's EXIF facts. See
+  // search_match_count_ai.
   int32 search_match_count_exif = 8;
+  // How many of the listed matches satisfied the query's face facts. See
+  // search_match_count_ai.
   int32 search_match_count_face = 9;
 }
 
+// A page of one day's photographs.
 message GetDayFilesRequest {
-  string day = 1;   // "YYYY-MM-DD"
-  int32 offset = 2; // file offset within the day (taken_time order)
+  // The day, "YYYY-MM-DD", a DayGroup.day. Required.
+  string day = 1;
+  // How many of the day's photographs to skip, in DayGroup.files order. Below
+  // 0 means 0.
+  int32 offset = 2;
+  // The most photographs to return. 0 or less means 60.
   int32 limit = 3;
-  // Must match the search_query the day list was fetched with (or empty).
+  // The query the day list was fetched with, or empty; see
+  // GetDayGroupsRequest.search_query. The search is answered again for this
+  // call.
   string search_query = 4;
-  bool search_include_ai = 5;   // see GetDayGroupsRequest
+  // As sent to GetDayGroups; see GetDayGroupsRequest.search_include_ai.
+  bool search_include_ai = 5;
+  // As sent to GetDayGroups; see GetDayGroupsRequest.search_include_exif.
   bool search_include_exif = 6;
+  // As sent to GetDayGroups; see GetDayGroupsRequest.filter_cluster_id. 0
+  // means no filter.
   int32 filter_cluster_id = 7;
+  // As sent to GetDayGroups; see GetDayGroupsRequest.search_include_face.
   bool search_include_face = 8;
 }
 
+// A page of one day's photographs.
 message GetDayFilesResponse {
+  // The photographs of the page, in DayGroup.files order.
   repeated DayFile files = 1;
-  int32 total_files = 2; // total files in this day
-  bool search_used_ai = 3;   // see GetDayGroupsResponse
+  // How many photographs the day has in all; with a search, how many match.
+  int32 total_files = 2;
+  // See GetDayGroupsResponse.search_used_ai.
+  bool search_used_ai = 3;
+  // See GetDayGroupsResponse.search_used_exif.
   bool search_used_exif = 4;
+  // See GetDayGroupsResponse.search_parse_degraded.
   bool search_parse_degraded = 5;
+  // See GetDayGroupsResponse.search_used_face.
   bool search_used_face = 6;
-  int32 folded_ejected = 7;  // see DayGroup
-  int32 unfolded_ejected = 8; // see DayGroup
+  // The day's DayGroup.folded_ejected.
+  int32 folded_ejected = 7;
+  // The day's DayGroup.unfolded_ejected.
+  int32 unfolded_ejected = 8;
 }
 
+// The files to eject.
 message EjectDuplicatesRequest {
+  // Absolute paths of files in the catalogue, as the lists return them. The
+  // client sends them in chunks to show progress.
   repeated string file_paths = 1;
 }
 
+// What an eject did, file by file in counts.
 message EjectDuplicatesResponse {
+  // True when at least one file was ejected, or when none failed and at least
+  // one was skipped. False for an empty request.
   bool success = 1;
+  // How many files are now in an eject folder, those that already were
+  // included.
   int32 success_count = 2;
+  // How many files could not be ejected: not in the catalogue, not on the
+  // disk, the move failed, or the catalogue could not be updated.
   int32 failure_count = 3;
+  // Why the last failed file failed, in English; empty when none failed.
+  // Earlier failures are in the server's log only.
   string error_message = 4;
-  int32 skipped_unavailable = 5; // files skipped because their volume is disconnected
+  // How many files were left alone because their volume is disconnected. Not
+  // counted as failures.
+  int32 skipped_unavailable = 5;
 }
 
+// The ejected files to restore.
 message UndoEjectDuplicatesRequest {
+  // Absolute paths of ejected files: where each lies now in the eject folder,
+  // or where it was before the eject. Ignored when undo_all is set.
   repeated string file_paths = 1;
+  // Restore every ejected file the catalogue has a record of, whatever
+  // file_paths holds.
   bool undo_all = 2;
 }
 
+// What a restore did, file by file in counts.
 message UndoEjectDuplicatesResponse {
+  // True when at least one file was restored or none failed. So true for an
+  // empty request and when every file was skipped.
   bool success = 1;
+  // How many files were moved back.
   int32 success_count = 2;
+  // How many files could not be restored: no record of the eject, the ejected
+  // file is gone, the move failed, or the catalogue could not be updated.
   int32 failure_count = 3;
+  // Why the last failed file failed, in English. Empty when none failed, and
+  // also when the only failures were ejected files gone from the disk.
   string error_message = 4;
-  int32 skipped_unavailable = 5; // files skipped because their volume is disconnected
+  // How many files were left alone because the volume of the eject folder or
+  // of the original place is disconnected. Not counted as failures.
+  int32 skipped_unavailable = 5;
 }
 
+// One message of the SubscribeToDuplicateUpdates stream.
 message DuplicateGroupUpdate {
+  // What changed. The server sends RELOAD only.
   enum UpdateType {
+    // A group was made; `group` holds it and `index` its row. Never sent: the
+    // duplicate finder reports every change as RELOAD.
     ADDED = 0;
+    // A group's members changed; `group` holds it and `index` its row. Never
+    // sent.
     UPDATED = 1;
+    // A group was removed. Never sent: the server has no code that sends it.
     DELETED = 2;
-    // The finder re-clustered: groups may have been added, dropped, merged or
-    // re-ordered (a new representative changes a group's capture date, which
-    // is what the list sorts on). No per-row delta is meaningful, so the
-    // client re-fetches its loaded pages and re-anchors its scroll position.
-    // `index` and `group` are unset.
+    // The duplicate finder rebuilt the groups: groups may have been added,
+    // dropped, merged or moved to another row. The client fetches the pages
+    // it
+    // shows again and finds its place with GetGroupIndex. `index` and `group`
+    // are not set.
     RELOAD = 3;
   }
+  // What changed.
   UpdateType type = 1;
+  // The group's row in GetDuplicateGroups order, for ADDED and UPDATED.
+  // Always
+  // 0 as the server stands, since only RELOAD is sent.
   int32 index = 2;
+  // The group as it now is, for ADDED and UPDATED. Not set as the server
+  // stands, since only RELOAD is sent.
   DuplicateGroup group = 3;
 }
 
-// ---------------------------------------------------------
-// Advanced Settings Service
-// ---------------------------------------------------------
+// Maintenance of the open catalogue and a few settings: retrying and
+// ejecting files that failed or were set aside, forgetting what was ejected,
+// starting duplicate finding or face grouping over, pausing background work,
+// the integrity check, clearing caches, and reading the audit trail.
+// No call here deletes a photograph. An eject moves files into a folder
+// inside their own location; every other action changes only the catalogue's
+// records or files the server made itself (thumbnails, previews, renders).
+// The actions answer OK and report failure in the reply: `success` is false
+// and `error_message` says why. Only ListAuditEvents refuses with a gRPC
+// status.
 service AdvancedSettingsService {
+  // Marks every file whose processing failed as not yet processed, so the
+  // next
+  // scan tries it again. Files that are only waiting (queued, or held back
+  // while the server is busy) are left as they are. Nothing is moved or
+  // deleted.
+  // `success` is false when the catalogue could not be written. The counts
+  // are
+  // not filled.
   rpc ResetErrors(Empty) returns (AdvancedActionResponse);
+  // Moves every file whose processing failed out of the library, into a
+  // folder
+  // named `errored_<uuid>` at the top of the file's own location. The folder
+  // is made on first use and reused after that. A file is copied, the copy is
+  // compared with the original (SHA-1), the catalogue is updated to the new
+  // path, and only then is the original removed: a file is never lost half
+  // way. A file of the same name already in the folder is not overwritten;
+  // the
+  // new one goes into a subfolder `<name>_1`, `<name>_2`, ...
+  // Each file moved leaves an `eject` row in the audit trail with `category`
+  // "errored". UndoEjectErrors puts the files back.
+  // The files taken are all those with a negative processing state, which
+  // today includes files that are only queued or held back, not just the ones
+  // ResetErrors would retry.
+  // `success_count` and `failure_count` count files. A file fails when its
+  // location is not registered, the file is not on disk, or the copy did not
+  // match.
   rpc EjectErrors(Empty) returns (AdvancedActionResponse);
+  // Moves every file that EjectErrors moved back to the path it came from,
+  // verified the same way, and marks it as not yet processed with its
+  // recorded
+  // errors cleared, so it is tried again. A file already at the original path
+  // is overwritten. The eject folder is removed once it is empty.
+  // Each file restored leaves a `restore` row in the audit trail. A file no
+  // longer in the eject folder counts as a failure and its eject record is
+  // dropped.
   rpc UndoEjectErrors(Empty) returns (AdvancedActionResponse);
   
+  // Moves every file the server set aside as not worth processing (an ignored
+  // file) out of the library, into a folder named `ignored_<uuid>` at the top
+  // of the file's own location. Works as EjectErrors does, with `category`
+  // "ignored" in the audit trail. UndoEjectIgnored puts the files back.
   rpc EjectIgnored(Empty) returns (AdvancedActionResponse);
+  // Moves every file that EjectIgnored moved back to the path it came from
+  // and
+  // marks it as not yet processed, so it is looked at again. Works as
+  // UndoEjectErrors does, but recorded errors are kept.
   rpc UndoEjectIgnored(Empty) returns (AdvancedActionResponse);
   
+  // Forgets every ejected file: those ejected by hand as duplicates and those
+  // ejected as errored or ignored. Their records leave the catalogue (the
+  // file's row, its duplicate memberships, errors, thumbnails and the record
+  // of the eject); a duplicate group that loses its representative gets the
+  // next best one. The files themselves stay in the eject folders and are not
+  // deleted.
+  // Not reversible: a purged file can no longer be restored by an undo call.
+  // Each file leaves a `purge` row in the audit trail.
+  // `success_count` and `failure_count` count files.
   rpc PurgeEjectedAndErrored(Empty) returns (AdvancedActionResponse);
+  // Starts duplicate finding over: deletes every duplicate group and its
+  // members and marks every file as not yet compared. The finder builds the
+  // groups again in the background. No file is touched.
+  // `success` is false when the catalogue could not be written. The counts
+  // are
+  // not filled.
   rpc ResetDuplicates(Empty) returns (AdvancedActionResponse);
   // FACE-8b: wipe the people layer — every cluster, person, alias,
   // cannot-link, exemplar and pin. Detected faces and embeddings stay; the
   // sweep regroups from scratch (fresh unnamed clusters within ticks).
   rpc ClearAllFaceGroups(Empty) returns (AdvancedActionResponse);
   
+  // Pauses background work: scheduled jobs and the worker pool stop taking
+  // work, and a scan or duplicate search that is running is abandoned. Stays
+  // paused until ResumeProcessing or a restart of the server. Calling it
+  // while
+  // paused changes nothing.
+  // `success` is false only when the server has no scheduler.
   rpc PauseProcessing(Empty) returns (AdvancedActionResponse);
+  // Lets background work run again after PauseProcessing. Calling it when
+  // nothing is paused changes nothing. An integrity check pauses and resumes
+  // on its own; resuming while one runs lets other work write to the
+  // catalogue
+  // under it.
+  // `success` is false only when the server has no scheduler.
   rpc ResumeProcessing(Empty) returns (AdvancedActionResponse);
   
+  // Starts the integrity check in the background and returns at once; follow
+  // it with GetDatabaseIntegrityCheckStatus. Only one runs at a time: a
+  // second
+  // call answers `success` false with a message.
+  // The check pauses background work, then removes from the catalogue the
+  // records of every file that is no longer on disk, duplicate groups left
+  // with one member or none, and thumbnails, analysis results, errors and
+  // edit
+  // records that belong to no file. It compacts the database, resumes
+  // background work, then re-reads the metadata of RAW files and resolves
+  // place names.
+  // It never deletes a photograph or an edit's sidecar file; the only files
+  // it
+  // deletes are orphaned thumbnails. A file on a drive that is not connected
+  // is not on disk and its records are removed like any other missing file's.
   rpc StartDatabaseIntegrityCheck(Empty) returns (AdvancedActionResponse);
+  // Where the integrity check is and what it has removed so far. After a
+  // check
+  // the last one's numbers stay until the next starts. All zero with an empty
+  // phase when none has run since the server started.
   rpc GetDatabaseIntegrityCheckStatus(Empty) returns (IntegrityCheckStatusResponse);
   
   
+  // Deletes everything the server can make again: every thumbnail and preview
+  // file with their records, the viewer's full-resolution renders, generated
+  // masks, and the memory of files whose thumbnail or preview failed to
+  // generate, so they are tried again. Photographs, edits and the catalogue's
+  // other records are untouched. Thumbnails and previews are made again when
+  // next asked for.
   rpc ClearAllCaches(Empty) returns (ClearCachesResponse);
   
+  // Sets the order of the tests that choose a duplicate group's
+  // representative
+  // (the file to keep) and saves it in the configuration. The duplicate
+  // finder
+  // then regroups with the new order. The text is not checked here: see
+  // `purity_order` for how it is read.
+  // `success` is false only when the server has no configuration.
   rpc ConfigurePurityOrder(ConfigurePurityOrderRequest) returns (AdvancedActionResponse);
   
+  // The colour theme stored for the app's windows. "os" (follow the system)
+  // when none was stored. The theme belongs to the app, not to one catalogue.
   rpc GetUserTheme(Empty) returns (GetUserThemeResponse);
+  // Stores the colour theme. Any text is taken; the server does not check it.
+  // `success` is false only when the server has no database to store it in;
+  // no
+  // message is given.
   rpc SetUserTheme(SetUserThemeRequest) returns (AdvancedActionResponse);
 
-  // AUDIT-1: read the audit trail, newest first, a page at a time. There
-  // are two trails: the open catalogue's own (ejects, restores, purges,
-  // exports, edits, photographs added, locations, recipes) and the app's
-  // (what was done to a catalogue as a whole), which outlives a catalogue.
-  // Rows are only ever added; nothing here changes or removes one.
+  // AUDIT-1: reads the audit trail, newest first, a page at a time. There are
+  // two trails: the open catalogue's own (ejects, restores, purges, exports,
+  // edits, photographs added, locations, recipes) and the app's (what was
+  // done
+  // to a catalogue as a whole), which outlives a catalogue. Rows are only
+  // ever
+  // added; nothing here changes or removes one.
+  // INVALID_ARGUMENT: `limit` is negative or above 500, or `before_id` is
+  // negative. The app's trail on a server that has no app database is an
+  // empty
+  // reply, not an error.
   rpc ListAuditEvents(ListAuditEventsRequest) returns (ListAuditEventsResponse);
 }
 
+// Which trail, which kind of event and which page.
 message ListAuditEventsRequest {
   // false: the open catalogue's trail. true: the app's.
   bool app = 1;
@@ -662,8 +1306,19 @@ message ListAuditEventsRequest {
   int32 limit = 4;
 }
 
+// One row of an audit trail: one thing that was done.
 message AuditEventRecord {
+  // The row's number in its trail. Rows are numbered in the order they were
+  // written, so a higher id is a later event. Pass the last one of a page as
+  // `before_id` for the next.
   int64 id = 1;
+  // The kind of event. In a catalogue's trail: "eject", "restore", "purge",
+  // "export", "edit", "edits.root", "catalogue.add", "location.add",
+  // "location.remove", "location.move", "file.relink", "recipe.save",
+  // "recipe.update", "recipe.delete", "recipe.archive", "recipe.import". In
+  // the app's: "catalogue.create", "catalogue.open", "catalogue.default",
+  // "catalogue.rename", "catalogue.move", "catalogue.delete",
+  // "catalogue.locate". More kinds may be added.
   string event = 2;
   // The file the event is about, as the catalogue numbered it then; 0
   // when the event is not about one file. Not a reference: the row
@@ -673,6 +1328,7 @@ message AuditEventRecord {
   // empty when there is none (a recipe).
   string file_path = 4;
   // A JSON object; its keys depend on `event`.
+  // @json none
   string detail_json = 5;
   // Who asked: the client's address today; empty when the server acted on
   // its own.
@@ -681,7 +1337,9 @@ message AuditEventRecord {
   string occurred_at = 7;
 }
 
+// A page of an audit trail.
 message ListAuditEventsResponse {
+  // The rows, newest first. Empty past the end of the trail.
   repeated AuditEventRecord events = 1;
   // Rows the trail holds for this filter, whatever the page.
   int64 total = 2;
@@ -694,117 +1352,275 @@ message ListAuditEventsResponse {
 // Nothing: a call that takes or returns no data.
 message Empty {}
 
+// The outcome of a maintenance action. The call itself answers OK; whether
+// the action worked is said here.
 message AdvancedActionResponse {
+  // True when the action was done. For an eject, an undo and the purge, which
+  // work file by file: true when at least one file was done or none failed,
+  // so
+  // true with a non-zero `failure_count` means some files were left.
   bool success = 1;
+  // Files done. Filled only by the ejects, their undos and the purge; 0 from
+  // every other call.
   int32 success_count = 2;
+  // Files that could not be done and were left as they were. Filled only by
+  // the ejects, their undos and the purge; 0 from every other call.
   int32 failure_count = 3;
+  // Why the action failed, in English, for a log or an alert. Empty on
+  // success. For an eject, set only when no file was done, and then it is the
+  // last file's error. Some failures give no message.
   string error_message = 4;
 }
 
+// The progress of the integrity check that is running, or the result of the
+// last one.
 message IntegrityCheckStatusResponse {
+  // True from the start of a check until its last phase ends or it fails.
   bool running = 1;
+  // Per cent, 0 to 100. Not steady: it reaches 100 when the clean-up is done
+  // and starts again from 0 for each of the two phases that follow (RAW
+  // metadata, place names).
   int32 progress = 2;
+  // Files the current phase has to look at: every file of the catalogue while
+  // their existence is checked, then the files each later phase works on. 0
+  // while a phase is counting.
   int32 total_files = 3;
+  // Files of `total_files` the current phase has looked at. Updated every 50
+  // files during the existence check.
   int32 processed_files = 4;
+  // Files whose records were removed from the catalogue because the file is
+  // no
+  // longer on disk.
   int32 files_removed = 5;
+  // Duplicate groups removed because one member or none was left. A group can
+  // be counted twice.
   int32 groups_removed = 6;
+  // Thumbnails deleted, file and record, because their photograph is no
+  // longer
+  // in the catalogue.
   int32 thumbnails_removed = 7;
+  // Analysis records (embeddings and the like) removed because their
+  // photograph is no longer in the catalogue.
   int32 artifacts_removed = 8;
+  // Processing error records removed: those of files no longer in the
+  // catalogue and those of files that have since been processed.
   int32 errors_removed = 9;
+  // What the check is doing, in English, to show as it is; the wording may
+  // change. "Complete" when it ended well, "Failed: " and the reason when it
+  // did not, empty when none has run.
   string current_phase = 10;
 }
 
+// The outcome of ClearAllCaches.
 message ClearCachesResponse {
+  // True when both the thumbnail files and the preview files were deleted.
   bool success = 1;
+  // True when the thumbnail files were deleted.
   bool thumbnail_cache_cleared = 2;
+  // True when the preview files were deleted.
   bool disk_cache_cleared = 3;
+  // Set only when the clearing stopped on an unexpected error; empty
+  // otherwise, also when one of the two flags is false.
   string error_message = 4;
 }
 
+// The order of the tests that choose which file of a duplicate group to
+// keep.
 message ConfigurePurityOrderRequest {
+  // The tests, first one first, separated by commas: "CAMERA_RAW" (a RAW file
+  // wins), "EXIF_CAPTURE_DATE" (a file with a capture date wins, then the
+  // earlier date), "FILE_SIZE" (the larger file wins). Upper or lower case,
+  // spaces ignored. A test left out is not used; files still equal are
+  // settled
+  // by the lower file id. An unknown name is skipped. Empty, or with no known
+  // name, means "CAMERA_RAW, EXIF_CAPTURE_DATE, FILE_SIZE".
   string purity_order = 1;
 }
 
+// The stored colour theme.
 message GetUserThemeResponse {
+  // The text SetUserTheme stored, as it was given; "os" when nothing was
+  // stored.
   string theme = 1;
 }
 
+// The colour theme to store.
 message SetUserThemeRequest {
+  // The theme's name. The server stores any text and gives it back unchanged;
+  // "os" is what it answers before anything is stored. May be empty.
   string theme = 1;
 }
 
-// ---------------------------------------------------------
-// Media Service
-// ---------------------------------------------------------
+// Images of a photograph for display: thumbnails, a screen-sized preview and
+// the full size.
+//
+// No call returns pixels. An answer is the path of a JPEG file on the
+// server's disk, in its cache or the original itself; the client reads the
+// file, so it must see the same file system as the server.
+//
+// An image that is not made yet is made in the background. The call answers
+// UNAVAILABLE at once, and a MediaReadyEvent tells when to ask again. A
+// photograph is named by `file_path`, its absolute path in the library. An
+// image already cached is served even while the photograph's drive is
+// disconnected.
 service MediaService {
+  // A small JPEG of the photograph with its saved edits applied, at the
+  // photograph's current revision. `size` is rounded to the nearest of 128,
+  // 256, 512 and 1024 pixels on the longer edge; the smallest cached
+  // thumbnail
+  // of at least that size is served, so the file may be larger than asked
+  // for.
+  //
+  // UNAVAILABLE "Thumbnail generating": it is being made; wait for the event
+  // "thumbnail" of that file and size, then ask again. UNAVAILABLE "Thumbnail
+  // cache lookup busy": ask again, nothing was started. FAILED_PRECONDITION:
+  // the file failed three times in a row and is not tried again; the message
+  // is the reason.
   rpc GetThumbnail(GetMediaRequest) returns (MediaPathResponse);
+  // The image the viewer shows.
+  //
+  // With `size` "full": a JPEG at the photograph's own resolution, rendered
+  // at
+  // the revision asked for in `render_revision` (0: the original without
+  // edits; a RAW file is developed). ABORTED "Revision superseded": that
+  // revision is not the photograph's current one and was not asked for
+  // earlier. UNAVAILABLE "Full resolution generating": wait for the event
+  // "preview_full".
+  //
+  // With any other `size`: the photograph without its edits. A file that is
+  // not RAW and not above the size limit (5 MB unless configured) is answered
+  // with its own path. Otherwise a JPEG of at most 2560 pixels on the longer
+  // edge is served; UNAVAILABLE "Preview generating": wait for the event
+  // "preview".
+  //
+  // FAILED_PRECONDITION: as for GetThumbnail.
   rpc GetPreview(GetMediaRequest) returns (MediaPathResponse);
+  // Drops an image that is waiting to be made because nobody needs it any
+  // more. A preview that is already being made is stopped as well; a
+  // thumbnail
+  // or a full size that is being made is finished and cached. Always answers
+  // OK, also when there was nothing to drop. No event is sent for a dropped
+  // image.
   rpc CancelMediaGeneration(CancelMediaRequest) returns (Empty);
-  // Pushes an event whenever an async thumbnail/preview generation finishes
-  // (success or failure), so clients don't have to poll GetThumbnail/GetPreview
-  // on a guessed schedule after an UNAVAILABLE "generating" answer.
+  // Events about the photographs, for as long as the client keeps the stream
+  // open: an image asked for with GetThumbnail or GetPreview was made or
+  // could
+  // not be, a photograph's edits changed, a mask or an export finished, a
+  // volume was connected or removed. `media_type` says which.
+  //
+  // Every subscriber gets every event sent after it subscribed; nothing
+  // earlier is replayed. Thumbnails made by the scan are announced too. A
+  // subscriber that falls more than 1024 events behind loses the oldest. The
+  // server never ends the stream itself.
   rpc SubscribeToMediaReady(Empty) returns (stream MediaReadyEvent);
 }
 
+// Which image of which photograph.
 message GetMediaRequest {
+  // The photograph: its absolute path in the library.
   string file_path = 1;
+  // GetThumbnail: the longer edge wanted, in pixels, as decimal text ("256").
+  // Empty or not a number counts as 80, which gives 128. GetPreview: "full"
+  // for the full size; anything else, also empty, for the screen-sized
+  // preview.
   string size = 2;
-  // STRIP-2: drop the cached asset that would have been served (the client
-  // could not decode it) and generate it again.
+  // GetThumbnail only: the cached thumbnail that would have been served is
+  // deleted and made again, because the client could not decode it. The
+  // answer
+  // is then UNAVAILABLE. GetPreview ignores it.
   bool regenerate = 3;
-  // ADJ-1: informational; the server resolves the file's current revision
-  // itself and echoes it in MediaPathResponse.render_revision.
+  // GetPreview with `size` "full": the revision to render. 0: the original,
+  // without edits, also for an edited photograph. Otherwise the photograph's
+  // current revision, or one this client or another asked for since the
+  // server
+  // started; any other is refused with ABORTED. Ignored by GetThumbnail and
+  // by
+  // the screen-sized preview: the server takes the photograph's current
+  // revision itself.
   int32 render_revision = 4;
-  // FULLRES-1: nobody is looking at this file right now (the viewer moved on
-  // while its full size was loading). The generation queues behind the ones
-  // a user is waiting on instead of jumping to the front.
+  // GetPreview with `size` "full" only: nobody is looking at this photograph
+  // now. Its render waits behind the ones a user is waiting for. At most 4
+  // full sizes wait at a time; the ones waiting longest are dropped without
+  // an
+  // event, and the client asks again if it still wants one.
   bool background = 5;
 }
 
+// The image that is no longer needed.
 message CancelMediaRequest {
+  // The photograph, as it was asked for.
   string file_path = 1;
+  // Which kind of image: "thumbnail_generator", "preview_generator" (the
+  // screen-sized preview) or "fullres_generator" (the full size). Any other
+  // text drops nothing.
   string type = 2;
-  // STRIP-2: thumbnail generations are queued per (path, size bucket); 0
-  // targets the legacy path-only key.
-  // FULLRES-1: for "fullres_generator" this is the render revision (full
-  // sizes are queued per (path, revision)).
+  // For "thumbnail_generator": the thumbnail size that was asked for, in
+  // pixels; it is rounded as GetThumbnail rounds it. 0 matches nothing
+  // GetThumbnail queues. For "fullres_generator": the `render_revision` that
+  // was asked for. For "preview_generator": not read.
   int32 size = 3;
 }
 
+// Where the image is.
 message MediaPathResponse {
+  // Absolute path, on the server's disk, of the file to show: a JPEG in the
+  // server's cache, or the photograph itself when it needs no conversion. A
+  // cache file may be deleted later; ask again when it cannot be read.
   string file_path = 1;
-  // True when the returned path is already full resolution (the original
-  // file, or a cached full-res render) — the viewer can skip its zoom-time
-  // full-resolution upgrade.
+  // True: the file is at the photograph's own resolution, either the original
+  // or a full-size render, and there is nothing larger to ask for. Always
+  // false from GetThumbnail.
   bool is_full_resolution = 2;
-  // ADJ-1: the revision the served asset was rendered at (thumbnails and
-  // native renders carry the edits; the QHD preview is base pixels and the
-  // viewer applies the chain itself).
+  // GetThumbnail: the revision of the edits the thumbnail shows; 0: none.
+  // GetPreview "full": the revision that was asked for and is shown.
+  // GetPreview otherwise: the photograph's current revision. The pixels are
+  // without edits all the same: the viewer applies the edits. Not delivered
+  // with an answer other than OK.
   int32 render_revision = 3;
-  // FULLRES-1: the RAW's sensor data could not be developed; this full size
-  // is (or was rendered on) the camera's embedded preview. The client says so.
+  // GetPreview "full" only. True: the RAW file's sensor data could not be
+  // developed and the image was made from the preview the camera stored in
+  // the
+  // file. The client says so.
   bool develop_fallback = 4;
 }
 
+// Something about a photograph, a volume or a location changed. Which fields
+// carry a value depends on `media_type`; the others are 0, false or "".
 message MediaReadyEvent {
+  // The photograph the event is about. For "availability" the volume's root;
+  // for "relink_offer" the location's registered path.
   string file_path = 1;
   string media_type = 2; // "thumbnail" | "preview" | "preview_full" | "adjustments" | "mask" (CHAIN-5: a detected mask finished) | "export" (CHAIN-6: an export finished; success says how) | "availability" (OFFLINE-1: a volume came or went; file_path is its root, e.g. "/Volumes/USB", success says whether it is mounted now) | "relink_offer" (OFFLINE-1: see relink_to)
+  // "thumbnail", "preview", "preview_full", "export": true when the image or
+  // export was made; false when it could not be, and asking again starts
+  // another try unless the file has failed three times. "availability": true
+  // when the volume is mounted now. Always true for "adjustments", "mask" and
+  // "relink_offer".
   bool success = 3;
-  string error_message = 4; // set when success == false
-  // STRIP-2: pixel bucket of a finished thumbnail; 0 for previews and for
-  // events from paths that do not know the size.
+  // Why it failed, when `success` is false for an image or an export; ""
+  // otherwise.
+  string error_message = 4;
+  // "thumbnail": the size that was made, one of 128, 256, 512, 1024. 0 for
+  // every other event.
   int32 size = 5;
-  // ADJ-1: media_type "adjustments" — the file's edits changed. The new
-  // revision and display geometry let the client re-key its caches and
-  // reshape the tile without reloading the list.
+  // "adjustments": the photograph's edits changed and this is its new
+  // revision; 0 when it has no edits now. The client drops what it cached
+  // under the old revision. 0 for every other event, also for "preview_full":
+  // that event does not say which revision finished.
   int32 render_revision = 6;
+  // "adjustments": width in pixels of the photograph as its edits now show it
+  // (after crop and rotation). 0 for every other event.
   int32 display_width = 7;
+  // "adjustments": height in pixels of the photograph as its edits now show
+  // it. 0 for every other event.
   int32 display_height = 8;
-  // OFFLINE-1: media_type "relink_offer": a volume that was just mounted
-  // holds the files of a disconnected location under another path.
-  // file_path is the location's registered path, relink_to the path it
-  // seems to have now; ChangePath(old_path, new_path) with the two relinks
-  // it. Sent once per mount; nothing is changed until the client asks.
+  // "relink_offer": a volume that was just mounted holds the files of a
+  // disconnected location under another path. `file_path` is the location's
+  // registered path and this is the path it seems to have now, found when at
+  // least 4 in 5 of up to 20 sampled files are there. ChangePath with the two
+  // relinks it; nothing changes until the client asks. Sent once per mount.
+  // ""
+  // for every other event.
   string relink_to = 9;
 }
 
@@ -1988,103 +2804,268 @@ message SetEditsRootResponse {
 // answers with `restarting` and the server then starts again on its own.
 // The client waits for it the way it waits for a server at launch.
 service CatalogueService {
+  // Every catalogue the app knows, the most recently opened first, and the
+  // folder a new one goes into by default. Each one's folder is checked as
+  // the
+  // list is made (`available`).
   rpc ListCatalogues(Empty) returns (CatalogueList);
+  // The catalogue this server runs on, or the one it could not open and why.
+  // Also carries the notice about an action that failed during the last
+  // restart; the notice is the same on every call until the server starts
+  // again.
   rpc GetCurrentCatalogue(Empty) returns (CurrentCatalogue);
+  // Makes a new, empty catalogue at <parent>/<name> and adds it to the list.
+  // It is not opened: call OpenCatalogue for that, so `restarting` is never
+  // set here. An existing folder is taken when it is empty or holds only the
+  // photos a deleted catalogue of that name left behind. A refusal is
+  // reported
+  // in the reply (`success` false, `error_message`), not as a status.
+  // Refused:
+  // a name that cannot be a folder's name, a name already in the list, a
+  // folder that is there and not empty, a folder that cannot be made.
   rpc CreateCatalogue(CreateCatalogueRequest) returns (CatalogueActionResponse);
+  // Switches the server to another catalogue: the reply says `restarting` and
+  // the server starts again on it. Opening the one already open succeeds and
+  // restarts nothing. The folder is not checked here: when it turns out
+  // unusable the restarted server runs on an empty stand-in and
+  // GetCurrentCatalogue says why. A refusal is reported in the reply
+  // (`success` false, `error_message`), not as a status. Refused: an id that
+  // is not in the list.
   rpc OpenCatalogue(CatalogueIdRequest) returns (CatalogueActionResponse);
+  // Makes a catalogue the one a launch opens. Nothing restarts. A refusal is
+  // reported in the reply (`success` false, `error_message`), not as a
+  // status.
+  // Refused: an id that is not in the list.
   rpc SetDefaultCatalogue(CatalogueIdRequest) returns (CatalogueActionResponse);
-  // The name is also the folder's name: the folder is renamed with it.
+  // Renames a catalogue and its folder, which carry the same name. The
+  // locations inside the folder follow. A catalogue that is not open is
+  // renamed before the reply. The open one is checked now, the reply says
+  // `restarting`, and the rename is done as the server starts again on it; if
+  // it fails then, CurrentCatalogue.notice says so. The same name succeeds
+  // and
+  // changes nothing. A refusal is reported in the reply (`success` false,
+  // `error_message`), not as a status. Refused: an id that is not in the
+  // list,
+  // a name that cannot be a folder's name, a name already in the list, a
+  // folder of the new name already there, the catalogue's folder not where
+  // the
+  // list has it, the catalogue open in another server.
   rpc RenameCatalogue(RenameCatalogueRequest) returns (CatalogueActionResponse);
-  // To <parent>/<name>.
+  // Moves a catalogue's folder to <parent>/<name>; the name stays. Across
+  // volumes the folder is copied, the copy checked, and the original removed.
+  // A catalogue that is not open is moved before the reply, however long the
+  // copy takes. The open one is checked now, the reply says `restarting`, and
+  // the move is done as the server starts again on it; if it fails then,
+  // CurrentCatalogue.notice says so. A move to where it already is succeeds
+  // and changes nothing. A refusal is reported in the reply (`success` false,
+  // `error_message`), not as a status. Refused: an id that is not in the
+  // list,
+  // an empty `parent`, a place inside the catalogue itself, <parent>/<name>
+  // already there, the catalogue's folder not where the list has it, the
+  // catalogue open in another server, a copy that failed (nothing is moved
+  // then).
   rpc MoveCatalogue(MoveCatalogueRequest) returns (CatalogueActionResponse);
-  // Database, caches and everything else go; imported photos never do
-  // (kept_folder says where they are).
+  // Deletes a catalogue: its database, caches, edits and links go, and it
+  // leaves the list. Imported photos are never deleted: when there are any,
+  // their folder is left in place and `kept_folder` and `kept_files` say
+  // where
+  // and how many. Linked photos' originals are not touched. A folder that is
+  // gone, or holds something else now, is left alone and only the list entry
+  // goes. A catalogue that is not open is deleted before the reply. For the
+  // open one the reply says `restarting` and what will be kept, and the
+  // deletion is done as the server starts again on another catalogue. A
+  // refusal is reported in the reply (`success` false, `error_message`), not
+  // as a status. Refused: an id that is not in the list, the catalogue open
+  // in
+  // another server.
   rpc DeleteCatalogue(CatalogueIdRequest) returns (CatalogueActionResponse);
-  // The catalogue's folder is somewhere else now.
+  // Records that a catalogue's folder is somewhere else now, after it was
+  // moved or renamed outside the app. The folder must hold that same
+  // catalogue. When the folder's name differs and no other catalogue has it,
+  // the catalogue takes the folder's name. When it is the catalogue this
+  // server failed to open, the reply says `restarting` and the server starts
+  // again on it. A refusal is reported in the reply (`success` false,
+  // `error_message`), not as a status. Refused: an id that is not in the
+  // list,
+  // the catalogue open in this server, a folder that holds no catalogue, a
+  // folder that holds another catalogue.
   rpc LocateCatalogue(LocateCatalogueRequest) returns (CatalogueActionResponse);
-  // CAT-4: what a drop onto the app does, one choice for the whole drop.
-  // Import copies the photos into <catalogue>/vurio/<yyyy-mm-dd>/ (the day
-  // taken, else the day the file was created); the originals stay as they
-  // are. Link leaves them in place: a file is linked into the catalogue's
-  // "linked" location, a folder becomes a location of its own.
+  // Adds files and folders to the open catalogue, one choice for the whole
+  // list: import or link.
+  // Import copies every photo, folders searched to any depth and hidden files
+  // left out, into <catalogue>/vurio/<yyyy-mm-dd>/ (the day taken, else the
+  // day the file was created). The originals stay as they are. A file with a
+  // name already taken that day is stored as "name (2).jpg".
+  // Link leaves everything in place: a file gets a symbolic link in
+  // <catalogue>/linked/, a folder becomes a location of its own.
+  // The reply comes when the copies or links are made; the new photos appear
+  // in the library as the scan that follows finds them. `success` is false
+  // only when no catalogue is open; what went wrong with single files is in
+  // `failed`, and the rest are still added.
   rpc AddToCatalogue(AddToCatalogueRequest) returns (AddToCatalogueResponse);
 }
 
+// What to add and how.
 message AddToCatalogueRequest {
-  repeated string paths = 1;  // files and folders
-  bool link = 2;              // false = import
+  // Absolute paths of files and folders.
+  repeated string paths = 1;
+  // True to link, false to import (copy).
+  bool link = 2;
 }
 
+// What became of each thing that was to be added. The counts are of files
+// unless said otherwise.
 message AddToCatalogueResponse {
-  bool success = 1;           // false: nothing was done (error_message)
+  // False when nothing was done because no catalogue is open. True otherwise,
+  // even if every file failed.
+  bool success = 1;
+  // "No catalogue is open." when `success` is false; "" otherwise.
   string error_message = 2;
+  // How many files were copied in. 0 when linking.
   int32 imported = 3;
-  int32 linked = 4;           // files
-  int32 folders_linked = 5;   // folders now scanned as locations
-  int32 already_present = 6;  // the same photo, or folder, was there already
-  repeated string skipped = 7;  // not a kind of file the catalogue takes
-  repeated string failed = 8;   // "path: reason"
-  string destination = 9;     // import: <catalogue>/vurio
+  // How many files were linked. 0 when importing.
+  int32 linked = 4;
+  // How many folders became locations, to be scanned. 0 when importing.
+  int32 folders_linked = 5;
+  // How many were in the catalogue already and left as they were: a file with
+  // the same content imported before under that name and day, a file already
+  // linked, a file or folder inside the catalogue's own folder, a folder that
+  // is a location already.
+  int32 already_present = 6;
+  // The paths of files left out because the catalogue does not take that kind
+  // of file.
+  repeated string skipped = 7;
+  // One entry per path that could not be added, as "path: reason", e.g.
+  // "/a/b.jpg: not found".
+  repeated string failed = 8;
+  // Import: the folder the day folders are in, <catalogue>/vurio. "" when
+  // linking.
+  string destination = 9;
 }
 
+// One catalogue in the app's list.
 message Catalogue {
+  // The catalogue's identity, given when it is made and kept in its folder.
+  // It
+  // does not change with a rename or a move.
   string id = 1;
+  // The name shown to the user; also the name of its folder. Unique in the
+  // list.
   string name = 2;
-  string path = 3;            // its folder
+  // The absolute path of its folder, as last recorded.
+  string path = 3;
+  // When it was made, Unix seconds.
   int64 created_at = 4;
+  // When a server last opened it, Unix seconds; 0 when never.
   int64 last_opened_at = 5;
-  bool current = 6;           // open in this server
-  bool available = 7;         // its folder is there and holds this catalogue
-  bool is_default = 8;        // the one a launch opens
+  // True when it is the one open in this server. Set in ListCatalogues and
+  // GetCurrentCatalogue; always false in a CatalogueActionResponse.
+  bool current = 6;
+  // True when its folder is at `path` and holds this catalogue. In a
+  // CatalogueActionResponse it is not checked and repeats `success`.
+  bool available = 7;
+  // True when it is the one a launch opens. There is always one once a
+  // catalogue has been opened.
+  bool is_default = 8;
 }
 
+// The catalogues the app knows.
 message CatalogueList {
+  // The catalogues, the most recently opened first.
   repeated Catalogue catalogues = 1;
-  string default_parent = 2;  // where a new one goes unless the user picks a place
+  // The absolute path of the folder a new catalogue goes into unless another
+  // is given; normally ~/Pictures/Vurio.
+  string default_parent = 2;
 }
 
+// What this server runs on.
 message CurrentCatalogue {
-  // False: the catalogue below could not be opened and the server runs on
-  // an empty stand-in. `problem` is one of unknown, missing,
-  // not_a_catalogue, wrong_catalogue, in_use, unusable; `detail` is a
-  // sentence for the user.
+  // True when the catalogue below is open. False when it could not be opened
+  // and the server runs on an empty stand-in that is thrown away when it
+  // stops.
   bool open = 1;
+  // Why the catalogue is not open; "" when it is. One of: unknown (no
+  // catalogue of that name or id), missing (its folder is not there),
+  // not_a_catalogue (the folder holds no catalogue), wrong_catalogue (it
+  // holds
+  // another one), in_use (another server has it open), unusable (the folder
+  // could not be prepared or the database is damaged).
   string problem = 2;
+  // A sentence for the user about `problem`; "" when open.
   string detail = 3;
+  // The open catalogue, or the one that could not be opened. For `unknown`
+  // only its name is set, to what was asked for.
   Catalogue catalogue = 4;
-  // Something asked for before the last restart did not work out. Shown once.
+  // Why a rename, move or deletion asked for before the last restart failed,
+  // as a sentence for the user; "" when nothing failed. The server returns it
+  // on every call until it starts again, so a client shows it once.
   string notice = 5;
 }
 
+// A catalogue to make.
 message CreateCatalogueRequest {
+  // Its name, which is also its folder's name: 1 to 100 bytes, no "/", ":",
+  // "\" or control characters, no space at either end, no dot at the start.
   string name = 1;
-  string parent = 2;          // empty = the default parent
-}
-
-message CatalogueIdRequest {
-  string id = 1;
-}
-
-message RenameCatalogueRequest {
-  string id = 1;
-  string name = 2;
-}
-
-message MoveCatalogueRequest {
-  string id = 1;
+  // The absolute path of the folder to make it in. "" means the default
+  // parent
+  // (CatalogueList.default_parent).
   string parent = 2;
 }
 
-message LocateCatalogueRequest {
+// Names a catalogue.
+message CatalogueIdRequest {
+  // The catalogue's `id` from the list.
   string id = 1;
+}
+
+// A new name for a catalogue.
+message RenameCatalogueRequest {
+  // The catalogue's `id` from the list.
+  string id = 1;
+  // The new name, under the rules of CreateCatalogueRequest.name.
+  string name = 2;
+}
+
+// A new place for a catalogue.
+message MoveCatalogueRequest {
+  // The catalogue's `id` from the list.
+  string id = 1;
+  // The absolute path of the folder to move it into. Must not be empty; there
+  // is no default here.
+  string parent = 2;
+}
+
+// Where a catalogue's folder is now.
+message LocateCatalogueRequest {
+  // The catalogue's `id` from the list.
+  string id = 1;
+  // The absolute path of the catalogue's folder itself, not of its parent.
   string folder = 2;
 }
 
+// What became of an action on a catalogue.
 message CatalogueActionResponse {
+  // True when the action was done, or was accepted and will be done as the
+  // server starts again (`restarting`).
   bool success = 1;
+  // Why the action was refused, as a sentence for the user; "" otherwise.
   string error_message = 2;
+  // The catalogue as it stands after the action; before it, when the action
+  // is
+  // put off to the restart or was refused. Not set when the id was not in the
+  // list or a new catalogue could not be made. Its `current` is always false
+  // and its `available` repeats `success`.
   Catalogue catalogue = 3;
+  // True when the server starts again about 0.4 seconds after this reply.
+  // Calls and streams then end, and the client pairs with the new server as
+  // it
+  // does at launch.
   bool restarting = 4;
-  string kept_folder = 5;     // delete: where the imported photos still are
+  // DeleteCatalogue: the absolute path of the folder the imported photos are
+  // still in. "" when there were none, and for every other call.
+  string kept_folder = 5;
+  // DeleteCatalogue: how many files were kept in `kept_folder`. 0 for every
+  // other call.
   int32 kept_files = 6;
 }
