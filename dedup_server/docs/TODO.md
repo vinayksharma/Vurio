@@ -237,6 +237,23 @@ installed again, or a session started by hand.
 
 ## Open
 
+- **STATE-1 — the app comes back where it was left.** *Added 2026-12-27
+  (asked for by the owner). Not designed yet.* Vurio remembers the last
+  state of the application and returns to it on the next start.
+  To decide before building: what counts as state (the open tab; the
+  catalogue; the scroll position and selected day on VU; a search and
+  its filters; the photo open in the viewer and its strip position;
+  which panels are open and how wide; an expanded tool in the
+  adjustments panel; the People tab's selection); where it is kept (the
+  catalogue's `user_settings`, as the export settings are, so it follows
+  the catalogue, or the app's own defaults, so it follows the Mac); and
+  what happens when the remembered thing is gone (a deleted photo, an
+  unmounted drive, a catalogue that cannot be opened): the nearest thing
+  still there, without a message.
+  Done when quitting and starting again shows the same tab, the same
+  place in it and the same open photo, on a trial catalogue, and a
+  missing photo or catalogue falls back quietly.
+
 - **FACE-FIX-1 — choosing a face for one person changes another person's
   face.** *Added 2026-12-27 (reported by the owner). A bug; needs
   investigation before a fix.* On the People tab, choosing the face that
