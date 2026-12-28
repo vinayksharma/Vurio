@@ -258,8 +258,8 @@ installed again, or a session started by hand.
      photograph itself: its row goes at the front of the chain, under
      the look, and it measures the picture without the look (this
      settles the AUTO-1 question under "Needs the owner").*
-  4. *The Auto row has one "Auto strength" slider that scales every step
-     of the row together.*
+  4. *Auto places a pipeline of tools like a recipe, with one unified
+     "Auto" slider that drives every step together.*
 
   *1. Diagnose: the readings.* Computed on the preview-size picture
   (long side 1280) of the photograph as it is before Auto's row: the
@@ -310,13 +310,23 @@ installed again, or a session started by hand.
   photograph where nothing fires gets no row and a message that says
   so.
 
-  *4. What the user sees.* One "Auto" row, as now; pressing Auto again
-  replaces it. Each step in the row carries a one-line reason from its
-  reading ("sky 14% clipped", "tilted 1.8°"), shown under the step. The
-  row's "Auto strength" (0 to 1.5, 1 by default) scales every solved
-  value; geometry steps are not scaled, only on or off. The readings
-  themselves are listed in a small "What Auto saw" disclosure on the
-  row.
+  *4. What the user sees: a pipeline like a recipe, with one slider
+  (owner, 2026-12-28).* Auto places the tools it chose as a pipeline in
+  the chain, in the form an applied recipe has: one "Auto" group whose
+  steps are ordinary tools and lanes, each open to be looked at, changed,
+  muted or removed like a recipe's steps. Pressing Auto again replaces
+  the group. The group has exactly one parameter, "Auto", built as a
+  recipe parameter (CAP-1b): every value Auto solved follows it, and its
+  slider is the only control shown under the group until a step is
+  opened. At 0 every step is at its neutral value and the picture is the
+  uncorrected one; at 1 (the default) every step is at what Auto solved;
+  up to 1.5 pushes each proportionally further, never past a tool's own
+  limit. A lane's merge strength follows it as well. Geometry steps are
+  not scaled, only on or off. A step whose value the user changes by
+  hand stops following the slider, as in a recipe. Each step carries a
+  one-line reason from its reading ("sky 14% clipped", "tilted 1.8°"),
+  shown under the step, and the readings are listed in a small "What
+  Auto saw" disclosure on the group.
 
   *5. Where the row goes.* At the front of the chain, after any geometry
   already there and before everything else; a chain that has a look
@@ -391,6 +401,13 @@ installed again, or a session started by hand.
   from the start (round the mask through the same 8 bits when it is
   computed), or store it losslessly. Done when a render before a
   restart and one after are the same bytes, with a test.
+  *Built 2026-12-28: a detected mask is rounded through its 8 bits when
+  it is computed, so memory and disk hold the same mask. Checked on the
+  trial server with the 26 MP RAF and its sky lane: a full-size PNG
+  export with a fresh mask and one after a restart are the same bytes
+  (they differed in 9,574 pixels before). Unit test
+  `ServiceFixture.AMaskIsTheSameBeforeAndAfterItIsReadBack`; 1015 unit
+  tests pass.*
 
 - **STATE-1 — the app comes back where it was left.** *Added 2026-12-27
   (asked for by the owner). Not designed yet.* Vurio remembers the last
