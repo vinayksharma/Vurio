@@ -224,7 +224,14 @@ struct ViewerView: View {
             // FULLRES-1: nothing loaded is dropped. The edit is saved: if its
             // full size is already here (a mute undone, a drag let go where
             // it started), the live frame after a drag gives way to it now.
-            if filePath == model.selectedImage?.filePath, followFrame, fullResImage(for: displayKey) != nil {
+            // Only when this is the news of the look on screen. The server
+            // also announces a commit on its own, and that can arrive
+            // before the commit's answer: the revision here is then still
+            // the look before the edit, and its full size is not the
+            // picture to go back to. The same while a newer edit waits to
+            // be saved.
+            if filePath == model.selectedImage?.filePath, followFrame, revision == adjustments.renderRevision,
+               !adjustments.hasQueuedCommit, fullResImage(for: displayKey) != nil {
                 followFrame = false
             }
         }
@@ -525,6 +532,12 @@ struct ViewerView: View {
                 } ?? layout
                 Image(nsImage: held ?? frame.image)
                     .resizable()
+                    // The picture is replaced in one step. Inside an
+                    // animation (the badge's fade) a new bitmap cross-fades
+                    // with the old one, and two half-transparent copies of
+                    // the same look over the dark background show as a
+                    // blink when the full size takes over from its preview.
+                    .transaction { $0.animation = nil }
                     .frame(width: shownLayout.frameSize.width, height: shownLayout.frameSize.height)
                     .frame(width: area.width, height: area.height)
                     .scaleEffect(editing ? 1 : scale)
@@ -588,6 +601,7 @@ struct ViewerView: View {
                 let shown = held ?? image
                 Image(nsImage: shown)
                     .resizable()
+                    .transaction { $0.animation = nil }
                     .aspectRatio(contentMode: .fit)
                     .frame(width: area.width, height: area.height)
                     .scaleEffect(scale)
@@ -1498,6 +1512,10 @@ struct ViewerView: View {
     /// leaves the usual picture (the live frame, or the base).
     private var restingImage: NSImage? {
         guard hasChainHere, !isPlaceholderImage, !showsLiveFrame, !followFrame else { return nil }
+        // A value just changed and not saved yet: the live frame is its
+        // look. Read from the model so that it holds in the very pass in
+        // which a drag ends, before anything here has reacted to it.
+        if adjustments.hasUnsavedEdit, adjustments.lastEdit.afterGesture { return nil }
         // Last, the unedited picture: a photo opened with a chain already on
         // it shows no look at all until the full size of that look lands,
         // never the chain run on the preview (the live frame).
@@ -1590,7 +1608,10 @@ struct ViewerView: View {
                 let fallback = await ServerImageLoader.shared.usedDevelopFallback(filePath: key.filePath)
                 if model.selectedImage?.filePath == key.filePath {
                     keepRender(image, revision: key.revision)
-                    if displayKey == key.revision { followFrame = false }
+                    // The render of the look on screen, unless an edit
+                    // made since is still unsaved: this is then the look
+                    // before it, and the live frame stays.
+                    if displayKey == key.revision, !adjustments.hasUnsavedEdit { followFrame = false }
                     noteDevelopFallback(fallback, filePath: key.filePath)
                 }
             } catch let stale as StaleRenderRevisionError {
@@ -1627,7 +1648,12 @@ struct ViewerView: View {
         lastEditAt = Date()
         if !hasChainHere || isPlaceholderImage {
             heldImage = nil
-        } else if !edit.afterGesture {
+        } else if edit.afterGesture {
+            // Said here as well as where a drag ends: a click on a slider
+            // starts and ends its drag in one step, which nothing watching
+            // for the change from dragging to not dragging gets to see.
+            followFrame = true
+        } else {
             if followFrame {
                 // The frame of the drag before is what is on screen.
                 heldImage = adjustments.preview.frame?.image ?? heldImage

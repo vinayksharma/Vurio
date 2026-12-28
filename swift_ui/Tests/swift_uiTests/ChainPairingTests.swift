@@ -108,5 +108,9 @@ private func makeModel(_ nodes: [ChainNode]) -> AdjustmentsViewModel {
     #expect(model.lastEdit.afterGesture, "the release of a drag keeps the live frame up")
 
     model.paramChanged(nodeID: "rotate01", label: "Angle", interactive: false)
-    #expect(!model.lastEdit.afterGesture, "a typed or clicked value is a plain edit")
+    #expect(model.lastEdit.afterGesture, "a typed or clicked value keeps the live frame up too")
+
+    // A mute is not a value: the picture waits for its full size.
+    model.toggleNodeEnabled("rotate01")
+    #expect(!model.lastEdit.afterGesture)
 }

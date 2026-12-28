@@ -194,6 +194,11 @@ final class AdjustmentsViewModel: ObservableObject {
     /// Lane id → the component the inspector and the pins edit (0 = first).
     @Published private(set) var selectedMaskComponent: [String: Int] = [:]
     private var commitTask: Task<Void, Never>?
+    /// An edit made here is waiting to be saved (its commit is queued).
+    var hasQueuedCommit: Bool { commitTask != nil }
+    /// An edit made here is not saved yet: queued, or on its way. Until it
+    /// is, `renderRevision` is still the look before the edit.
+    var hasUnsavedEdit: Bool { commitTask != nil || isCommitting }
     private var loadGeneration = 0
     private var descriptorsLoaded = false
     /// The tools are nested observable objects; SwiftUI only watches THIS
@@ -1501,9 +1506,12 @@ final class AdjustmentsViewModel: ObservableObject {
             chainChanged(label: "", interactive: true)
             return
         }
+        // A value changed, by a drag let go, a click on the track, the
+        // wheel or a typed number: the picture follows at once at preview
+        // quality and gives way to the full size when that lands.
         let wasInteracting = isInteracting
         isInteracting = false
-        chainChanged(label: label, afterGesture: wasInteracting)
+        chainChanged(label: label, afterGesture: true)
         if wasInteracting { requestPreview() }
     }
 
