@@ -68,7 +68,18 @@ namespace MediaDedup
         /// recently. A dropped task can be submitted again.
         size_t trimQueue(const std::string &type, size_t max_queued);
 
+        /// The user's pause: background work stops being started. Work a
+        /// user is waiting on (an urgent thumbnail, viewer preview or full
+        /// size render) still runs, so the app keeps working.
         void pause() { paused_.store(true); }
+        /// Stops everything from being started, the user's requests
+        /// included. For a maintenance task that needs the pool empty (the
+        /// integrity check). resume() lifts it.
+        void pauseAll()
+        {
+            halted_.store(true);
+            paused_.store(true);
+        }
         void resume();
         bool isPaused() const { return paused_.load(); }
 
@@ -184,6 +195,7 @@ namespace MediaDedup
         std::atomic<bool> accepting_{true};
         std::atomic<bool> draining_{false};
         std::atomic<bool> paused_{false};
+        std::atomic<bool> halted_{false}; // pauseAll(): nothing starts
 
         std::unordered_map<std::string, double> type_to_share_;
         std::unordered_map<std::string, double> type_to_temp_override_;

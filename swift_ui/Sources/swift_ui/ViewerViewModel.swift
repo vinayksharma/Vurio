@@ -119,6 +119,12 @@ final class ViewerViewModel: ObservableObject {
 
     @Published var items: [ViewerItem] = []
     @Published var selectedID: String?
+
+    /// Scroll the strip so the photo in view is at its centre.
+    func revealSelected() {
+        guard let id = selectedID else { return }
+        scrollTarget = ScrollTarget(id: id, anchor: .center, animated: true)
+    }
     /// CHAIN-7d: the strip's multi-selection (image ids), beside the
     /// current photo. ⌘-click toggles (the current photo joins the first
     /// time), ⇧-click extends from the current photo, ⌘A takes every tile,

@@ -65,6 +65,10 @@ final class AdjustmentsViewModel: ObservableObject {
         didSet {
             if selectedNodeID != oldValue, isBrushMode { setBrushMode(false) }
             if renamingLaneID != nil, renamingLaneID != selectedNodeID { renamingLaneID = nil }
+            // A gradient lane on a chain that renders nothing yet still
+            // needs the server's frame to place its pins on; ask for it
+            // (or let it go) when the selection enters or leaves the lane.
+            if selectedNodeID != oldValue, filePath != nil, isIdentityChain { requestPreview() }
         }
     }
     /// A recipe applied to the photo is one row (ChainGroups.swift); the
@@ -291,7 +295,17 @@ final class AdjustmentsViewModel: ObservableObject {
 
     /// The viewer draws the server's frame instead of the base bitmap.
     var usesServerFrame: Bool {
-        filePath != nil && (!isIdentityChain || isCropEditing || showBefore || soloLaneID != nil || shownOverlayLaneID != nil)
+        filePath != nil && (!isIdentityChain || isCropEditing || showBefore || soloLaneID != nil || shownOverlayLaneID != nil
+                            || gradientLaneID != nil)
+    }
+
+    /// The lane whose linear or radial gradient is drawn on the picture:
+    /// the selected lane, or the innermost lane around the selected tool.
+    var gradientLaneID: String? {
+        guard let id = selectedNodeID else { return nil }
+        guard let laneID = document.lane(id) != nil ? id : document.enclosingLaneIDs(of: id).last,
+              let kind = maskTool(for: laneID)?.descriptor.id, kind == "linear" || kind == "radial" else { return nil }
+        return laneID
     }
 
     func tool(for nodeID: String) -> (any AdjustmentToolUI)? { tools[nodeID] }

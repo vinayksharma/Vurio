@@ -26,6 +26,9 @@ struct ThumbnailView: View {
     // ADJ-2: the file's render revision from its list row; keys the cache
     // and the request so an edited file never shows its pre-edit bitmap.
     var renderRevision: Int = 0
+    // A small mark in the corner of a photo that has edits (a tool chain
+    // or a recipe applied). Off for the lower layers of a stack.
+    var showsEditMark: Bool = true
 
     @State private var thumbnail: NSImage?
     @State private var isLoading = true
@@ -96,6 +99,18 @@ struct ThumbnailView: View {
                 }
                 .frame(width: size.width, height: size.height)
                 .background(Color.gray.opacity(0.2))
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if showsEditMark, renderRevision > 0, displayed != nil {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundColor(.white.opacity(0.9))
+                    .frame(width: 13, height: 13)
+                    .background(Circle().fill(Color.black.opacity(0.45)))
+                    .padding(3)
+                    .allowsHitTesting(false)
+                    .accessibilityLabel("Edited")
             }
         }
         // Re-armed by a bucket change too (a strip resize crossing 128 pt):

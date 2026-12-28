@@ -328,7 +328,7 @@ struct DayGroupCard: View {
                     let layerSize = ThumbnailGeometry.tileSize(height: tileHeight,
                                                                displayWidth: file.displayWidth,
                                                                displayHeight: file.displayHeight)
-                    ThumbnailView(filePath: file.filePath, size: layerSize, cachedThumbnailPath: file.cachedThumbnailPath, cachedThumbnails: file.cachedThumbnails, layerPriority: index, requestSize: ServerImageLoader.tileAssetSize, renderRevision: Int(file.renderRevision))
+                    ThumbnailView(filePath: file.filePath, size: layerSize, cachedThumbnailPath: file.cachedThumbnailPath, cachedThumbnails: file.cachedThumbnails, layerPriority: index, requestSize: ServerImageLoader.tileAssetSize, renderRevision: Int(file.renderRevision), showsEditMark: index == 0)
                         .frame(width: layerSize.width, height: layerSize.height)
                         .cornerRadius(8)
                         .overlay(

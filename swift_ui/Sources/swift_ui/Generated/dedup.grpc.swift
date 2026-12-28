@@ -2897,11 +2897,13 @@ extension Vurio_Dedup_AdvancedSettingsServiceClientProtocol {
     )
   }
 
-  /// Pauses background work: scheduled jobs and the worker pool stop taking
-  /// work, and a scan or duplicate search that is running is abandoned. Stays
-  /// paused until ResumeProcessing or a restart of the server. Calling it
-  /// while
-  /// paused changes nothing.
+  /// Pauses background work: scheduled jobs stop, the worker pool starts no
+  /// background task, and a scan or duplicate search that is running is
+  /// abandoned. Work a user is waiting on is not paused: a thumbnail, viewer
+  /// preview or full size render a client asks for (not marked background)
+  /// is still made, and editing, previews of an edit and export run as
+  /// usual. Stays paused until ResumeProcessing or a restart of the server.
+  /// Calling it while paused changes nothing.
   /// `success` is false only when the server has no scheduler.
   ///
   /// - Parameters:
@@ -9596,11 +9598,13 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceProvider: CallHandlerProvid
   /// sweep regroups from scratch (fresh unnamed clusters within ticks).
   func clearAllFaceGroups(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
-  /// Pauses background work: scheduled jobs and the worker pool stop taking
-  /// work, and a scan or duplicate search that is running is abandoned. Stays
-  /// paused until ResumeProcessing or a restart of the server. Calling it
-  /// while
-  /// paused changes nothing.
+  /// Pauses background work: scheduled jobs stop, the worker pool starts no
+  /// background task, and a scan or duplicate search that is running is
+  /// abandoned. Work a user is waiting on is not paused: a thumbnail, viewer
+  /// preview or full size render a client asks for (not marked background)
+  /// is still made, and editing, previews of an edit and export run as
+  /// usual. Stays paused until ResumeProcessing or a restart of the server.
+  /// Calling it while paused changes nothing.
   /// `success` is false only when the server has no scheduler.
   func pauseProcessing(request: Vurio_Dedup_Empty, context: StatusOnlyCallContext) -> EventLoopFuture<Vurio_Dedup_AdvancedActionResponse>
 
@@ -9966,11 +9970,13 @@ internal protocol Vurio_Dedup_AdvancedSettingsServiceAsyncProvider: CallHandlerP
     context: GRPCAsyncServerCallContext
   ) async throws -> Vurio_Dedup_AdvancedActionResponse
 
-  /// Pauses background work: scheduled jobs and the worker pool stop taking
-  /// work, and a scan or duplicate search that is running is abandoned. Stays
-  /// paused until ResumeProcessing or a restart of the server. Calling it
-  /// while
-  /// paused changes nothing.
+  /// Pauses background work: scheduled jobs stop, the worker pool starts no
+  /// background task, and a scan or duplicate search that is running is
+  /// abandoned. Work a user is waiting on is not paused: a thumbnail, viewer
+  /// preview or full size render a client asks for (not marked background)
+  /// is still made, and editing, previews of an edit and export run as
+  /// usual. Stays paused until ResumeProcessing or a restart of the server.
+  /// Calling it while paused changes nothing.
   /// `success` is false only when the server has no scheduler.
   func pauseProcessing(
     request: Vurio_Dedup_Empty,

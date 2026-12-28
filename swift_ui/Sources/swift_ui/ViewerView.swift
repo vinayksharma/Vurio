@@ -63,6 +63,9 @@ struct ViewerView: View {
     /// The strip tile under the pointer, which shows its eject button, and
     /// whether the pointer is on that button.
     @State private var hoveredStripID: String?
+    /// Where the strip and the tile of the photo in view are on screen, for
+    /// the click that brings a scrolled-away tile back.
+    @State private var stripWatch = StripWatch()
     @State private var ejectHoveredStripID: String?
     /// Drives the strip skeleton's breathing while the first day fetch is in
     /// flight. One flag for the whole row; each tile offsets its own phase.
@@ -186,6 +189,10 @@ struct ViewerView: View {
         }
         .background(Theme.background)
         .background(keyboardShortcuts)
+        .onChange(of: isActive, initial: true) { _, active in
+            stripWatch.watchClicks(active) { [model] in model.revealSelected() }
+        }
+        .onDisappear { stripWatch.watchClicks(false) {} }
         .onChange(of: histogramSource.map(ObjectIdentifier.init), initial: true) { _, _ in
             histogram.setSource(histogramSource)
         }
@@ -452,7 +459,8 @@ struct ViewerView: View {
             // the mouse and re-asserts the arrow on every move, which would
             // wipe the ruler cursor the moment the pointer moved.
             .overlay {
-                if !adjustments.isRulerMode, !adjustments.isPicking, adjustments.brushLaneID == nil {
+                if !adjustments.isRulerMode, !adjustments.isPicking, adjustments.brushLaneID == nil,
+                   !drawsGradientByDrag {
                     PanCursorOverlay(isEnabled: currentImage != nil && !adjustments.isCropEditing,
                                      isDragging: isPanning)
                 }
@@ -545,12 +553,16 @@ struct ViewerView: View {
 
                 // CHAIN-4 (docs §9.2): the selected lane's gradient pins,
                 // at fit zoom only (the frame is drawn un-zoomed there).
-                if !editing, scale == 1, let lane = adjustments.selectedLane,
+                // The lane is the selected one, or the one the selected
+                // tool sits in. With the lane itself selected, a drag on
+                // the picture draws the gradient afresh.
+                if !editing, isFitZoom, let lane = gradientLane,
                    let maskTool = adjustments.maskTool(for: lane.id),
-                   maskTool.descriptor.id == "linear" || maskTool.descriptor.id == "radial",
                    let found = adjustments.document.lane(lane.id) {
                     MaskPinOverlay(tool: maskTool, frame: frame, layout: layout,
                                    colour: AdjustmentsViewModel.laneColor(found.laneIndex),
+                                   inverted: lane.mask.invert,
+                                   drawsByDrag: drawsGradientByDrag,
                                    onChange: { interactive in
                                        adjustments.laneMaskChanged(lane.id, label: "Mask pins", interactive: interactive)
                                    })
@@ -655,6 +667,23 @@ struct ViewerView: View {
         .padding(12)
         .allowsHitTesting(false)
         .transition(.opacity)
+    }
+
+    private var isFitZoom: Bool { abs(scale - 1) < 0.001 }
+
+    /// The lane whose linear or radial gradient is shown on the picture:
+    /// the selected lane, or the innermost lane around the selected tool.
+    private var gradientLane: Lane? {
+        adjustments.gradientLaneID.flatMap { adjustments.document.lane($0)?.lane }
+    }
+
+    /// True while a drag on the picture draws the selected lane's gradient
+    /// and does not pan: the lane itself is selected, at fit zoom, outside
+    /// crop, ruler, picker and brush.
+    private var drawsGradientByDrag: Bool {
+        guard isFitZoom, !adjustments.isCropEditing, !adjustments.isRulerMode, !adjustments.isPicking,
+              adjustments.brushLaneID == nil, let lane = gradientLane else { return false }
+        return lane.id == adjustments.selectedNodeID
     }
 
     private var panGesture: some Gesture {
@@ -908,6 +937,7 @@ struct ViewerView: View {
         }
         .frame(height: 118 + strip.extraHeight(for: .viewer)) // STRIP-1: only the tile band grows
         .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stripWatch.stripFrame = $0 }
         .background(
             RoundedRectangle(cornerRadius: 12)
                 .fill(Theme.surface.opacity(0.5))
@@ -1004,6 +1034,21 @@ struct ViewerView: View {
         .frame(width: tile.width, height: tile.height)
         .cornerRadius(8)
         .opacity(image.isEjected ? 0.3 : 1.0)
+        // The tile of the photo in view reports where it is; a tile the
+        // lazy strip has let go reports that it is gone.
+        .background {
+            if isSelected {
+                GeometryReader { geo in
+                    Color.clear
+                        .onChange(of: geo.frame(in: .global), initial: true) { _, frame in
+                            stripWatch.selected = (image.id, frame)
+                        }
+                        .onDisappear {
+                            if stripWatch.selected?.id == image.id { stripWatch.selected = nil }
+                        }
+                }
+            }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 8)
                 .stroke(
@@ -1727,5 +1772,41 @@ struct ViewerView: View {
         currentImage = nil
         displayedImagePath = nil
         isPlaceholderImage = false
+    }
+}
+
+/// Brings the strip back to the photo in view: when its tile has been
+/// scrolled out of the strip, a click anywhere in the window outside the
+/// strip scrolls it back to the centre. The click itself is passed on
+/// untouched.
+@MainActor
+final class StripWatch {
+    var stripFrame: CGRect = .zero
+    var selected: (id: String, frame: CGRect)?
+    private var monitor: Any?
+
+    func watchClicks(_ on: Bool, reveal: @escaping @MainActor () -> Void) {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        guard on else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, let window = event.window, window.isMainWindow,
+                      let content = window.contentView, self.stripFrame.width > 0 else { return }
+                // SwiftUI's global space has its origin at the top left.
+                let point = CGPoint(x: event.locationInWindow.x,
+                                    y: content.bounds.height - event.locationInWindow.y)
+                guard !self.stripFrame.contains(point), !self.selectedIsInView else { return }
+                reveal()
+            }
+            return event
+        }
+    }
+
+    /// At least a third of the tile shows inside the strip.
+    private var selectedIsInView: Bool {
+        guard let frame = selected?.frame, frame.width > 0 else { return false }
+        let shown = frame.intersection(stripFrame)
+        return !shown.isNull && shown.width >= frame.width / 3
     }
 }

@@ -486,17 +486,21 @@ namespace MediaDedup
     void ThreadPoolManager::resume()
     {
         paused_.store(false);
+        halted_.store(false);
         schedule();
     }
 
     void ThreadPoolManager::schedule()
     {
-        if (draining_.load() || paused_.load())
+        if (draining_.load() || halted_.load())
         {
             Poco::Logger &logger = Poco::Logger::get("ThreadPoolManager");
-            logger.debug("Skipping schedule - draining or paused");
+            logger.debug("Skipping schedule - draining or halted");
             return;
         }
+        // The user's pause holds back background work only: a task a user
+        // is waiting on (the urgent head of a media queue) still starts.
+        const bool paused = paused_.load();
 
         std::unique_lock<std::mutex> lock(mutex_);
 
@@ -523,6 +527,12 @@ namespace MediaDedup
                 if (type_head_is_urgent(t)) return true;
             return false;
         };
+
+        if (paused && !has_ui_tasks_fn())
+        {
+            Poco::Logger::get("ThreadPoolManager").debug("Skipping schedule - paused, nothing a user is waiting on");
+            return;
+        }
 
         size_t current_limit = effective_max_;
         if (has_ui_tasks_fn())
@@ -606,6 +616,8 @@ namespace MediaDedup
             auto &queue = type_to_queue_[type];
             if (queue.empty())
                 continue;
+            if (paused && !(is_ui_type && queue.front().urgent))
+                continue; // background work waits for resume
 
             size_t runningForType = type_to_running_[type];
             size_t allowance = allowanceFor(type);

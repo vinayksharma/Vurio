@@ -105,6 +105,9 @@ namespace MediaDedup
                 }
                 logger.information("Pausing scheduler service to prevent concurrent DB changes...");
                 scheduler->pause();
+                // The check needs the pool empty: hold back the work users
+                // ask for as well, which the user's own pause lets through.
+                tpm->pauseAll();
 
                 logger.information("Clearing ThreadPoolManager queues...");
                 tpm->clearQueues();

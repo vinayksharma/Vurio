@@ -973,3 +973,44 @@ TEST(ThreadPoolManagerTest, BulkMediaBacklogDoesNotThrottleBackgroundTypes)
     release.store(true);
     tpm.shutdownAndDrain(std::chrono::milliseconds(1000));
 }
+
+// The user's pause holds back background work only. A thumbnail the app
+// asks for (urgent) is still made; a backfill thumbnail and any other type
+// wait for resume. pauseAll() (the integrity check) holds back both.
+TEST(ThreadPoolManagerTest, PauseLetsThroughWhatAUserIsWaitingOn)
+{
+    auto cfg = std::make_shared<UnifiedObservableConfigManager>("/dev/null", false);
+    ASSERT_TRUE(cfg->initialize());
+    cfg->createProperty("tpm.pool.max", std::string("auto"));
+    cfg->createProperty("tpm.killTimeoutMs", 100);
+
+    ThreadPoolManager tpm(cfg);
+    tpm.initialize();
+    tpm.setShare("thumbnail_generator", 1.0);
+    tpm.setShare("media_processor", 1.0);
+
+    std::atomic<int> asked{0}, backfill{0}, background{0};
+    tpm.pause();
+    tpm.submit("thumbnail_generator", [&]() { backfill.fetch_add(1); }, "/backfill");
+    tpm.submit("media_processor", [&]() { background.fetch_add(1); }, "/scan");
+    tpm.submit("thumbnail_generator", [&]() { asked.fetch_add(1); }, "/asked", /*urgent=*/true);
+
+    ASSERT_TRUE(MediaDedup::Test::TestUtils::waitForCondition(
+        [&]() { return asked.load() == 1; }, std::chrono::milliseconds(2000), std::chrono::milliseconds(5)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_EQ(backfill.load(), 0);
+    EXPECT_EQ(background.load(), 0);
+    EXPECT_TRUE(tpm.isPaused());
+
+    // A full stop holds back the user's request too.
+    tpm.pauseAll();
+    tpm.submit("thumbnail_generator", [&]() { asked.fetch_add(1); }, "/asked2", /*urgent=*/true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    EXPECT_EQ(asked.load(), 1);
+
+    tpm.resume();
+    ASSERT_TRUE(MediaDedup::Test::TestUtils::waitForCondition(
+        [&]() { return asked.load() == 2 && backfill.load() == 1 && background.load() == 1; },
+        std::chrono::milliseconds(2000), std::chrono::milliseconds(5)));
+    tpm.shutdownAndDrain(std::chrono::milliseconds(500));
+}
