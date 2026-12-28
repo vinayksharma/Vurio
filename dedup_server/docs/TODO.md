@@ -237,6 +237,24 @@ installed again, or a session started by hand.
 
 ## Open
 
+- **PIPE-OPT-RAW-1 — the pipeline is quick on RAW photographs.** *Added
+  2026-12-27 (asked for by the owner). Not measured or designed yet.*
+  Editing a RAW photograph is slower than editing a JPEG; make the
+  processing pipeline perform well on RAW files.
+  To measure first, with the stage timings PIPE-OPT-1 added, on RAW
+  copies in a trial catalogue: how long the develop (decode, demosaic,
+  colour) takes against the chain itself; whether the developed picture
+  is kept between slider moves, between photographs and between
+  sessions, or developed again; what a first preview costs when a RAW
+  is opened; and how full size and export compare.
+  Likely directions, to confirm against the numbers: keep the developed
+  picture in the session and on disk keyed by the file and the develop
+  settings; develop at preview size (half-size demosaic) for the
+  interactive frame and at full size only for full resolution and
+  export; show the embedded JPEG at once while the develop runs.
+  Done when the numbers before and after are written here and a slider
+  move on a RAW feels the same as on a JPEG of the same size.
+
 - **STATE-1 — the app comes back where it was left.** *Added 2026-12-27
   (asked for by the owner). Not designed yet.* Vurio remembers the last
   state of the application and returns to it on the next start.
