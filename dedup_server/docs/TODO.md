@@ -161,6 +161,9 @@ Each with what has to be said before it can be built.
   button is specified to do: Auto corrects the photograph itself and its
   row goes in front of the look, under it. To be said: which of the two,
   and whether Auto may then move its row to the front of a chain.
+  *Decided 2026-12-28 (owner): the second. Auto corrects the photograph
+  itself and its row sits under the look, at the front of the chain. See
+  AUTO-2, which builds it.*
 
 - **SEARCH-1.** What is wrong with search today, with examples of
   queries and what they should have found.
@@ -237,6 +240,103 @@ installed again, or a session started by hand.
 
 ## Open
 
+
+- **AUTO-2: an Auto that looks at the photograph and picks from a palette
+  of tools (owner, 2026-12-28).** Today's Auto (AUTO-1) measures the
+  whole picture and adds up to six whole-picture steps (denoise, white
+  balance, levels, contrast, saturation, sharpen). AUTO-2 makes it
+  diagnose the photograph, region by region, and answer each thing it
+  finds with the tool that corrects it, masked lanes and geometry
+  included. Local, deterministic, no model beyond the ones already
+  shipped; the same photograph gives the same row.
+
+  *Owner decisions (2026-12-28):*
+  1. *Auto may add masked lanes (sky, skin, subject).*
+  2. *Auto may straighten a tilted horizon and apply lens corrections,
+     each as its own step that is easy to remove.*
+  3. *On a photograph that already has a look, Auto corrects the
+     photograph itself: its row goes at the front of the chain, under
+     the look, and it measures the picture without the look (this
+     settles the AUTO-1 question under "Needs the owner").*
+  4. *The Auto row has one "Auto strength" slider that scales every step
+     of the row together.*
+
+  *1. Diagnose: the readings.* Computed on the preview-size picture
+  (long side 1280) of the photograph as it is before Auto's row: the
+  source, with any geometry already in the chain, without the look.
+  Each is a number with a stated range, kept beside the scene signals
+  that exist (brightness, light colour, noise, clipped highlights,
+  sharpness, monochrome, EXIF) and exposed the same way, so that "Only
+  if" and drivers can follow them too.
+  - Whole frame, new: haze (from the dark channel Dehaze already
+    computes, with local contrast); clipped shadows; tilt (the horizon
+    or the dominant near-level lines, in degrees, with a confidence);
+    colourfulness; dynamic range (the spread between the 1st and 99th
+    percentile of light).
+  - Per region, new: for each detected mask (sky, skin, subject) and
+    for what is left over, its share of the frame, brightness, clipped
+    highlights and shadows, cast and colourfulness. A region under 3% of
+    the frame gives no readings.
+  - Scene kind, from the CLIP embedding every photograph already has,
+    scored against a fixed list of text prompts (portrait, landscape,
+    night, snow, sunset or sunrise, backlit, indoor, fog). It never
+    solves a parameter; it only moves targets and switches steps off (a
+    sunset keeps its warmth, fog keeps its haze, night keeps its dark).
+
+  *2. The palette: each tool says when it applies.* A table, in code and
+  in the spec, of one row per step Auto can add: the reading it answers,
+  the value at which it starts, how its parameters are solved from the
+  reading, and the most it may do. First palette:
+  - Lens corrections: when the lens is known to the lens data.
+  - Straighten: tilt between 0.5 and 5 degrees with good confidence.
+  - Denoise, white balance, levels, contrast, saturation, sharpen: as
+    AUTO-1, their thresholds kept.
+  - Dehaze: haze above its start, in proportion; off for fog and night.
+  - Shadows & Highlights: a subject or the leftover region much darker
+    than the frame (backlit), or clipped shadows with a wide range.
+  - A sky lane (exposure down, highlights down): sky clipped or far
+    brighter than the rest.
+  - A skin lane (gentle exposure and warmth): skin plainly under or
+    off-colour against the frame.
+  - A subject lane (exposure up): subject darker than its surroundings.
+  A tool not in the table is never added by Auto.
+
+  *3. Plan, apply, verify.* The steps whose row fires are ordered
+  (geometry, denoise, white balance, tone, local lanes, colour,
+  sharpen) and applied one at a time on the preview. After each, its
+  own reading is measured again: a step that did not move its reading
+  toward the target, or that pushed another reading past its own start
+  (more clipping, a new cast), is halved once and then dropped. A
+  photograph where nothing fires gets no row and a message that says
+  so.
+
+  *4. What the user sees.* One "Auto" row, as now; pressing Auto again
+  replaces it. Each step in the row carries a one-line reason from its
+  reading ("sky 14% clipped", "tilted 1.8°"), shown under the step. The
+  row's "Auto strength" (0 to 1.5, 1 by default) scales every solved
+  value; geometry steps are not scaled, only on or off. The readings
+  themselves are listed in a small "What Auto saw" disclosure on the
+  row.
+
+  *5. Where the row goes.* At the front of the chain, after any geometry
+  already there and before everything else; a chain that has a look
+  keeps it on top. Auto's own Straighten and lens steps join the
+  chain's geometry, not the row, so the row can be removed without the
+  frame jumping, and they are removed with their own buttons.
+
+  *Done when:* the readings, the palette table and the scene prompts are
+  in the pipeline spec with conformance vectors; on the 119 exported
+  photographs and the 88 RAW files every result is looked at before and
+  after on contact sheets, with no photograph made worse than AUTO-1
+  left it and the hazy, backlit, blown-sky and tilted ones visibly
+  better; Auto on one photograph takes under 2 s on the floor machine
+  with the masks not yet cached; the multi-photo path works; unit tests
+  cover each palette row firing and not firing, the verify step
+  dropping a step, and the row's place in a chain with a look.
+
+  *Out of scope:* a learned model that proposes edits (RECIPE-AI-1 is
+  the place; it would read the same readings), healing, cropping to a
+  composition.
 - **PIPE-OPT-RAW-1 — the pipeline is quick on RAW photographs.** *Added
   2026-12-27 (asked for by the owner). Not measured or designed yet.*
   Editing a RAW photograph is slower than editing a JPEG; make the
