@@ -3,6 +3,8 @@
 // compiles into. Pure logic plus the in-process engine on synthetic frames:
 // no database, no files, no subprocess.
 
+#include <chrono>
+#include "adjustments/tools/detail_tools.hpp"
 #include <gtest/gtest.h>
 #include <algorithm>
 #include <cmath>
@@ -571,4 +573,46 @@ TEST(RenderPlanTest, RenderMatchesDisplaySizeAndSupportsResume)
     EXPECT_NEAR(std::max(scaled_out.width, scaled_out.height), 256, 3);
     EXPECT_DOUBLE_EQ(ChainEngine::workingScale(plan, {6000, 4000}, 0), 1.0) << "native";
     EXPECT_DOUBLE_EQ(ChainEngine::workingScale(plan, {200, 100}, 256), 1.0) << "never enlarges";
+}
+
+// Dehaze's dark channel is a minimum over an ellipse. The quick way must
+// give the very pixels of cv::erode with the same ellipse, at every size:
+// the published dehaze vectors and every saved edit depend on it.
+TEST(MinOverEllipse, IsTheSameAsErodeWithAnEllipse)
+{
+    cv::RNG rng(20261227);
+    const int sizes[][2] = {{1, 1}, {1, 9}, {9, 1}, {16, 16}, {37, 23}, {64, 200}, {301, 157}};
+    const int radii[] = {1, 2, 3, 5, 8, 13, 21, 40, 63};
+    for (const auto &size : sizes)
+        for (int r : radii)
+        {
+            cv::Mat src(size[1], size[0], CV_32FC1);
+            rng.fill(src, cv::RNG::UNIFORM, 0.0f, 1.0f);
+            cv::Mat expected;
+            cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(2 * r + 1, 2 * r + 1));
+            cv::erode(src, expected, kernel, cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
+            cv::Mat got = MediaDedup::Adjustments::minOverEllipse(src, r);
+            ASSERT_EQ(got.size(), expected.size());
+            EXPECT_EQ(cv::countNonZero(got != expected), 0) << size[0] << "x" << size[1] << " r=" << r;
+        }
+}
+
+// At a camera's full size the old way took seconds; this one must not.
+TEST(MinOverEllipse, IsQuickAtFullSize)
+{
+    cv::Mat src(4170, 6246, CV_32FC1);
+    cv::RNG rng(7);
+    rng.fill(src, cv::RNG::UNIFORM, 0.0f, 1.0f);
+    auto t0 = std::chrono::steady_clock::now();
+    cv::Mat got = MediaDedup::Adjustments::minOverEllipse(src, 63);
+    double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::cout << "minOverEllipse 6246x4170 r=63: " << ms << " ms" << std::endl;
+    EXPECT_LT(ms, 4000.0);
+    // A spot check against the definition on a small window.
+    cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(127, 127));
+    cv::Rect roi(3000, 2000, 300, 200), out_roi(3000 + 63, 2000 + 63, 300 - 126, 200 - 126);
+    cv::Mat expected;
+    cv::erode(src(roi), expected, kernel, cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
+    cv::Mat inner = expected(cv::Rect(63, 63, 300 - 126, 200 - 126));
+    EXPECT_EQ(cv::countNonZero(got(out_roi) != inner), 0);
 }

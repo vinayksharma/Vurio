@@ -2,6 +2,8 @@
 #include "adjustments/chain_engine.hpp"
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <vector>
 #include <opencv2/imgproc.hpp>
 
 namespace MediaDedup::Adjustments
@@ -162,6 +164,115 @@ namespace MediaDedup::Adjustments
         }
     }
 
+    // ------------------------------------------------- minimum over ellipse
+
+    cv::Mat minOverEllipse(const cv::Mat &src, int r)
+    {
+        CV_Assert(src.type() == CV_32FC1);
+        const cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(2 * r + 1, 2 * r + 1));
+        const int W = src.cols, H = src.rows;
+        // Each row of the ellipse is one run of pixels centred on the
+        // middle column: half-width per row offset. A kernel that is not
+        // (never seen) goes the slow way.
+        std::vector<int> half(static_cast<size_t>(2 * r + 1), -1); // -1: an empty row
+        bool runs = true;
+        for (int i = 0; i < kernel.rows && runs; ++i)
+        {
+            const uchar *k = kernel.ptr<uchar>(i);
+            int first = -1, last = -1, count = 0;
+            for (int j = 0; j < kernel.cols; ++j)
+                if (k[j])
+                {
+                    if (first < 0)
+                        first = j;
+                    last = j;
+                    ++count;
+                }
+            if (count == 0)
+                continue;
+            runs = count == last - first + 1 && r - first == last - r;
+            half[static_cast<size_t>(i)] = last - r;
+        }
+        if (!runs || W == 0 || H == 0)
+        {
+            cv::Mat out;
+            cv::erode(src, out, kernel, cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
+            return out;
+        }
+        // The distinct half-widths, ascending, and which one each row uses.
+        std::vector<int> widths;
+        for (int h : half)
+            if (h >= 0)
+                widths.push_back(h);
+        std::sort(widths.begin(), widths.end());
+        widths.erase(std::unique(widths.begin(), widths.end()), widths.end());
+        std::vector<int> variant(half.size(), -1);
+        for (size_t i = 0; i < half.size(); ++i)
+            if (half[i] >= 0)
+                variant[i] = static_cast<int>(std::lower_bound(widths.begin(), widths.end(), half[i]) - widths.begin());
+
+        cv::Mat out(H, W, CV_32FC1, cv::Scalar(std::numeric_limits<float>::infinity()));
+        const size_t D = widths.size();
+        // A band of output rows per task. Every source row a band can see
+        // is widened to each half-width once (a row's minimum over a wider
+        // run is the minimum of three copies of a narrower one, shifted)
+        // and folded into the output rows whose ellipse reaches it. All of
+        // it stays in cache: one row, D times.
+        cv::parallel_for_(cv::Range(0, H), [&](const cv::Range &band) {
+            std::vector<float> wide(D * static_cast<size_t>(W));
+            std::vector<float> a(static_cast<size_t>(W)), b(static_cast<size_t>(W));
+            const int j0 = std::max(0, band.start - r), j1 = std::min(H - 1, band.end - 1 + r);
+            for (int j = j0; j <= j1; ++j)
+            {
+                const float *row = src.ptr<float>(j);
+                std::copy(row, row + W, a.begin());
+                int have = 0; // the half-width `a` holds
+                for (size_t d = 0; d < D; ++d)
+                {
+                    while (have < widths[d])
+                    {
+                        const int step = std::min(widths[d] - have, 2 * have + 1);
+                        const float *in = a.data();
+                        float *o = b.data();
+                        const int lo = std::min(step, W), hi = std::max(lo, W - step);
+                        for (int x = 0; x < lo; ++x)
+                            o[x] = std::min(std::min(in[0], in[x]), in[std::min(x + step, W - 1)]);
+                        for (int x = lo; x < hi; ++x)
+                            o[x] = std::min(std::min(in[x - step], in[x]), in[x + step]);
+                        for (int x = hi; x < W; ++x)
+                            o[x] = std::min(std::min(in[std::max(x - step, 0)], in[x]), in[W - 1]);
+                        a.swap(b);
+                        have += step;
+                    }
+                    std::copy(a.begin(), a.end(), wide.begin() + static_cast<long>(d * static_cast<size_t>(W)));
+                }
+                for (int i = 0; i < 2 * r + 1; ++i)
+                {
+                    if (variant[static_cast<size_t>(i)] < 0)
+                        continue;
+                    // Output rows y whose kernel row i lands on source row
+                    // j: y + (i - r), held inside the picture, equals j.
+                    const int dy = i - r;
+                    int ylo = j - dy, yhi = j - dy;
+                    if (j == 0)
+                        ylo = 0;
+                    if (j == H - 1)
+                        yhi = H - 1;
+                    ylo = std::max(ylo, band.start);
+                    yhi = std::min(yhi, band.end - 1);
+                    const float *v = wide.data() + static_cast<size_t>(variant[static_cast<size_t>(i)]) * static_cast<size_t>(W);
+                    for (int y = ylo; y <= yhi; ++y)
+                    {
+                        float *o = out.ptr<float>(y);
+                        for (int x = 0; x < W; ++x)
+                            o[x] = std::min(o[x], v[x]);
+                    }
+                }
+            }
+        });
+        return out;
+    }
+
     // --------------------------------------------------------------- dehaze
 
     DehazeTool::DehazeTool()
@@ -218,8 +329,7 @@ namespace MediaDedup::Adjustments
         cv::min(ch[0], ch[1], dark);
         cv::min(dark, ch[2], dark);
         int r = std::max(1, static_cast<int>(std::lround(0.015 * ctx.pixel_scale)));
-        cv::Mat kernel = cv::getStructuringElement(cv::MORPH_ELLIPSE, cv::Size(2 * r + 1, 2 * r + 1));
-        cv::erode(dark, dark, kernel, cv::Point(-1, -1), 1, cv::BORDER_REPLICATE);
+        dark = minOverEllipse(dark, r);
         cv::Vec3f A = atmosphericLight(io.pixels, dark);
         if (amount < 0)
         {

@@ -46,6 +46,14 @@ namespace MediaDedup::Adjustments
     // refined by a guided filter against luma (4 % of the short side);
     // out = (in − A)/t + A. Negative amount adds haze toward A:
     // out = in + (A − in)·(−amount)/2.
+    /// The minimum of a one-channel float picture over an ellipse of
+    /// radius `r` around every pixel, edges repeated. The same pixels as
+    /// cv::erode with getStructuringElement(MORPH_ELLIPSE, (2r+1, 2r+1))
+    /// and BORDER_REPLICATE, which takes time in proportion to the
+    /// ellipse's area: at full size (r about 60) that was 13 s of a 26
+    /// megapixel render. This takes time in proportion to its height.
+    cv::Mat minOverEllipse(const cv::Mat &src, int r);
+
     class DehazeTool final : public ParamTool
     {
     public:
