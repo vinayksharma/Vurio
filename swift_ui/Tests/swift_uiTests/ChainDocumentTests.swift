@@ -315,26 +315,6 @@ private let drivenChain = """
     #expect(doc.lane("lane0001")!.lane.extras["drivers"] == nil)
 }
 
-@Test func theChainNamesTheSignalsItFollowsMostUsedFirst() {
-    let doc = ChainDocument.parseChainText(drivenChain)!
-    #expect(doc.driverSignals == ["scene_brightness", "noise"])
-    #expect(ChainDocument().driverSignals.isEmpty)
-}
-
-@Test func theTestStripSpreadsAcrossTheRangeAndKeepsTheOpenPhoto() {
-    let readings = (0..<11).map { (path: "p\($0)", value: Double($0) / 10) }
-    let picked = TestStripPicker.pick(readings, count: 5)
-    #expect(picked.map(\.path) == ["p0", "p2", "p5", "p8", "p10"] || picked.map(\.path) == ["p0", "p3", "p5", "p7", "p10"]
-            || picked.map(\.path) == ["p0", "p2", "p5", "p7", "p10"] || picked.map(\.path) == ["p0", "p3", "p5", "p8", "p10"])
-    let kept = TestStripPicker.pick(readings, count: 5, keep: "p4")
-    #expect(kept.count == 5 && kept.contains { $0.path == "p4" })
-    #expect(kept.first?.path == "p0" && kept.last?.path == "p10", "the ends of the range are still shown")
-    #expect(Set(kept.map(\.path)).count == 5)
-    #expect(zip(kept, kept.dropFirst()).allSatisfy { $0.value <= $1.value })
-    #expect(TestStripPicker.pick(Array(readings.prefix(2)), count: 5).count == 2)
-    #expect(TestStripPicker.pick([], count: 5).isEmpty)
-}
-
 // A recipe applied to a photo is one row: the server tags its steps with a
 // group, the client folds each run into a row that moves and mutes whole.
 

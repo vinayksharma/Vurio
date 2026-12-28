@@ -270,13 +270,6 @@ final class RecipesModel: ObservableObject {
         }
     }
 
-    /// LOOK-5: the chain with every driven value written for this photo's
-    /// scene. Nothing is committed. Nil with the reason when it is refused.
-    func resolveDrivers(chainJSON: String, filePath: String) async -> (chain: ChainDocument?, error: String) {
-        let r = await resolveForPhoto(chainJSON: chainJSON, filePath: filePath)
-        return (r.chain, r.error)
-    }
-
     /// LOOK-5 and SPEC-1: a chain from another photo made this photo's:
     /// driven values written, and steps and branches switched by their
     /// conditions. `unanswered` lists conditions with no answer here.

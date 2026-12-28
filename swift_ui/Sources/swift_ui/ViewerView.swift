@@ -196,12 +196,6 @@ struct ViewerView: View {
         .onChange(of: histogramSource.map(ObjectIdentifier.init), initial: true) { _, _ in
             histogram.setSource(histogramSource)
         }
-        // EXPORT-1: the chain menu's Export.
-        .onChange(of: adjustments.exportRequested) { _, asked in
-            guard asked else { return }
-            adjustments.exportRequested = false
-            exportNow()
-        }
         .task(id: request?.id) {
             model.observeFoldChanges()
             if let request {
@@ -247,9 +241,7 @@ struct ViewerView: View {
         }
         .onChange(of: model.items.count) { _, _ in
             adjustments.batchPaths = model.selectionPaths
-            adjustments.stripPaths = model.images.map(\.filePath)
         }
-        .onAppear { adjustments.stripPaths = model.images.map(\.filePath) }
         .onChange(of: model.selectedID) { _, _ in
             // A ramp still running would fight the reset below, and it is
             // zooming an image that is on its way out.
@@ -1119,14 +1111,15 @@ struct ViewerView: View {
                 return
             }
             let mods = NSEvent.modifierFlags
-            if mods.contains(.command) {
+            if mods.contains(.shift) {
+                // ⇧: from the anchor to here; with ⌘ too, added to what
+                // is selected.
+                model.extendSelection(to: image.id, adding: mods.contains(.command))
+            } else if mods.contains(.command) {
                 model.toggleSelection(image.id)
-            } else if mods.contains(.shift) {
-                model.extendSelection(to: image.id)
             } else {
                 // A plain click is a single selection again.
-                model.clearSelection()
-                model.select(image.id)
+                model.selectOnly(image.id)
             }
         }
         // Under the pointer a photo offers its eject, as a VU tile does.
@@ -1253,6 +1246,21 @@ struct ViewerView: View {
                         .hidden()
                     Button("") { model.selectNext() }
                         .keyboardShortcut(.rightArrow, modifiers: [])
+                        .hidden()
+                    // ⇧-arrow selects the photos it passes, ⇧⌘-arrow to
+                    // the first or the last, as a list does on a Mac. A
+                    // text field being typed in keeps its own.
+                    Button("") { Self.textBeingEdited?.moveLeftAndModifySelection(nil) ?? model.extendPrevious() }
+                        .keyboardShortcut(.leftArrow, modifiers: [.shift])
+                        .hidden()
+                    Button("") { Self.textBeingEdited?.moveRightAndModifySelection(nil) ?? model.extendNext() }
+                        .keyboardShortcut(.rightArrow, modifiers: [.shift])
+                        .hidden()
+                    Button("") { Self.textBeingEdited?.moveToBeginningOfLineAndModifySelection(nil) ?? model.extendToStart() }
+                        .keyboardShortcut(.leftArrow, modifiers: [.shift, .command])
+                        .hidden()
+                    Button("") { Self.textBeingEdited?.moveToEndOfLineAndModifySelection(nil) ?? model.extendToEnd() }
+                        .keyboardShortcut(.rightArrow, modifiers: [.shift, .command])
                         .hidden()
                     if model.selectedImage != nil {
                         Button("") { ejectOrRestoreSelected() }

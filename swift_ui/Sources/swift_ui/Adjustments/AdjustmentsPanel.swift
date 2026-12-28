@@ -22,7 +22,6 @@ struct AdjustmentsPanel: View {
     /// The paste buttons follow what the clipboard holds.
     @ObservedObject private var clipboard = ChainClipboard.shared
     @State private var saveRecipeShown = false
-    @State private var testStripShown = false
     @State private var recipeName = ""
     @State private var recipeDescription = ""
     @State private var recipeIncludeGeometry = false
@@ -227,15 +226,15 @@ struct AdjustmentsPanel: View {
                 .disabled(!hasImage || !model.hasEdits)
                 .help("Copy the whole chain (⇧⌘C)")
             pasteChainMenu
-            recipesMenu
+            saveRecipeButton
             Button(action: { model.undo() }) { Image(systemName: "arrow.uturn.backward") }
                 .buttonStyle(.vurioIcon)
-                .disabled(!hasImage || !model.canUndo)
-                .help("Undo (⌘Z)")
+                .disabled(!hasImage || !(model.canUndo || model.isBatch))
+                .help(model.isBatch ? "Undo on each of the \(model.batchPaths.count) selected photos (⌘Z)" : "Undo (⌘Z)")
             Button(action: { model.redo() }) { Image(systemName: "arrow.uturn.forward") }
                 .buttonStyle(.vurioIcon)
-                .disabled(!hasImage || !model.canRedo)
-                .help("Redo (⇧⌘Z)")
+                .disabled(!hasImage || !(model.canRedo || model.isBatch))
+                .help(model.isBatch ? "Redo on each of the \(model.batchPaths.count) selected photos (⇧⌘Z)" : "Redo (⇧⌘Z)")
             Button(action: { historyShown.toggle() }) { Image(systemName: "clock.arrow.circlepath") }
                 .buttonStyle(.vurioIcon(tint: historyShown ? Theme.textAccent : Theme.textPrimary))
                 .disabled(!hasImage || (model.historySteps.isEmpty && model.snapshots.isEmpty))
@@ -266,53 +265,19 @@ struct AdjustmentsPanel: View {
         .help(pasteChainHelp)
     }
 
-    /// CHAIN-3 (docs §9.2): save and apply recipes.
-    private var recipesMenu: some View {
-        Menu {
-            Button("Save chain as recipe…") {
-                recipeName = ""
-                recipeDescription = ""
-                recipeIncludeGeometry = false
-                saveRecipeShown = true
-            }
+    /// CHAIN-3 (docs §9.2): save the chain as a recipe. (Recipes are
+    /// applied from the catalogue.)
+    private var saveRecipeButton: some View {
+        Button(action: {
+            recipeName = ""
+            recipeDescription = ""
+            recipeIncludeGeometry = false
+            saveRecipeShown = true
+        }) { Image(systemName: "book.closed") }
+            .buttonStyle(.vurioIcon)
             .disabled(!hasImage || !model.hasEdits)
-            // CHAIN-7d: with two or more strip tiles selected the recipe
-            // goes onto every one of them.
-            let batch = model.isBatch ? " (\(model.batchPaths.count) photos)" : ""
-            Menu("Replace with recipe" + batch) {
-                if recipes.recipes.isEmpty { Text("No recipes yet") }
-                ForEach(recipes.recipes) { recipe in
-                    Button(recipe.name) { model.applyRecipe(recipe.id, mode: "replace") }
-                }
-            }
-            .disabled(!hasImage)
-            Menu("Add recipe to chain" + batch) {
-                if recipes.recipes.isEmpty { Text("No recipes yet") }
-                ForEach(recipes.recipes) { recipe in
-                    Button(recipe.name) { model.applyRecipe(recipe.id, mode: "append") }
-                }
-            }
-            .disabled(!hasImage)
-            Divider()
-            // LOOK-6: the chain on photos across the range it follows.
-            Button("Test strip…") { testStripShown = true }
-                .disabled(!hasImage || !model.document.hasDrivers)
-            Divider()
-            // EXPORT-1: the same one-click export as the viewer's button and ⇧⌘E.
-            Button("Export" + (model.isBatch ? " (\(model.batchPaths.count) photos)" : "")) { model.exportRequested = true }
-                .disabled(!hasImage)
-        } label: {
-            Image(systemName: "book.closed")
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .frame(width: 22)
-        .help("Recipes")
-        .task { await recipes.ensureLoaded() }
-        .sheet(isPresented: $saveRecipeShown) { saveRecipeSheet }
-        .popover(isPresented: $testStripShown, arrowEdge: .bottom) {
-            TestStripView(model: model, strip: model.testStrip)
-        }
+            .help("Save the chain as a recipe")
+            .sheet(isPresented: $saveRecipeShown) { saveRecipeSheet }
     }
 
     private var saveRecipeSheet: some View {
@@ -969,7 +934,6 @@ private struct GroupInspector: View {
     let hasImage: Bool
 
     var body: some View {
-        let expanded = model.expandedGroups.contains(group.id)
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 // CAP-1b: the recipe's own knobs. Each moves every value
@@ -1005,9 +969,6 @@ private struct GroupInspector: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    Button(expanded ? "Hide steps" : "Show steps") { model.toggleGroupExpanded(group.id) }
-                        .vurioButtonStyle()
-                        .help("The recipe's steps appear under its row; select one to adjust it")
                     Button("Ungroup") { model.ungroup(group.id) }
                         .vurioButtonStyle()
                         .help("Turn the steps into ordinary nodes of the chain")

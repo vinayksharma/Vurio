@@ -170,6 +170,7 @@
    "about": "Removes noise with non-local means, separately for brightness noise and colour noise. Pick it for high-ISO or underexposed pictures; it also smooths real fine detail, so use the lowest values that work. It works on an 8-bit copy clipped to the 0..1 range.",
    "params": {
     "luminance": "Strength against brightness (speckle) noise, 0 to 1. Higher values smooth more and lose fine detail. About 0.2 is gentle. If both parameters are 0 the tool does nothing.",
+    "detail": "How much texture is kept, 0 to 1. Above 0, places with texture (fur, grass, cloth, hair) get back the brightness detail the smoothing removed, in proportion, and only flat areas such as sky, walls and skin stay smoothed; colour noise is still removed everywhere. 0 smooths everything alike. About 0.8 suits most photographs.",
     "color": "Strength against colour blotches and coloured speckles, 0 to 1. This costs less detail than luminance. Note that as soon as either parameter is above 0, the other still gets a small base strength."
    }
   },

@@ -38,10 +38,9 @@ final class AdjustmentsViewModel: ObservableObject {
     @Published private(set) var blendModes: [String] = []
     /// CHAIN-4: the lane mask sources the server describes.
     @Published private(set) var maskSources: [ToolDescriptor] = []
-    /// EXPORT-1: set by the chain menu's Export; the viewer starts the export.
-    @Published var exportRequested = false
     /// CHAIN-7d: the strip's multi-selection as file paths (strip order),
-    /// kept current by the viewer. Recipes and exports act on `batchTargets`.
+    /// kept current by the viewer. Recipes, Auto, undo, redo and exports act
+    /// on `batchTargets`.
     @Published var batchPaths: [String] = []
     /// The photos a recipe or an export acts on: the multi-selection when it
     /// holds two or more, else the open photo.
@@ -50,10 +49,6 @@ final class AdjustmentsViewModel: ObservableObject {
         return filePath.map { [$0] } ?? []
     }
     var isBatch: Bool { batchPaths.count >= 2 }
-    /// LOOK-6: every photo of the strip, in order, kept current by the
-    /// viewer; the test strip chooses from the open photo's neighbours.
-    var stripPaths: [String] = []
-    let testStrip = TestStrip()
     /// LOOK-4: the open photo's scene readings; nil until measured.
     @Published private(set) var sceneSignals: [SceneSignal]?
     /// CHAIN-4 view modes (docs §9.2): a lane alone over grey, a lane's
@@ -490,7 +485,6 @@ final class AdjustmentsViewModel: ObservableObject {
         sidecarPath = ""
         preview.clear()
         sceneSignals = nil
-        testStrip.clear(keeping: newPath)
         guard let newPath else { return }
         Task { [weak self] in
             let signals = await RecipesModel.shared.sceneSignals(filePath: newPath)
@@ -743,25 +737,6 @@ final class AdjustmentsViewModel: ObservableObject {
         } else if let on = lane.strengthDriver?.ramp?.onValue {
             l.strength = on
         }
-    }
-
-    /// The chain on photos across the range of `signalID` (default: the
-    /// signal the chain follows most). Geometry stays with this photo.
-    func runTestStrip(signalID: String? = nil) {
-        var doc = currentDocument()
-        doc.nodes.removeAll { descriptor(for: $0.tool)?.category == .geometry }
-        guard let id = signalID ?? doc.driverSignals.first else { return }
-        var candidates = batchPaths
-        if candidates.count < 2, let path = filePath {
-            // The open photo's neighbours, nearest first.
-            let all = stripPaths
-            if let at = all.firstIndex(of: path) {
-                candidates = all.indices.sorted { abs($0 - at) < abs($1 - at) }.prefix(TestStrip.candidateLimit).map { all[$0] }
-            } else {
-                candidates = [path]
-            }
-        }
-        testStrip.run(document: doc, signalID: id, candidates: candidates, current: filePath)
     }
 
     private func editedDocument() -> ChainDocument {
@@ -2540,9 +2515,55 @@ final class AdjustmentsViewModel: ObservableObject {
         }
     }
 
-    func undo() { Task { await stepHistory(delta: -1) } }
-    func redo() { Task { await stepHistory(delta: 1) } }
+    /// With two or more strip tiles selected, each selected photo steps
+    /// through its own history.
+    func undo() { Task { await (isBatch ? stepHistoryOfBatch(delta: -1) : stepHistory(delta: -1)) } }
+    func redo() { Task { await (isBatch ? stepHistoryOfBatch(delta: 1) : stepHistory(delta: 1)) } }
     func jumpHistory(to index: Int) { Task { await stepHistory(index: index) } }
+
+    /// One step back or forward on every selected photo, each in its own
+    /// history. A photo with no such step (nothing to undo, nothing to
+    /// redo) is left as it is; that is not a failure.
+    private func stepHistoryOfBatch(delta: Int) async {
+        await flushPendingCommit()
+        guard let client = VurioGrpcClient.shared.adjustments else { return }
+        if isCropEditing { exitCropEditing() }
+        let targets = batchTargets
+        var moved = 0
+        var failed: [String] = []
+        for path in targets {
+            do {
+                let response = try await client.stepHistory(Vurio_Dedup_StepHistoryRequest.with {
+                    $0.filePath = path
+                    $0.delta = Int32(delta)
+                })
+                moved += 1
+                if path == filePath {
+                    apply(response: response)
+                    noteEdit()
+                    lastError = nil
+                }
+                NotificationCenter.default.post(name: .adjustmentsChanged, object: nil, userInfo: [
+                    "filePath": path,
+                    "renderRevision": Int(response.renderRevision),
+                    "displayWidth": Int(response.displayWidth),
+                    "displayHeight": Int(response.displayHeight),
+                ])
+            } catch {
+                if isGrpcCancellation(error) { return }
+                if grpcStatusCode(of: error) == .outOfRange { continue }
+                failed.append(URL(fileURLWithPath: path).lastPathComponent)
+            }
+        }
+        let what = delta < 0 ? "Undo" : "Redo"
+        if !failed.isEmpty {
+            MessageCenter.shared.post("\(what) on \(moved) of \(targets.count) photos; failed: \(failed.prefix(3).joined(separator: ", "))")
+        } else if moved == 0 {
+            MessageCenter.shared.post("Nothing to \(what.lowercased()) on the \(targets.count) selected photos")
+        } else {
+            MessageCenter.shared.post("\(what) on \(moved) of \(targets.count) photos")
+        }
+    }
 
     private func stepHistory(delta: Int = 0, index: Int? = nil) async {
         await flushPendingCommit()

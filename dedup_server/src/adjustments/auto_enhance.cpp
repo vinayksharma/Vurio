@@ -350,6 +350,19 @@ namespace MediaDedup::Adjustments
                 take(chain, frame, "saturation", {{"amount", amount}});
         }
 
+        // Denoise for a noise reading. Colour noise is what shows, and
+        // smoothing it costs no texture, so it gets most of the work.
+        // Brightness is smoothed lightly and only where the picture is
+        // flat: textured places keep their grain ("detail"). The version
+        // before smoothed brightness everywhere and took fur, leaves and
+        // cloth with the noise (owner, 2026-12-28).
+        std::vector<std::pair<std::string, double>> denoiseFor(double seen)
+        {
+            return {{"luminance", round2(std::clamp((seen - 0.35) * 0.3, 0.03, 0.18))},
+                    {"color", round2(std::min(0.5, (seen - 0.3) * 0.6 + 0.1))},
+                    {"detail", 0.85}};
+        }
+
         // ---- AUTO-2 ----------------------------------------------------
 
         // Thresholds of the readings and the palette (docs: TODO.md, AUTO-2).
@@ -539,9 +552,8 @@ namespace MediaDedup::Adjustments
             // left skin like wax. Luminance stays light (some grain is
             // better than none of the texture); colour noise, which costs
             // little detail to remove, gets more.
-            const double luminance = round2(std::clamp((seen - 0.3) * 0.4, 0.05, 0.22));
             nlohmann::json front = nlohmann::json::array();
-            take(front, frame, "denoise", {{"luminance", luminance}, {"color", round2(std::min(0.5, luminance * 1.5 + 0.1))}}, false);
+            take(front, frame, "denoise", denoiseFor(seen), false);
             for (const auto &n : chain)
                 front.push_back(n);
             chain = std::move(front);
@@ -903,9 +915,8 @@ namespace MediaDedup::Adjustments
         const bool noisy = seen >= 0.45 && !one_hue;
         if (noisy)
         {
-            const double luminance = round2(std::clamp((seen - 0.3) * 0.4, 0.05, 0.22));
             nlohmann::json front = nlohmann::json::array();
-            take(front, frame, "denoise", {{"luminance", luminance}, {"color", round2(std::min(0.5, luminance * 1.5 + 0.1))}}, false);
+            take(front, frame, "denoise", denoiseFor(seen), false);
             for (auto &n : front)
                 n["note"] = "Noise " + number(noise);
             for (const auto &n : chain)

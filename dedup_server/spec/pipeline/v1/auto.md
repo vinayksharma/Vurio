@@ -88,7 +88,7 @@ is tried once more at half the values, then dropped.
 | 7 | Skin branch | Skin brightness under 0.35; not `night`. | `exposure` `ev` = (0.45 − brightness) × 1.5, within 0.15 to 0.5, to the nearest 0.05. | Skin got brighter by 0.02 or more and clipped highlights rose by no more than 0.5% of the frame. |
 | 8 | Subject branch | No skin branch was kept; the subject is 60% of the frame or less, darker than the median of what is around it by 0.15 or more, and under 0.4; not `night`. | `exposure` `ev` = 2 × that difference, within 0.2 to 0.5, to the nearest 0.05. | As for skin, on the subject. |
 | 9 | `saturation` | The picture is not of one hue and its colour is weaker or heavier than ordinary. | `amount` within −0.15 to 0.15. | |
-| 10 | `denoise` (placed first) | `noise`, scaled up by how far Levels stretched the tones, is 0.45 or more, and the picture is not of one hue. | `luminance` = (noise − 0.3) × 0.4, within 0.05 to 0.22; `color` = 1.5 × luminance + 0.1, at most 0.5. | |
+| 10 | `denoise` (placed first) | `noise`, scaled up by how far Levels stretched the tones, is 0.45 or more, and the picture is not of one hue. | `luminance` = (noise − 0.35) × 0.3, within 0.03 to 0.18; `color` = (noise − 0.3) × 0.6 + 0.1, at most 0.5; `detail` 0.85, so that brightness is smoothed only where the picture is flat. | |
 | 11 | `sharpen` | `noise` (scaled as above) is under 0.8 or unknown. | `amount` 0.35; with Denoise, `amount` 0.2 and `threshold` 0.01. | |
 
 Rows 6 to 8 are branches of one fork (`"tool": "split"`), each through

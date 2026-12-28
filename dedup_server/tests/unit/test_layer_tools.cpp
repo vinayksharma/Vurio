@@ -422,6 +422,76 @@ TEST(LayerToolTest, SharpenAndDenoiseLeaveAFlatFrameAlone)
     EXPECT_NEAR(f.pixels.at<cv::Vec3f>(50, 10)[0], 0.2f, 1e-3) << "far from the edge nothing changes";
 }
 
+// Denoise with "detail": a noisy picture, flat on the left and a fine
+// texture on the right. Both halves lose their colour noise; the flat half
+// is smoothed, the textured half keeps its texture.
+TEST(LayerToolTest, DenoiseKeepsTextureAndSmoothsWhatIsFlat)
+{
+    const int w = 240, h = 160;
+    cv::Mat clean(h, w, CV_32FC3);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            // Right half: stripes three pixels wide, a strong texture.
+            const float v = x < w / 2 ? 0.5f : (((x / 3 + y / 3) % 2) ? 0.62f : 0.38f);
+            clean.at<cv::Vec3f>(y, x) = {v, v, v};
+        }
+    cv::Mat noise(h, w, CV_32FC3);
+    cv::RNG rng(5);
+    rng.fill(noise, cv::RNG::NORMAL, 0.0, 0.03);
+    Frame noisy;
+    noisy.domain = Frame::Domain::Encoded;
+    noisy.pixels = cv::min(cv::max(clean + noise, 0.0f), 1.0f);
+
+    const AdjustmentTool *tool = ToolRegistry::instance().find("denoise");
+    ASSERT_NE(tool, nullptr);
+    auto apply = [&](const json &params) {
+        std::string error;
+        auto state = tool->parse(params, error);
+        EXPECT_TRUE(state) << error;
+        Frame f;
+        f.domain = noisy.domain;
+        f.pixels = noisy.pixels.clone();
+        RenderContext ctx;
+        ctx.pixel_scale = f.pixelScale();
+        tool->apply(*state, f, ctx);
+        return f.pixels;
+    };
+    // How far a result is from the clean picture, and how much contrast its
+    // texture has, in one half (inset from the seam).
+    auto error = [&](const cv::Mat &m, bool right) {
+        const cv::Rect half(right ? w / 2 + 12 : 12, 12, w / 2 - 24, h - 24);
+        cv::Mat d = m(half) - clean(half);
+        return std::sqrt(cv::mean(d.mul(d))[1]);
+    };
+    auto contrast = [&](const cv::Mat &m) {
+        const cv::Rect half(w / 2 + 12, 12, w / 2 - 24, h - 24);
+        cv::Scalar mean, dev;
+        cv::meanStdDev(m(half), mean, dev);
+        return dev[1];
+    };
+    const cv::Mat plain = apply(json{{"luminance", 0.6}, {"color", 0.5}});
+    const cv::Mat kept = apply(json{{"luminance", 0.6}, {"color", 0.5}, {"detail", 1.0}});
+
+    // Flat half: smoothed either way, well under the noise that went in.
+    EXPECT_LT(error(kept, false), 0.03 * 0.6);
+    EXPECT_NEAR(error(kept, false), error(plain, false), 0.004);
+    // Textured half: with detail the stripes stand as they did.
+    EXPECT_GT(contrast(kept), contrast(noisy.pixels) * 0.95);
+    EXPECT_GE(contrast(kept), contrast(plain));
+    // And the colour noise is gone from it: the channels agree again.
+    auto colour = [&](const cv::Mat &m) {
+        const cv::Rect half(w / 2 + 12, 12, w / 2 - 24, h - 24);
+        std::vector<cv::Mat> c;
+        cv::split(m(half), c);
+        cv::Mat d = c[2] - c[0];
+        return std::sqrt(cv::mean(d.mul(d))[0]);
+    };
+    EXPECT_LT(colour(kept), colour(noisy.pixels) * 0.6);
+    // "detail" at 0 is the tool as it was.
+    EXPECT_EQ(cv::norm(apply(json{{"luminance", 0.6}, {"color", 0.5}, {"detail", 0.0}}), plain, cv::NORM_INF), 0.0);
+}
+
 TEST(LayerToolTest, PlanComposesBlendAndStrengthAndRefusesBlendOnRaster)
 {
     // exposure +1 EV at multiply, strength 0.5 on encoded 0.25 grey. The

@@ -147,32 +147,3 @@ private func bitmap(width: Int, height: Int, fill: (r: CGFloat, g: CGFloat, b: C
     #expect(step.points[0].x < step.points[1].x)
     #expect(step.ramp?.activeLow == false)
 }
-
-@Test func testStripSpreadsItsPicksAcrossTheSignal() {
-    let readings: [(path: String, value: Double)] = [("d", 0.9), ("a", 0.0), ("c", 0.5), ("e", 1.0), ("b", 0.1)]
-    func paths(_ count: Int, keep: String? = nil) -> [String] {
-        TestStripPicker.pick(readings, count: count, keep: keep).map(\.path)
-    }
-    #expect(paths(0).isEmpty)
-    #expect(TestStripPicker.pick([], count: 3).isEmpty)
-    #expect(paths(1) == ["a"])
-    #expect(paths(3) == ["a", "c", "e"], "the ends and the middle, in signal order")
-    #expect(paths(9) == ["a", "b", "c", "d", "e"], "never more than there are")
-}
-
-@Test func testStripAlwaysIncludesTheOpenPhoto() {
-    let readings: [(path: String, value: Double)] = [("a", 0.0), ("b", 0.1), ("c", 0.5), ("d", 0.9), ("e", 1.0)]
-    func paths(_ count: Int, keep: String?) -> [String] {
-        TestStripPicker.pick(readings, count: count, keep: keep).map(\.path)
-    }
-    #expect(paths(3, keep: "b") == ["b", "c", "e"], "the kept photo takes the slot nearest its own reading")
-    #expect(paths(1, keep: "d") == ["d"])
-    #expect(paths(3, keep: "missing") == ["a", "c", "e"], "an unknown photo changes nothing")
-
-    // Equal readings: still distinct photos, as many as asked for.
-    let flat: [(path: String, value: Double)] = [("x", 0.4), ("y", 0.4), ("z", 0.4)]
-    let picked = TestStripPicker.pick(flat, count: 2, keep: "z").map(\.path)
-    #expect(picked.count == 2)
-    #expect(Set(picked).count == 2)
-    #expect(picked.contains("z"))
-}

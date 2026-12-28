@@ -260,6 +260,15 @@ installed again, or a session started by hand.
   them, for debugging). Its look goes up at once on the picture on screen
   and the full size takes its place when rendered, as after a slider. Not
   yet seen on screen.*
+  *Denoise (owner, 2026-12-28: "too aggressive, destroys texture"): the
+  Denoise tool has a third setting, Keep detail, which puts brightness
+  back where the picture has texture and leaves only flat areas smoothed
+  (rendering.md); at 0 the tool is as it was. Auto uses 0.85 with a
+  lighter brightness amount. Compared on crops of four noisy trial copies
+  (leaves, an arm and a dotted shirt, koala fur, a night sky). Still true:
+  Auto decides "noisy" from the ISO alone when the file has one, so a file
+  already denoised elsewhere is denoised again; measuring the noise in the
+  picture needs the full-size pixels and is not done.*
   *Scene kinds: sunset, night, fog, snow and indoor are decided from the
   stored CLIP embedding against a pair of sentences each
   (`SceneKindService`). A sunset keeps its warmth, a lamp-lit room half of

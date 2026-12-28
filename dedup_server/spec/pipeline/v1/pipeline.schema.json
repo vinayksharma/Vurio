@@ -2726,6 +2726,14 @@
               "minimum": 0.0,
               "maximum": 1.0,
               "default": 0.0
+            },
+            "detail": {
+              "title": "Keep detail",
+              "description": "How much texture is kept, 0 to 1. Above 0, places with texture (fur, grass, cloth, hair) get back the brightness detail the smoothing removed, in proportion, and only flat areas such as sky, walls and skin stay smoothed; colour noise is still removed everywhere. 0 smooths everything alike. About 0.8 suits most photographs.",
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0,
+              "default": 0.0
             }
           },
           "additionalProperties": false
@@ -2740,6 +2748,9 @@
               "$ref": "#/$defs/driver"
             },
             "color": {
+              "$ref": "#/$defs/driver"
+            },
+            "detail": {
               "$ref": "#/$defs/driver"
             },
             "strength": {

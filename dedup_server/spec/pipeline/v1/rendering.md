@@ -230,7 +230,7 @@ the same part of the picture when a step above it turns or crops.
 | `clarity`, `dehaze`, `grain`, `luma_key` | encoded | |
 | `local_tone`, `texture` | encoded | given below |
 | `hsl` | encoded, input clipped to 0..1 | works in HSV, which needs 0..1 |
-| `denoise` | encoded, input clipped to 0..1 | |
+| `denoise` | encoded, input clipped to 0..1 | non-local means on 8-bit values; with `detail` above 0, brightness is put back where the picture has texture (below) |
 | `crop` | either | a cut: no value changes |
 | `rotate`, `perspective`, the fit to a size | linear | resampled on linear values |
 | `lens` | linear | given below; measured on the picture before any crop or turn |
@@ -356,3 +356,20 @@ has a `lut` step carries the table in `luts`, as a pipeline file does.
 The reference engine is held to them twice: as it compiles a pipeline
 (steps merged, lanes without their own copy of the picture, a row of
 geometry as one resampling), and with nothing merged.
+
+### `denoise`: keeping detail
+
+With `detail` at 0 the result is the smoothed picture `S` as it is. Above
+0, with `P` the picture before, `Y(·)` Rec. 709 luma of the encoded
+values:
+
+    soft   = Gaussian blur of Y(P), sigma 1 pixel
+    spread = standard deviation of soft over the 7 x 7 pixels around each pixel
+    floor  = the 10th percentile of spread over every fourth pixel of every fourth row, at least 0.5/255
+    t      = (spread − 1.5·floor) / (2·floor), within 0 to 1
+    w      = Gaussian blur of t²·(3 − 2t), sigma 1.5 pixels
+    out    = S + detail · w · (Y(P) − Y(S)),  the same amount added to R, G and B, then clipped to 0..1
+
+The smoothest tenth of the picture sets what counts as noise; a place
+with several times that spread is texture, and gets its brightness back.
+Colour stays as smoothed everywhere.

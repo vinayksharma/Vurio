@@ -317,17 +317,43 @@ final class ViewerViewModel: ObservableObject {
         images.filter { selection.contains($0.id) }.map(\.filePath)
     }
 
+    /// Where a range starts: the tile last clicked plainly or with ⌘, or
+    /// the photo that was open when ⇧ was first used. ⇧-click and ⇧-arrow
+    /// select from here to where they land, as a list does on a Mac.
+    private var selectionAnchor: String?
+
+    private func anchorIndex(in all: [ViewerImage]) -> Int? {
+        if let anchor = selectionAnchor, let i = all.firstIndex(where: { $0.id == anchor }) { return i }
+        return all.firstIndex { $0.id == selectedID }
+    }
+
+    /// The tiles from `a` to `b`, without the ejected ones (there is
+    /// nothing to do to one until it is restored).
+    private func range(_ a: Int, _ b: Int, in all: [ViewerImage]) -> Set<String> {
+        Set(all[min(a, b)...max(a, b)].filter { !$0.isEjected }.map(\.id))
+    }
+
+    /// A plain click: this photo alone.
+    func selectOnly(_ id: String) {
+        selection = []
+        selectionAnchor = id
+        select(id)
+    }
+
+    /// ⌘-click: this tile in or out of the selection.
     func toggleSelection(_ id: String) {
         if selection.isEmpty, let current = selectedID, current != id { selection.insert(current) }
         if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+        selectionAnchor = id
     }
 
-    /// Select every tile between the current photo and `id` (inclusive).
-    func extendSelection(to id: String) {
+    /// ⇧-click: the tiles from the anchor to `id` are the selection.
+    /// `adding` (⇧⌘-click) keeps what was selected as well.
+    func extendSelection(to id: String, adding: Bool = false) {
         let all = images
-        guard let to = all.firstIndex(where: { $0.id == id }) else { return }
-        let from = all.firstIndex { $0.id == selectedID } ?? to
-        for i in min(from, to)...max(from, to) { selection.insert(all[i].id) }
+        guard let to = all.firstIndex(where: { $0.id == id }), let from = anchorIndex(in: all) else { return }
+        if selectionAnchor == nil { selectionAnchor = all[from].id }
+        selection = (adding ? selection : []).union(range(from, to, in: all))
     }
 
     func selectAll() { selection = Set(images.map(\.id)) }
@@ -335,15 +361,37 @@ final class ViewerViewModel: ObservableObject {
 
     func selectNext() { step(1) }
     func selectPrevious() { step(-1) }
+    /// ⇧-arrow: move to the next photo and select from the anchor to it.
+    /// Going back towards the anchor lets tiles go again.
+    func extendNext() { step(1, extending: true) }
+    func extendPrevious() { step(-1, extending: true) }
+    /// ⇧⌘-arrow: the same, all the way to the first or the last photo.
+    func extendToStart() { step(-1, extending: true, toEnd: true) }
+    func extendToEnd() { step(1, extending: true, toEnd: true) }
 
     /// Arrow keys pass over ejected photos: there is nothing to show for
-    /// one until it is restored.
-    private func step(_ delta: Int) {
+    /// one until it is restored. A plain arrow leaves one photo selected.
+    private func step(_ delta: Int, extending: Bool = false, toEnd: Bool = false) {
         let all = images
         guard !all.isEmpty else { return }
-        var index = (all.firstIndex { $0.id == selectedID } ?? 0) + delta
-        while all.indices.contains(index), all[index].isEjected { index += delta }
+        let from = all.firstIndex { $0.id == selectedID } ?? 0
+        var index = from + delta
+        if toEnd {
+            index = delta > 0 ? all.count - 1 : 0
+            while all.indices.contains(index), all[index].isEjected, index != from { index -= delta }
+        } else {
+            while all.indices.contains(index), all[index].isEjected { index += delta }
+        }
         guard all.indices.contains(index), all[index].id != selectedID else { return }
+        if extending {
+            let anchor = anchorIndex(in: all) ?? from
+            if selectionAnchor == nil { selectionAnchor = all[anchor].id }
+            let picked = range(anchor, index, in: all)
+            selection = picked.count >= 2 ? picked : []
+        } else {
+            selection = []
+            selectionAnchor = all[index].id
+        }
         selectedID = all[index].id
         scrollTarget = ScrollTarget(id: all[index].id, anchor: .center, animated: true)
     }

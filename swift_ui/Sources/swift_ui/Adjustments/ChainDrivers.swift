@@ -234,30 +234,6 @@ extension ChainDocument {
             || allLanes.contains { !$0.driverTargets.isEmpty }
     }
 
-    /// The signals the chain follows, the most used first.
-    var driverSignals: [String] {
-        var counts: [String: Int] = [:]
-        var order: [String] = []
-        func count(_ extras: [String: Any]) {
-            for target in ChainDrivers.targets(in: extras).sorted() {
-                guard let d = ChainDrivers.driver(in: extras, target: target) else { continue }
-                if counts[d.signal] == nil { order.append(d.signal) }
-                counts[d.signal, default: 0] += 1
-            }
-        }
-        func visit(_ n: ChainNode) {
-            count(n.extras)
-            for lane in n.lanes ?? [] {
-                count(lane.extras)
-                for step in lane.steps { visit(step) }
-            }
-        }
-        for n in nodes { visit(n) }
-        return order.enumerated().sorted { a, b in
-            counts[a.element]! != counts[b.element]! ? counts[a.element]! > counts[b.element]! : a.offset < b.offset
-        }.map(\.element)
-    }
-
     /// Bring the drivers in line with values the user moved by hand since
     /// `baseline` (the chain as the server last had it).
     ///
@@ -338,30 +314,5 @@ extension ChainDocument {
     @discardableResult
     mutating func dropDriversMoved(since baseline: ChainDocument) -> Int {
         reconcileDrivers(since: baseline, signals: [:])
-    }
-}
-
-/// LOOK-6: which photos a test strip shows.
-enum TestStripPicker {
-    /// Up to `count` of `readings` spread across the signal's range: for
-    /// each evenly spaced target the nearest photo not yet taken, returned
-    /// in signal order. `keep` (the open photo) is always among them.
-    static func pick(_ readings: [(path: String, value: Double)], count: Int, keep: String? = nil) -> [(path: String, value: Double)] {
-        guard count > 0, !readings.isEmpty else { return [] }
-        var pool = readings
-        var out: [(path: String, value: Double)] = []
-        if let keep, let i = pool.firstIndex(where: { $0.path == keep }) { out.append(pool.remove(at: i)) }
-        let lo = readings.map(\.value).min()!, hi = readings.map(\.value).max()!
-        let n = Swift.min(count, readings.count)
-        var targets = (0..<n).map { n == 1 ? lo : lo + (hi - lo) * Double($0) / Double(n - 1) }
-        // The kept photo fills the slot nearest to its own reading.
-        if let kept = out.first, let i = targets.indices.min(by: { abs(targets[$0] - kept.value) < abs(targets[$1] - kept.value) }) {
-            targets.remove(at: i)
-        }
-        for target in targets where !pool.isEmpty {
-            let nearest = pool.indices.min { abs(pool[$0].value - target) < abs(pool[$1].value - target) }!
-            out.append(pool.remove(at: nearest))
-        }
-        return out.sorted { $0.value < $1.value }
     }
 }

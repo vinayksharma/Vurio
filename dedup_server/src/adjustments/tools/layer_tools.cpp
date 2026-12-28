@@ -491,6 +491,48 @@ namespace MediaDedup::Adjustments
         descriptor_.summary = "lum {luminance:.2f} · col {color:.2f}";
         number("luminance", "Luminance", 0, 1, 0, 0.05);
         number("color", "Colour", 0, 1, 0, 0.05);
+        number("detail", "Keep detail", 0, 1, 0, 0.05);
+    }
+
+    namespace
+    {
+        // Where the picture has texture, 0..1: the spread of brightness
+        // around each pixel, measured on a slightly blurred copy (texture
+        // is wider than a pixel and survives that; noise mostly does not),
+        // against the spread the smoothest parts of the picture have, which
+        // is the noise itself. Under one and a half times that floor a
+        // place is flat (0), from three and a half times it is texture (1).
+        cv::Mat textureOf(const cv::Mat &luma)
+        {
+            cv::Mat soft, mean, mean_sq;
+            cv::GaussianBlur(luma, soft, cv::Size(0, 0), 1.0);
+            cv::boxFilter(soft, mean, CV_32F, cv::Size(7, 7));
+            cv::boxFilter(soft.mul(soft), mean_sq, CV_32F, cv::Size(7, 7));
+            cv::Mat spread;
+            cv::sqrt(cv::max(mean_sq - mean.mul(mean), 0.0f), spread);
+            // The floor: the 10th percentile of the spread, from one pixel
+            // in sixteen.
+            std::vector<float> sample;
+            sample.reserve(static_cast<size_t>(spread.total() / 16 + 1));
+            for (int y = 0; y < spread.rows; y += 4)
+            {
+                const float *row = spread.ptr<float>(y);
+                for (int x = 0; x < spread.cols; x += 4)
+                    sample.push_back(row[x]);
+            }
+            float floor = 0.5f / 255.0f;
+            if (!sample.empty())
+            {
+                const size_t at = sample.size() / 10;
+                std::nth_element(sample.begin(), sample.begin() + static_cast<long>(at), sample.end());
+                floor = std::max(floor, sample[at]);
+            }
+            const float lo = 1.5f * floor, hi = 3.5f * floor;
+            cv::Mat t = cv::min(cv::max((spread - lo) / (hi - lo), 0.0f), 1.0f);
+            cv::Mat weight = t.mul(t).mul(3.0f - 2.0f * t); // smoothstep
+            cv::GaussianBlur(weight, weight, cv::Size(0, 0), 1.5);
+            return weight;
+        }
     }
 
     void DenoiseTool::apply(const ToolState &state, Frame &io, const RenderContext &) const
@@ -502,6 +544,28 @@ namespace MediaDedup::Adjustments
         cv::Mat bgr8 = ChainEngine::toBgr8(io);
         cv::Mat out8;
         cv::fastNlMeansDenoisingColored(bgr8, out8, static_cast<float>(3 + 12 * lum), static_cast<float>(3 + 12 * col), 7, 21);
-        io.pixels = ChainEngine::fromBgr8(out8, Frame::Domain::Encoded).pixels;
+        const double detail = s.number("detail");
+        if (detail <= 0)
+        {
+            io.pixels = ChainEngine::fromBgr8(out8, Frame::Domain::Encoded).pixels;
+            return;
+        }
+        // Keep detail: where the picture has texture (fur, grass, cloth)
+        // the brightness the smoothing took away is put back, so texture
+        // keeps its grain and only flat areas are smoothed. Colour stays
+        // smoothed everywhere: colour noise is what shows, and smoothing
+        // it costs no texture.
+        cv::Mat before, after;
+        bgr8.convertTo(before, CV_32FC3, 1.0 / 255.0);
+        out8.convertTo(after, CV_32FC3, 1.0 / 255.0);
+        const cv::Matx13f luma(0.0722f, 0.7152f, 0.2126f);
+        cv::Mat y_before, y_after;
+        cv::transform(before, y_before, luma);
+        cv::transform(after, y_after, luma);
+        cv::Mat back = (y_before - y_after).mul(textureOf(y_before)) * detail;
+        cv::Mat back3;
+        cv::merge(std::vector<cv::Mat>{back, back, back}, back3);
+        after += back3;
+        io.pixels = cv::min(cv::max(after, 0.0f), 1.0f);
     }
 }
