@@ -2,7 +2,10 @@
 // one known fault each.
 
 #include "adjustments/auto_enhance.hpp"
+#include "adjustments/adjustment_document.hpp"
 #include "adjustments/chain_engine.hpp"
+#include "adjustments/drivers.hpp"
+#include "adjustments/render_plan.hpp"
 #include "adjustments/tool_registry.hpp"
 #include <gtest/gtest.h>
 #include <opencv2/imgproc.hpp>
@@ -479,4 +482,245 @@ TEST(AutoEnhanceCorpus, Report)
         out << '\n';
     }
     SUCCEED();
+}
+
+// ---- AUTO-2: an Auto that looks at the photograph --------------------------
+
+namespace
+{
+    // A landscape: a sky over the top `horizon` of the picture and textured
+    // ground under it, each with its own brightness; the horizon turned by
+    // `tilt` degrees clockwise about the middle. `sky` gets the sky's coverage.
+    // (A tilted camera tilts the ground's pattern with the horizon;
+    // `ground_tilts` false leaves the pattern level under a sloping skyline.)
+    cv::Mat landscape(double sky_light, double ground_light, cv::Mat &sky, double tilt = 0, double lift = 0, double horizon = 0.45,
+                      bool ground_tilts = true)
+    {
+        const int w = 480, h = 360;
+        cv::Mat img(h, w, CV_8UC3);
+        sky = cv::Mat(h, w, CV_32FC1);
+        std::mt19937 rng(11);
+        std::uniform_real_distribution<double> jitter(-0.03, 0.03);
+        const double slope = std::tan(tilt * CV_PI / 180.0);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const double edge = h * horizon + (x - w / 2.0) * slope;
+                const bool above = y < edge;
+                const double turn = ground_tilts ? tilt * CV_PI / 180.0 : 0.0;
+                const int gx = static_cast<int>(std::floor((x * std::cos(turn) + y * std::sin(turn)) / 12.0 + 100));
+                const int gy = static_cast<int>(std::floor((-x * std::sin(turn) + y * std::cos(turn)) / 12.0 + 100));
+                sky.at<float>(y, x) = above ? 1.0f : 0.0f;
+                double v = above ? sky_light + 0.02 * std::sin(x / 40.0)
+                                 : ground_light * (0.12 + 0.88 * ((gx + gy) % 2)) + jitter(rng);
+                v = lift + (1.0 - lift) * std::clamp(v, 0.0, 1.0);
+                auto to8 = [](double c) { return cv::saturate_cast<uchar>(std::clamp(c, 0.0, 1.0) * 255.0); };
+                // A blue sky and a green-brown ground: not a grey picture.
+                img.at<cv::Vec3b>(y, x) = above ? cv::Vec3b{to8(v), to8(v * 0.93), to8(v * 0.86)}
+                                                : cv::Vec3b{to8(v * 0.7), to8(v), to8(v * 0.85)};
+            }
+        return img;
+    }
+
+    const nlohmann::json *laneOf(const nlohmann::json &chain, const std::string &source)
+    {
+        if (const nlohmann::json *split = nodeOf(chain, "split"))
+            for (const auto &lane : (*split)["lanes"])
+                if (lane["mask"]["components"][0].value("source", "") == source)
+                    return &lane;
+        return nullptr;
+    }
+
+    bool compiles(const nlohmann::json &chain, std::string &error)
+    {
+        nlohmann::json doc = {{"format", "vurio-adjustments"}, {"version", 2}, {"chain", chain}};
+        AdjustmentDocument parsed;
+        RenderPlan plan;
+        return AdjustmentDocument::parse(doc.dump(), parsed, error) && parsed.compile(ToolRegistry::instance(), plan, error);
+    }
+}
+
+TEST(AutoPaletteTest, ABrightSkyGetsALaneOfItsOwnAndTheReasonIsSaid)
+{
+    AutoEnhance::Regions regions;
+    const cv::Mat picture = landscape(0.93, 0.35, regions.sky);
+    AutoEnhance::Insight insight;
+    const nlohmann::json chain = AutoEnhance::planFor(picture, -1, regions, {}, &insight);
+    const nlohmann::json *lane = laneOf(chain, "sky");
+    ASSERT_NE(lane, nullptr) << chain.dump();
+    EXPECT_FALSE(lane->value("note", std::string()).empty());
+    ASSERT_FALSE((*lane)["steps"].empty());
+    for (const auto &step : (*lane)["steps"])
+    {
+        const std::string tool = step.value("tool", "");
+        EXPECT_TRUE(tool == "exposure" || tool == "local_tone") << tool;
+        if (tool == "exposure")
+            EXPECT_LT(step["params"]["ev"].get<double>(), 0);
+    }
+    EXPECT_EQ(laneOf(chain, "subject"), nullptr);
+    bool said = false;
+    for (const auto &line : insight.saw)
+        said = said || line.rfind("Sky ", 0) == 0;
+    EXPECT_TRUE(said) << "what Auto saw names the sky";
+    std::string error;
+    EXPECT_TRUE(compiles(chain, error)) << error;
+}
+
+TEST(AutoPaletteTest, AnOrdinarySkyAndAPictureWithoutRegionsGetNoLane)
+{
+    AutoEnhance::Regions regions;
+    const cv::Mat picture = landscape(0.6, 0.45, regions.sky);
+    EXPECT_EQ(nodeOf(AutoEnhance::planFor(picture, -1, regions, {}), "split"), nullptr);
+    cv::Mat unused;
+    EXPECT_EQ(nodeOf(AutoEnhance::planFor(landscape(0.93, 0.35, unused), -1, AutoEnhance::Regions(), {}), "split"), nullptr)
+        << "no detector, no lane";
+}
+
+TEST(AutoPaletteTest, ASubjectDarkerThanItsSurroundingsIsLifted)
+{
+    cv::Mat picture(360, 480, CV_8UC3, cv::Scalar(170, 175, 180));
+    std::mt19937 rng(3);
+    std::uniform_int_distribution<int> jitter(-6, 6);
+    AutoEnhance::Regions regions;
+    regions.subject = cv::Mat::zeros(picture.size(), CV_32FC1);
+    const cv::Rect body(170, 90, 140, 220);
+    for (int y = 0; y < picture.rows; ++y)
+        for (int x = 0; x < picture.cols; ++x)
+        {
+            const bool in = body.contains(cv::Point(x, y));
+            const int v = (in ? 45 + ((x / 10 + y / 10) % 2) * 25 : 170 + ((x / 16 + y / 16) % 2) * 20) + jitter(rng);
+            picture.at<cv::Vec3b>(y, x) = {cv::saturate_cast<uchar>(v), cv::saturate_cast<uchar>(v + 4), cv::saturate_cast<uchar>(v + 8)};
+            if (in)
+                regions.subject.at<float>(y, x) = 1.0f;
+        }
+    const nlohmann::json chain = AutoEnhance::planFor(picture, -1, regions, {});
+    const nlohmann::json *lane = laneOf(chain, "subject");
+    ASSERT_NE(lane, nullptr) << chain.dump();
+    EXPECT_GT((*lane)["steps"][0]["params"]["ev"].get<double>(), 0);
+    // Night: the dark is the picture.
+    EXPECT_EQ(laneOf(AutoEnhance::planFor(picture, -1, regions, {"night"}), "subject"), nullptr);
+}
+
+TEST(AutoPaletteTest, HazeIsCutOutdoorsAndFogKeepsIts)
+{
+    AutoEnhance::Regions regions;
+    const cv::Mat hazy = landscape(0.75, 0.5, regions.sky, 0, 0.3);
+    const nlohmann::json chain = AutoEnhance::planFor(hazy, -1, regions, {});
+    const nlohmann::json *dehaze = nodeOf(chain, "dehaze");
+    ASSERT_NE(dehaze, nullptr) << chain.dump();
+    EXPECT_GT((*dehaze)["params"]["amount"].get<double>(), 0);
+    EXPECT_FALSE(dehaze->value("note", std::string()).empty());
+    EXPECT_EQ(nodeOf(AutoEnhance::planFor(hazy, -1, regions, {"fog"}), "dehaze"), nullptr);
+    EXPECT_EQ(nodeOf(AutoEnhance::planFor(hazy, -1, AutoEnhance::Regions(), {}), "dehaze"), nullptr) << "not known to be outdoors";
+    cv::Mat unused;
+    regions.sky = cv::Mat();
+    const cv::Mat clear = landscape(0.75, 0.5, regions.sky);
+    EXPECT_EQ(nodeOf(AutoEnhance::planFor(clear, -1, regions, {}), "dehaze"), nullptr);
+}
+
+TEST(AutoPaletteTest, ASunsetKeepsItsWarmth)
+{
+    // Greys under warm light, with coloured things among them.
+    cv::Mat warm = scene(0.2, 0.8);
+    cv::rectangle(warm, cv::Rect(20, 20, 50, 30), cv::Scalar(40, 60, 200), cv::FILLED);
+    cv::rectangle(warm, cv::Rect(200, 150, 60, 40), cv::Scalar(60, 170, 70), cv::FILLED);
+    cv::rectangle(warm, cv::Rect(120, 90, 40, 40), cv::Scalar(190, 120, 50), cv::FILLED);
+    cv::multiply(warm, cv::Scalar(0.85, 1.0, 1.15), warm);
+    ASSERT_NE(nodeOf(AutoEnhance::planFor(warm, -1, AutoEnhance::Regions(), {}), "white_balance"), nullptr);
+    EXPECT_EQ(nodeOf(AutoEnhance::planFor(warm, -1, AutoEnhance::Regions(), {"sunset"}), "white_balance"), nullptr);
+}
+
+TEST(AutoPaletteTest, EveryValueFollowsTheOneAutoParameter)
+{
+    AutoEnhance::Regions regions;
+    nlohmann::json chain = AutoEnhance::planFor(landscape(0.93, 0.3, regions.sky, 0, 0.2), 0.7, regions, {});
+    ASSERT_GE(chain.size(), 3u) << chain.dump();
+    const nlohmann::json solved = chain;
+    AutoEnhance::addParameter(chain);
+    for (auto &n : chain)
+        n["group"] = {{"id", "auto-test"}, {"name", "Auto"}};
+    std::string error;
+    ASSERT_TRUE(Drivers::validate(chain, ToolRegistry::instance(), error)) << error;
+    ASSERT_TRUE(Drivers::validateParameters(chain, error)) << error;
+    const nlohmann::json parameters = Drivers::parameters(chain);
+    ASSERT_EQ(parameters.size(), 1u) << parameters.dump();
+    EXPECT_EQ(parameters[0].value("id", ""), "auto");
+    EXPECT_DOUBLE_EQ(parameters[0].value("max", 0.0), 1.5);
+    EXPECT_DOUBLE_EQ(parameters[0].value("value", 0.0), 1.0);
+    ASSERT_TRUE(compiles(chain, error)) << error;
+
+    // At 0 every step is at its tool's default: the photograph as it was.
+    nlohmann::json none = chain;
+    const std::string group = "auto-test";
+    ASSERT_TRUE(Drivers::setParameters(none, {{"auto", 0.0}}, ToolRegistry::instance(), &group, error)) << error;
+    std::function<void(const nlohmann::json &)> identity = [&](const nlohmann::json &node) {
+        if (node.contains("lanes"))
+        {
+            for (const auto &lane : node["lanes"])
+                for (const auto &step : lane["steps"])
+                    identity(step);
+            return;
+        }
+        const AdjustmentTool *tool = ToolRegistry::instance().find(node.value("tool", ""));
+        ASSERT_NE(tool, nullptr);
+        auto state = tool->parse(node["params"], error);
+        ASSERT_TRUE(state) << error;
+        EXPECT_TRUE(tool->isIdentity(*state)) << node.dump();
+    };
+    for (const auto &n : none)
+        identity(n);
+
+    // At 1 it is what Auto solved; at 1.5 further the same way, within limits.
+    nlohmann::json back = none, more = chain;
+    ASSERT_TRUE(Drivers::setParameters(back, {{"auto", 1.0}}, ToolRegistry::instance(), &group, error)) << error;
+    ASSERT_TRUE(Drivers::setParameters(more, {{"auto", 1.5}}, ToolRegistry::instance(), &group, error)) << error;
+    for (size_t i = 0; i < solved.size(); ++i)
+    {
+        if (solved[i].contains("lanes"))
+            continue;
+        for (auto it = solved[i]["params"].begin(); it != solved[i]["params"].end(); ++it)
+        {
+            if (!it.value().is_number() || it.key() == "version")
+                continue;
+            EXPECT_NEAR(back[i]["params"][it.key()].get<double>(), it.value().get<double>(), 1e-9) << solved[i].dump();
+        }
+    }
+    const nlohmann::json *sharpen = nodeOf(solved, "sharpen"), *sharper = nodeOf(more, "sharpen");
+    ASSERT_NE(sharpen, nullptr);
+    ASSERT_NE(sharper, nullptr);
+    EXPECT_NEAR((*sharper)["params"]["amount"].get<double>(), 1.5 * (*sharpen)["params"]["amount"].get<double>(), 1e-6);
+    ASSERT_TRUE(compiles(more, error)) << error;
+}
+
+TEST(AutoPaletteTest, ATiltedHorizonIsMeasuredAndALevelOneIsLeft)
+{
+    cv::Mat sky;
+    double sure = 0;
+    const cv::Mat level = landscape(0.8, 0.4, sky);
+    EXPECT_NEAR(AutoEnhance::tiltOf(level, sky, &sure), 0.0, 0.3);
+    for (double tilt : {2.0, -3.0})
+    {
+        const cv::Mat tilted = landscape(0.8, 0.4, sky, tilt);
+        const double angle = AutoEnhance::tiltOf(tilted, sky, &sure);
+        EXPECT_GE(sure, 0.5) << tilt;
+        // The picture's horizon runs `tilt` clockwise; levelling it turns the other way.
+        EXPECT_NEAR(angle, -tilt, 0.4) << tilt;
+    }
+    // A sloping skyline over level lines (a far shore over the water): not
+    // known which is level, so nothing is proposed.
+    const cv::Mat shore = landscape(0.8, 0.4, sky, 3.0, 0, 0.45, false);
+    AutoEnhance::tiltOf(shore, sky, &sure);
+    EXPECT_LT(sure, 0.5);
+    sky = cv::Mat();
+    landscape(0.8, 0.4, sky);
+    // No sky, no horizon.
+    EXPECT_EQ(AutoEnhance::tiltOf(level, cv::Mat(), &sure), 0.0);
+    EXPECT_EQ(sure, 0.0);
+    // A straighten is proposed with what was seen.
+    AutoEnhance::Regions regions;
+    const cv::Mat tilted = landscape(0.8, 0.4, regions.sky, 2.0);
+    AutoEnhance::Insight insight;
+    AutoEnhance::planFor(tilted, -1, regions, {}, &insight);
+    EXPECT_NEAR(insight.straighten, -2.0, 0.4);
+    EXPECT_FALSE(insight.straighten_note.empty());
 }

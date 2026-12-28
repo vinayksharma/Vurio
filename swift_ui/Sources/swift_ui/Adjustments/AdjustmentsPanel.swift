@@ -832,6 +832,7 @@ private struct ChainRow: View {
         let descriptor = model.descriptor(for: node.tool)
         let tool = model.tool(for: node.id)
         let selected = model.selectedNodeID == node.id
+        VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 6) {
             if depth > 0 {
                 RoundedRectangle(cornerRadius: 1)
@@ -874,6 +875,16 @@ private struct ChainRow: View {
             RowDeleteButton(help: node.isSplit ? "Remove the split and its lanes" : "Remove from the chain") {
                 model.removeNode(node.id)
             }
+        }
+        // AUTO-2: why Auto added the step (the reading that called for it).
+        if let note = node.note {
+            Text(note)
+                .font(.system(size: 9))
+                .foregroundColor(Theme.textSecondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, CGFloat(max(0, depth - 1)) * 10 + (depth > 0 ? 8 : 0) + 37)
+        }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
@@ -977,6 +988,20 @@ private struct GroupInspector: View {
                     .font(.system(size: 11))
                     .foregroundColor(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+                // AUTO-2: the readings Auto took of the photograph.
+                if let saw = saw, !saw.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("What Auto saw")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundColor(Theme.textSecondary)
+                        ForEach(Array(saw.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(size: 10))
+                                .foregroundColor(Theme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
                 HStack(spacing: 8) {
                     Button(expanded ? "Hide steps" : "Show steps") { model.toggleGroupExpanded(group.id) }
                         .vurioButtonStyle()
@@ -993,6 +1018,10 @@ private struct GroupInspector: View {
     }
 
     /// "9 steps: Denoise, Split, White Balance, …"
+    private var saw: [String]? {
+        group.nodeIDs.lazy.compactMap { model.document.node($0)?.saw }.first
+    }
+
     private var steps: String {
         let names = group.nodeIDs.compactMap { id in
             model.document.node(id).map { model.descriptor(for: $0.tool)?.label ?? $0.tool }

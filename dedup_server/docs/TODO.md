@@ -241,6 +241,29 @@ installed again, or a session started by hand.
 ## Open
 
 
+- **AUTO-2 status: built 2026-12-28, with four things left.** *Auto now
+  reads the photograph and its sky, skin and subject, and places a group
+  named Auto at the front of the chain, under any look: white balance,
+  Dehaze (haze read off the ground only), levels, contrast, Shadows &
+  Highlights, one split with lanes for the sky, the skin (only where a face
+  was found) and the subject, saturation, denoise, sharpen. Each step is
+  tried on the working copy, measured again, halved once and then dropped
+  when it did not help. Every step carries its reason ("Sky 6% clipped"),
+  shown under its row; the group's inspector lists "What Auto saw" and has
+  the one Auto slider (0 to 1.5, CAP-1b parameter `auto`). Lens corrections
+  and a straighten go in front as steps of their own, outside the group.
+  Checked: 7 unit tests (`AutoPaletteTest`), 45 photographs on the trial
+  server (copies; 1.5 s at most each), and the group, the reasons and the
+  slider seen in the trial app. Left: (1) the scene kinds (sunset, fog,
+  night, snow) are honoured by the planner and tested, but nothing
+  classifies a photograph yet (`AutoEnhance::configureKinds` is never
+  called; it needs a reader for the stored CLIP image embedding and a
+  public text embedding on `TextSearchEngine`), so a warm lamp or a sunset
+  still gets its cast neutralised by AUTO-1's white balance; (2) the new
+  readings are not scene signals or condition facts; (3) no conformance
+  vectors for Auto; (4) the straighten is deliberately timid (it fired on
+  none of the 45) and a second Auto leaves the first one's lens and
+  straighten steps in place.*
 - **AUTO-2: an Auto that looks at the photograph and picks from a palette
   of tools (owner, 2026-12-28).** Today's Auto (AUTO-1) measures the
   whole picture and adds up to six whole-picture steps (denoise, white

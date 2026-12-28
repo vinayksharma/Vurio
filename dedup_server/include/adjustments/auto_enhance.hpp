@@ -36,6 +36,9 @@
 #include "adjustments/frame.hpp"
 #include <functional>
 #include <nlohmann/json.hpp>
+#include <set>
+#include <utility>
+#include <vector>
 #include <string>
 
 namespace MediaDedup::Adjustments
@@ -67,6 +70,56 @@ namespace MediaDedup::Adjustments
 
         // What the top-level, switched-on steps of `chain` set.
         static Already alreadySetBy(const nlohmann::json &chain);
+
+        // ---- AUTO-2: an Auto that looks at the photograph ----------------
+        //
+        // `planFor` diagnoses the picture, region by region, and answers
+        // each thing it finds with the tool that corrects it: AUTO-1's six
+        // whole-picture steps, and Dehaze, Shadows & Highlights and masked
+        // lanes for the sky, the skin and the subject. Each step is applied
+        // to the working copy and what it was meant to move is measured
+        // again; a step that did not help, or that made something else
+        // worse, is halved once and then dropped. Every node carries a
+        // "note" with the reading that called for it.
+
+        // Coverages (CV_32FC1, 0..1) of the picture's regions, at any size
+        // with the picture's shape; empty = not known (no detector).
+        struct Regions
+        {
+            cv::Mat sky, people, subject;
+        };
+        // What Auto measured, for "What Auto saw", and the straighten it
+        // proposes (degrees clockwise; 0 = none).
+        struct Insight
+        {
+            std::vector<std::pair<std::string, double>> readings;
+            std::vector<std::string> saw; // the readings as lines of text
+            double straighten = 0;
+            std::string straighten_note;
+        };
+        // The scene kinds that hold for the photograph: any of "sunset",
+        // "fog", "night", "snow". They switch steps off or move targets;
+        // they never solve a value.
+        using Kinds = std::set<std::string>;
+        static nlohmann::json planFor(const cv::Mat &picture_bgr8, double noise, const Regions &regions, const Kinds &kinds,
+                                      Insight *insight = nullptr);
+
+        // The one "Auto" parameter (CAP-1b): every value of `nodes` that
+        // is not its tool's default follows it, from the default at 0
+        // through the solved value at 1 to half as far again at 1.5,
+        // within the tool's limits.
+        static constexpr const char *kParameter = "auto";
+        static void addParameter(nlohmann::json &nodes);
+
+        // The horizon's tilt: the angle (degrees clockwise) that levels
+        // it and how sure that is (0..1). Only a long straight edge with
+        // sky above it and none below counts. 0 when there is none.
+        static double tiltOf(const cv::Mat &picture_bgr8, const cv::Mat &sky, double *confidence = nullptr);
+
+        // The scene kinds of a file (from its CLIP embedding); unset or
+        // failing = none.
+        using KindsFor = std::function<Kinds(const std::string &file_path)>;
+        static void configureKinds(KindsFor kinds);
 
         // Decoded base of a file no larger than `max_side`.
         using BaseLoader = std::function<cv::Mat(const std::string &file_path, int max_side, Size &base_full)>;
