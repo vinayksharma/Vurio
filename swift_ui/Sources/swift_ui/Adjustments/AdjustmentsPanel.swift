@@ -17,6 +17,7 @@ struct AdjustmentsPanel: View {
     @State private var namingSnapshot = false
     @State private var renamingSnapshotID: String?
     @FocusState private var snapshotFieldFocused: Bool
+    @State private var deletingSnapshot: ChainSnapshotRef?
     @ObservedObject private var recipes = RecipesModel.shared
     /// The paste buttons follow what the clipboard holds.
     @ObservedObject private var clipboard = ChainClipboard.shared
@@ -408,7 +409,7 @@ struct AdjustmentsPanel: View {
                     renamingSnapshotID = nil
                     namingSnapshot = true
                 }) {
-                    Label("Save", systemImage: "camera.badge.clock")
+                    Label("Save new", systemImage: "camera.badge.clock")
                         .font(.system(size: 10))
                 }
                 .buttonStyle(.plain)
@@ -418,60 +419,79 @@ struct AdjustmentsPanel: View {
             }
             if namingSnapshot {
                 HStack(spacing: 6) {
-                    TextField("Name", text: $snapshotNameDraft, onCommit: {
-                        if let id = renamingSnapshotID {
-                            model.snapshot("rename", name: snapshotNameDraft, id: id)
-                        } else {
-                            model.snapshot("save", name: snapshotNameDraft)
-                        }
-                        namingSnapshot = false
-                    })
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 11))
-                    .focused($snapshotFieldFocused)
-                    .onAppear { snapshotFieldFocused = true }
-                    Button("Cancel") { namingSnapshot = false }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 10))
-                        .foregroundColor(Theme.textSecondary)
+                    TextField("Name", text: $snapshotNameDraft, onCommit: commitSnapshotName)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11))
+                        .focused($snapshotFieldFocused)
+                        .onAppear { snapshotFieldFocused = true }
+                        .onExitCommand { namingSnapshot = false }
+                    snapshotButton("checkmark", tint: Theme.success,
+                                   help: renamingSnapshotID == nil ? "Save this snapshot" : "Keep the new name",
+                                   action: commitSnapshotName)
+                        .disabled(snapshotNameDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                    // Nothing to delete until it is saved. Esc leaves the box.
+                    snapshotButton("xmark", tint: Theme.error, help: "", action: {})
+                        .disabled(true)
                 }
                 .padding(.vertical, 2)
             }
-            if model.snapshots.isEmpty && !namingSnapshot {
-                Text("None yet. A snapshot outlives the undo limit.")
-                    .font(.caption2)
-                    .foregroundColor(Theme.textSecondary)
-            }
             ForEach(model.snapshots.reversed()) { snap in
-                Button(action: { model.snapshot("restore", id: snap.id); historyShown = false }) {
-                    HStack {
-                        Image(systemName: "camera.on.rectangle")
-                            .font(.system(size: 9))
-                            .foregroundColor(Theme.textSecondary)
-                        Text(snap.name)
-                            .font(.system(size: 11))
-                            .foregroundColor(Theme.textPrimary)
-                            .lineLimit(1)
-                        Spacer()
-                        Text("\(snap.nodeCount) · \(Self.shortTime(snap.at))")
-                            .font(.custom("Menlo", size: 9))
-                            .foregroundColor(Theme.textSecondary)
+                HStack(spacing: 6) {
+                    Image(systemName: "camera.on.rectangle")
+                        .font(.system(size: 9))
+                        .foregroundColor(Theme.textSecondary)
+                    Text(snap.name)
+                        .font(.system(size: 11))
+                        .foregroundColor(Theme.textPrimary)
+                        .lineLimit(1)
+                    Spacer()
+                    Text("\(snap.nodeCount) · \(Self.shortTime(snap.at))")
+                        .font(.custom("Menlo", size: 9))
+                        .foregroundColor(Theme.textSecondary)
+                    snapshotButton("checkmark", tint: Theme.success,
+                                   help: "Apply this snapshot (a new history step)") {
+                        model.snapshot("restore", id: snap.id)
+                        historyShown = false
                     }
-                    .padding(.vertical, 3)
-                    .contentShape(Rectangle())
+                    snapshotButton("xmark", tint: Theme.error, help: "Delete this snapshot") {
+                        deletingSnapshot = ChainSnapshotRef(id: snap.id, name: snap.name)
+                    }
                 }
-                .buttonStyle(.plain)
-                .help("Restore this snapshot (a new history step)")
+                .padding(.vertical, 3)
                 .contextMenu {
                     Button("Rename…") {
                         snapshotNameDraft = snap.name
                         renamingSnapshotID = snap.id
                         namingSnapshot = true
                     }
-                    Button("Delete") { model.snapshot("delete", id: snap.id) }
                 }
             }
         }
+        .alert("Delete the snapshot \u{201C}\(deletingSnapshot?.name ?? "")\u{201D}?",
+               isPresented: Binding(get: { deletingSnapshot != nil }, set: { if !$0 { deletingSnapshot = nil } })) {
+            Button("Delete", role: .destructive) {
+                if let snap = deletingSnapshot { model.snapshot("delete", id: snap.id) }
+                deletingSnapshot = nil
+            }
+            Button("Cancel", role: .cancel) { deletingSnapshot = nil }
+        } message: {
+            Text("The photo's current look and its history are not changed.")
+        }
+    }
+
+    private func commitSnapshotName() {
+        let name = snapshotNameDraft.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        if let id = renamingSnapshotID {
+            model.snapshot("rename", name: name, id: id)
+        } else {
+            model.snapshot("save", name: name)
+        }
+        namingSnapshot = false
+    }
+
+    private func snapshotButton(_ symbol: String, tint: Color, help: String, action: @escaping () -> Void) -> some View {
+        SnapshotGlyphButton(symbol: symbol, tint: tint, help: help, action: action)
     }
 
     private static func shortTime(_ iso: String) -> String {
@@ -1925,5 +1945,35 @@ struct LaneThumbnailView: View {
                 .padding(8)
             }
             .help("What this lane covers")
+    }
+}
+
+/// A snapshot waiting for its delete to be confirmed.
+struct ChainSnapshotRef: Equatable {
+    let id: String
+    let name: String
+}
+
+/// The small check and cross beside a snapshot.
+private struct SnapshotGlyphButton: View {
+    let symbol: String
+    let tint: Color
+    let help: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 9, weight: .bold))
+                .foregroundColor(!isEnabled ? Theme.textSecondary.opacity(0.4) : hovered ? tint : Theme.textSecondary)
+                .frame(width: 18, height: 18)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Theme.textSecondary.opacity(hovered && isEnabled ? 0.18 : 0.08)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(help)
     }
 }
