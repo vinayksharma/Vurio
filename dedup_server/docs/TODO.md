@@ -264,9 +264,17 @@ installed again, or a session started by hand.
   is fixed (`minOverEllipse`, same pixels): the render is now 4.4 s:
   RAW develop 2.2 s, dehaze 0.85 s, sky lane 0.75 s (its mask 0.5 s),
   colour mixer 0.5 s, the rest 0.2 s.
-  What is left, largest first: (1) the develop runs again for every
-  full size render; keeping the developed picture between renders of
-  one photograph would halve what remains. (2) Every slider release
+  Those numbers are an export's. *Corrected 2026-12-27:* the viewer's
+  own full size render does not develop again: the developed original
+  is already kept in the full size store (a JPEG at quality 95) and
+  every look of the photograph is rendered on it; reading it back costs
+  0.11 s and encoding the result 0.06 s. Measured through the viewer's
+  path, a small change to this chain is at full size 3.6 to 4.2 s after
+  the dehaze fix, nearly all of it the chain. Only an export develops
+  the RAW each time (2.2 s), once per exported file, on purpose: it
+  renders from the sensor data, not from the stored JPEG.
+  What is left, largest first: (1) the chain itself at full size:
+  dehaze 0.85 s, the sky lane 0.75 s, colour mixer 0.5 s. (2) Every slider release
   starts a full size render and a new thumbnail; a short wait before
   starting, so that a run of small changes renders once, would save
   most of them. (3) The sidecar carries the whole undo history (59
