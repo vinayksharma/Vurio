@@ -237,6 +237,22 @@ installed again, or a session started by hand.
 
 ## Open
 
+- **FACE-FIX-1 — choosing a face for one person changes another person's
+  face.** *Added 2026-12-27 (reported by the owner). A bug; needs
+  investigation before a fix.* On the People tab, choosing the face that
+  stands for a person sometimes changes the face shown for a different
+  person. It does not happen every time, and the conditions are not
+  known yet.
+  To find out first: whether the wrong change is stored by the server
+  or is only how the app draws the tab (does it survive a relaunch);
+  whether the two people share something (a photo both appear in, a
+  merge in their history, neighbouring places in the list); and whether
+  the choice is sent by cluster id, by face id or by position in the
+  list.
+  Done when the cause is found and written here, the change is fixed,
+  and a test chooses a face for one person and checks that every other
+  person's face is unchanged.
+
 - **TIP-1 — the app shows what a control does.** *Added 2026-12-27
   (from API-FIX-1).* The server now sends a sentence for every tool and
   every parameter (`ToolDescriptor.description`,
