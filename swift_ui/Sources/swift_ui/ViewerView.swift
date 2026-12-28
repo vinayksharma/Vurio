@@ -60,12 +60,10 @@ struct ViewerView: View {
     /// from an open hand to a grab for the duration.
     @State private var isPanning = false
     @State private var mainAreaSize: CGSize = .zero
-    /// Hover on the control bar's eject/restore disk (brightens like the
-    /// BINNED card disks it is modelled on).
-    @State private var isEjectHovered = false
-    @State private var isRestoreFoldedHovered = false
-    @State private var isFoldHovered = false
-    @State private var isUnfoldHovered = false
+    /// The strip tile under the pointer, which shows its eject button, and
+    /// whether the pointer is on that button.
+    @State private var hoveredStripID: String?
+    @State private var ejectHoveredStripID: String?
     /// Drives the strip skeleton's breathing while the first day fetch is in
     /// flight. One flag for the whole row; each tile offsets its own phase.
     @State private var skeletonPulse = false
@@ -735,29 +733,6 @@ struct ViewerView: View {
                          what: adjustments.isBatch ? "the \(adjustments.batchPaths.count) selected photos" : "this photo",
                          prepare: { await adjustments.flushPendingCommit() })
                 .disabled(!hasImage || isPlaceholderImage || !adjustments.isAvailable)
-
-            if let selected = model.selectedImage {
-                controlDivider
-                ejectRestoreDisk(isEjected: selected.isEjected)
-                    .padding(.horizontal, 4)
-            }
-
-            // EJECT-FOLD-1: the folded ejected photos of this photo's day.
-            if let folded = model.foldedOfSelectedDay {
-                restoreFoldedButton(day: folded.day, count: folded.count)
-                    .padding(.trailing, 4)
-                // EJECT-FOLD-2: put them back in the strip instead.
-                if model.canUnfoldSelectedDay {
-                    unfoldButton(day: folded.day, count: folded.count)
-                        .padding(.trailing, 4)
-                }
-            }
-
-            // EJECT-FOLD-2: the day's ejected photos still in the strip.
-            if let unfolded = model.unfoldedOfSelectedDay {
-                foldButton(day: unfolded.day, count: unfolded.count)
-                    .padding(.trailing, 4)
-            }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
@@ -811,8 +786,7 @@ struct ViewerView: View {
             .padding(.horizontal, 4)
     }
 
-    /// Eject or restore the photo on screen (the disk, Delete, forward
-    /// Delete). Edits still on their way are saved first, since an eject
+    /// Eject or restore the photo on screen (Delete, forward Delete). Edits still on their way are saved first, since an eject
     /// moves the file. When an eject leaves nothing that is not ejected in
     /// the strip, the viewer closes.
     private func ejectOrRestoreSelected() {
@@ -825,143 +799,6 @@ struct ViewerView: View {
             await adjustments.flushPendingCommit()
             if model.ejectSelected() == false { onClose() }
         }
-    }
-
-    /// EJECT-FOLD-1: restores every folded ejected photo of the day the
-    /// photo in view belongs to. The count is how many come back.
-    private func restoreFoldedButton(day: String, count: Int) -> some View {
-        let busy = model.isRestoringFolded
-        return Button(action: { model.restoreFoldedOfSelectedDay() }) {
-            HStack(spacing: 5) {
-                if busy {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    CustomRestoreShape()
-                        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                        .frame(width: 12, height: 12)
-                }
-                Text("\(count)")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            }
-            .foregroundColor(Theme.textPrimary)
-            .padding(.horizontal, 9)
-            .frame(height: 24)
-            .background(
-                Capsule()
-                    .fill(isRestoreFoldedHovered && !busy ? Theme.success : Theme.success.opacity(0.8))
-                    .shadow(color: .black.opacity(0.6), radius: 4, x: 0, y: 3)
-            )
-            .overlay(Capsule().stroke(Color.black.opacity(0.6), lineWidth: 0.5))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(busy)
-        .opacity(busy ? 0.5 : 1.0)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.1)) { isRestoreFoldedHovered = hovering }
-        }
-        .help(count == 1 ? "Restore the 1 ejected photo of \(day)" : "Restore all \(count) ejected photos of \(day)")
-    }
-
-    /// EJECT-FOLD-2: folds the ejected photos of the day in view that are
-    /// still in the strip into the day's tile. The count is how many leave.
-    private func foldButton(day: String, count: Int) -> some View {
-        let busy = model.isFolding
-        return Button(action: { model.setFoldOfSelectedDay(true) }) {
-            HStack(spacing: 5) {
-                if busy {
-                    ProgressView().controlSize(.mini)
-                } else {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left")
-                        .font(.system(size: 10, weight: .semibold))
-                }
-                Text("\(count)")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-            }
-            .foregroundColor(Theme.textPrimary)
-            .padding(.horizontal, 9)
-            .frame(height: 24)
-            .background(
-                Capsule()
-                    .fill(isFoldHovered && !busy ? Theme.error : Theme.error.opacity(0.8))
-                    .shadow(color: .black.opacity(0.6), radius: 4, x: 0, y: 3)
-            )
-            .overlay(Capsule().stroke(Color.black.opacity(0.6), lineWidth: 0.5))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .disabled(busy || model.isRestoringFolded)
-        .opacity(busy ? 0.5 : 1.0)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.1)) { isFoldHovered = hovering }
-        }
-        .help(count == 1 ? "Fold the 1 ejected photo of \(day) out of the strip" : "Fold the \(count) ejected photos of \(day) out of the strip")
-        .accessibilityLabel("Fold ejected photos")
-    }
-
-    /// EJECT-FOLD-2: puts the folded ejected photos of the day in view back
-    /// in the strip, each with its own restore.
-    private func unfoldButton(day: String, count: Int) -> some View {
-        let busy = model.isFolding
-        return Button(action: { model.setFoldOfSelectedDay(false) }) {
-            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundColor(Theme.textPrimary)
-                .frame(width: 24, height: 24)
-                .background(
-                    Circle()
-                        .fill(isUnfoldHovered && !busy ? Theme.error : Theme.error.opacity(0.8))
-                        .shadow(color: .black.opacity(0.6), radius: 4, x: 0, y: 3)
-                )
-                .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 0.5))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(busy || model.isRestoringFolded)
-        .opacity(busy ? 0.5 : 1.0)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.1)) { isUnfoldHovered = hovering }
-        }
-        .help(count == 1 ? "Show the ejected photo of \(day) in the strip again" : "Show the \(count) ejected photos of \(day) in the strip again")
-        .accessibilityLabel("Unfold ejected photos")
-    }
-
-    /// Eject (red) / restore (green) disk: the BINNED card's member-tile
-    /// control at the same 24pt size, so one glyph means one thing app-wide.
-    private func ejectRestoreDisk(isEjected: Bool) -> some View {
-        let busy = model.selectedID.map { model.restoringIDs.contains($0) } ?? false
-        let tint = isEjected ? Theme.success : Theme.error
-        return Button(action: { ejectOrRestoreSelected() }) {
-            Group {
-                if isEjected {
-                    CustomRestoreShape()
-                        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                } else {
-                    CustomEjectShape()
-                        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                }
-            }
-            .frame(width: 12, height: 12)
-            .frame(width: 24, height: 24)
-            .foregroundColor(Theme.textPrimary)
-            .background(
-                Circle()
-                    .fill(isEjectHovered && !busy ? tint : tint.opacity(0.8))
-                    .shadow(color: .black.opacity(0.6), radius: 4, x: 0, y: 3)
-            )
-            .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 0.5))
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(busy)
-        .opacity(busy ? 0.5 : 1.0)
-        .scaleEffect(isEjectHovered && !busy ? 1.1 : 1.0)
-        .onHover { hovering in
-            withAnimation(.easeInOut(duration: 0.1)) {
-                isEjectHovered = hovering
-            }
-        }
-        .help(isEjected ? "Restore image (Delete/Backspace)" : "Eject image (Delete/Backspace)")
     }
 
     // MARK: - Thumbnail strip
@@ -1032,6 +869,8 @@ struct ViewerView: View {
                             dayStamp(day)
                         case .image(let image):
                             stripTile(image)
+                        case .tail(let day):
+                            dayTail(day)
                         }
                     }
 
@@ -1113,6 +952,39 @@ struct ViewerView: View {
             .fixedSize()
             .rotationEffect(.degrees(-90))
             .frame(width: 24, height: 90)
+    }
+
+    /// The end of a day's stretch: the tile for the day's folded ejected
+    /// photos (a click restores them all, its corner unfolds them) and the
+    /// control that folds the ejected photos still in the strip. The same
+    /// two as at the tail of a VU day reel.
+    @ViewBuilder
+    private func dayTail(_ day: String) -> some View {
+        let tail = model.ejectTail(of: day)
+        let busyHere = model.foldBusyDay == day
+        if tail.folded > 0 {
+            FoldedEjectedTile(count: tail.folded, size: stripTileHeight,
+                              isRestoring: model.isRestoringFolded && busyHere,
+                              isDisabled: model.isFolding || model.isRestoringFolded,
+                              onRestore: { model.restoreFolded(day: day) },
+                              onUnfold: model.canChangeFold ? { model.setFold(day: day, folded: false) } : nil)
+        }
+        if tail.unfolded > 0 {
+            EjectFoldControl(count: tail.unfolded, height: stripTileHeight,
+                             isFolding: model.isFolding && busyHere,
+                             isDisabled: model.isFolding || model.isRestoringFolded,
+                             onFold: { model.setFold(day: day, folded: true) })
+        }
+    }
+
+    /// A strip tile's own eject button. Edits still on their way are saved
+    /// first, since an eject moves the file; the viewer closes when nothing
+    /// that is not ejected is left.
+    private func ejectFromStrip(_ id: String) {
+        Task {
+            await adjustments.flushPendingCommit()
+            if model.eject(id) == false { onClose() }
+        }
     }
 
     private func stripTile(_ image: ViewerImage) -> some View {
@@ -1197,6 +1069,37 @@ struct ViewerView: View {
                 model.clearSelection()
                 model.select(image.id)
             }
+        }
+        // Under the pointer a photo offers its eject, as a VU tile does.
+        .overlay(alignment: .topTrailing) {
+            if !image.isEjected, hoveredStripID == image.id || ejectHoveredStripID == image.id {
+                let onButton = ejectHoveredStripID == image.id
+                Button(action: { ejectFromStrip(image.id) }) {
+                    CustomEjectShape()
+                        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                        .frame(width: 10, height: 10)
+                        .frame(width: 20, height: 20)
+                        .foregroundColor(Theme.textPrimary)
+                        .background(
+                            Circle()
+                                .fill(onButton ? Theme.error : Theme.error.opacity(0.8))
+                                .shadow(color: .black.opacity(0.6), radius: 4, x: 0, y: 3)
+                        )
+                        .overlay(Circle().stroke(Color.black.opacity(0.6), lineWidth: 0.5))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .offset(x: 8, y: -8)
+                .onHover { hovering in
+                    if hovering { ejectHoveredStripID = image.id }
+                    else if ejectHoveredStripID == image.id { ejectHoveredStripID = nil }
+                }
+                .help("Eject this photo")
+            }
+        }
+        .onHover { hovering in
+            if hovering { hoveredStripID = image.id }
+            else if hoveredStripID == image.id { hoveredStripID = nil }
         }
     }
 

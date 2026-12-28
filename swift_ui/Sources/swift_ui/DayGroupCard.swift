@@ -52,9 +52,6 @@ struct DayGroupCard: View {
     @State private var isCardHovered = false
     @State private var hoveredStackID: String? = nil
     @State private var isStackEjectHovered = false
-    @State private var isFoldedTileHovered = false
-    @State private var isUnfoldHovered = false
-    @State private var isFoldControlHovered = false
 
     /// EJECT-FOLD-1: photos ejected long enough ago are not shown on their
     /// own; the day's tail tile stands for all of them.
@@ -171,13 +168,20 @@ struct DayGroupCard: View {
                         // EJECT-FOLD-1: one tile for every photo of this day
                         // ejected long enough ago, at the tail of the reel.
                         if day.foldedEjected > 0, onRestoreFolded != nil {
-                            foldedEjectedTile
+                            FoldedEjectedTile(count: Int(day.foldedEjected), size: tileHeight,
+                                              isRestoring: isRestoringFolded,
+                                              isDisabled: isFolding || isEjecting,
+                                              onRestore: { onRestoreFolded?() },
+                                              onUnfold: (onSetFold != nil && !showSearchBadges) ? { onSetFold?(false) } : nil)
                         }
 
                         // EJECT-FOLD-2: after the tile, a slim control that
                         // folds the ejected photos still shown on their own.
                         if day.unfoldedEjected > 0, onSetFold != nil, !showSearchBadges {
-                            foldControl
+                            EjectFoldControl(count: Int(day.unfoldedEjected), height: tileHeight,
+                                             isFolding: isFolding,
+                                             isDisabled: isRestoringFolded || isEjecting,
+                                             onFold: { onSetFold?(true) })
                         }
                     }
                     .padding(.top, 22)
@@ -209,112 +213,6 @@ struct DayGroupCard: View {
         .stripResizeGrips(panel: .vu, rowIndex: rowIndex)
         .onHover { isCardHovered = $0 }
         .padding(.bottom, 4)
-    }
-
-    /// EJECT-FOLD-1: the eject glyph and how many photos a click brings
-    /// back. Red at rest, the restore green under the pointer.
-    private var foldedEjectedTile: some View {
-        let count = Int(day.foldedEjected)
-        // The pointer on the unfold button is not a promise to restore.
-        let promisesRestore = isFoldedTileHovered && !isUnfoldHovered
-        let tint = promisesRestore ? Theme.success : Theme.error
-        return Button(action: { onRestoreFolded?() }) {
-            VStack(spacing: 6) {
-                if isRestoringFolded {
-                    ProgressView().controlSize(.small)
-                } else if promisesRestore {
-                    CustomRestoreShape()
-                        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                        .frame(width: 18, height: 18)
-                } else {
-                    CustomEjectShape()
-                        .stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                        .frame(width: 18, height: 18)
-                }
-                Text("\(count)")
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
-            }
-            .foregroundColor(tint)
-            .frame(width: tileHeight, height: tileHeight)
-            .background(RoundedRectangle(cornerRadius: 8).fill(tint.opacity(0.08)))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(tint.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .disabled(isRestoringFolded || isFolding || isEjecting)
-        .help(count == 1 ? "1 ejected photo of this day. Click to restore it."
-                         : "\(count) ejected photos of this day. Click to restore them all.")
-        // EJECT-FOLD-2: under the pointer the tile's corner offers to put
-        // the photos back in the reel instead.
-        .overlay(alignment: .topTrailing) {
-            if isFoldedTileHovered, onSetFold != nil, !showSearchBadges, !isRestoringFolded {
-                unfoldButton(count: count)
-                    .padding(4)
-            }
-        }
-        .onHover { hovering in
-            isFoldedTileHovered = hovering
-            if !hovering { isUnfoldHovered = false }
-        }
-    }
-
-    /// EJECT-FOLD-2: the small button in the folded tile's corner. Puts the
-    /// day's folded photos back in the reel, dimmed, each with its own
-    /// restore button.
-    private func unfoldButton(count: Int) -> some View {
-        Button(action: { onSetFold?(false) }) {
-            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                .font(.system(size: 9, weight: .bold))
-                .foregroundColor(isUnfoldHovered ? Theme.textPrimary : Theme.error)
-                .frame(width: 18, height: 18)
-                .background(Circle().fill(isUnfoldHovered ? Theme.error : Theme.surface))
-                .overlay(Circle().stroke(Theme.error.opacity(0.7), lineWidth: 1))
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isFolding || isEjecting)
-        .onHover { isUnfoldHovered = $0 }
-        .help(count == 1 ? "Show the ejected photo in the reel again"
-                         : "Show the \(count) ejected photos in the reel again")
-        .accessibilityLabel("Unfold ejected photos")
-    }
-
-    /// EJECT-FOLD-2: a tile's height and about a third of its width, a fold
-    /// glyph and how many ejected photos of this day a click folds away.
-    private var foldControl: some View {
-        let count = Int(day.unfoldedEjected)
-        let tint = isFoldControlHovered ? Theme.error : Theme.error.opacity(0.75)
-        return Button(action: { onSetFold?(true) }) {
-            VStack(spacing: 6) {
-                if isFolding {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                Text("\(count)")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            .foregroundColor(tint)
-            .frame(width: max(24, (tileHeight / 3).rounded()), height: tileHeight)
-            .background(RoundedRectangle(cornerRadius: 8).fill(tint.opacity(isFoldControlHovered ? 0.16 : 0.06)))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(tint.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .disabled(isFolding || isRestoringFolded || isEjecting)
-        .onHover { isFoldControlHovered = $0 }
-        .help(count == 1 ? "Fold the 1 ejected photo of this day into one tile"
-                         : "Fold the \(count) ejected photos of this day into one tile")
-        .accessibilityLabel("Fold ejected photos")
     }
 
     /// Reuses the binned view's member tile (hover eject/restore, ejected and

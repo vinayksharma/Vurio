@@ -90,10 +90,14 @@ struct ViewerImage: Identifiable, Equatable {
 enum ViewerItem: Identifiable, Equatable {
     case stamp(day: String)
     case image(ViewerImage)
+    /// The end of a day's stretch of the strip: where the day's folded
+    /// ejected photos and the control that folds the others are drawn.
+    case tail(day: String)
 
     var id: String {
         switch self {
         case .stamp(let day): return "stamp-\(day)"
+        case .tail(let day): return "tail-\(day)"
         case .image(let image): return image.id
         }
     }
@@ -347,8 +351,17 @@ final class ViewerViewModel: ObservableObject {
     /// ejected is left in the strip, so the caller can leave the viewer.
     @discardableResult
     func ejectSelected() -> Bool {
-        guard let selected = selectedImage, !selected.isEjected else { return true }
-        let id = selected.id, path = selected.filePath
+        guard let id = selectedID else { return true }
+        return eject(id)
+    }
+
+    /// Eject any photo of the strip, the one in view or another (its
+    /// tile's own button). The photo in view hands over as described above.
+    @discardableResult
+    func eject(_ id: String) -> Bool {
+        guard let image = images.first(where: { $0.id == id }), !image.isEjected else { return true }
+        let path = image.filePath
+        selection.remove(id)
         pendingEjects.insert(id)
         applyEjectionState(id, isEjected: true)
         let someLeft = moveOffEjected(id)
@@ -410,51 +423,41 @@ final class ViewerViewModel: ObservableObject {
         }
     }
 
-    /// EJECT-FOLD-1: the day the selected photo is shown on and how many
-    /// folded ejected photos that day holds. nil outside the timeline or
-    /// when the day has none.
-    var foldedOfSelectedDay: (day: String, count: Int)? {
-        guard !isGroupMode, let id = selectedID,
-              let day = days.first(where: { $0.files.contains { $0.id == id } }),
-              day.foldedEjected > 0 else { return nil }
-        return (day.day, Int(day.foldedEjected))
+    /// EJECT-FOLD-1/2: what the tail of a day's stretch of the strip
+    /// shows: how many of the day's ejected photos are folded into the
+    /// tile, and how many are still in the strip and a fold would put
+    /// away. The second is counted here, not taken from the server: a
+    /// photo ejected a moment ago in this strip counts before the server's
+    /// rows are fetched again; it is 0 where a fold is not offered.
+    func ejectTail(of dayKey: String) -> (folded: Int, unfolded: Int) {
+        guard !isGroupMode, let day = days.first(where: { $0.day == dayKey }) else { return (0, 0) }
+        let unfolded = canChangeFold ? day.files.filter { $0.isEjected && !$0.ejectedFolded }.count : 0
+        return (Int(day.foldedEjected), unfolded)
     }
+
+    /// Folding and unfolding are offered in the timeline, outside a search
+    /// and a person filter.
+    var canChangeFold: Bool { !isGroupMode && searchQuery.isEmpty && filterClusterId == 0 }
 
     @Published private(set) var isRestoringFolded = false
-
-    /// EJECT-FOLD-2: the day of the photo in view and how many of its
-    /// ejected photos are shown on their own, which a fold would put away.
-    /// Counted here, not taken from the server's count: the viewer holds
-    /// whole days, and a photo ejected a moment ago in this strip counts
-    /// before the server's rows are fetched again. nil outside the
-    /// timeline, during a search, or when the day has none.
-    var unfoldedOfSelectedDay: (day: String, count: Int)? {
-        guard !isGroupMode, searchQuery.isEmpty, filterClusterId == 0, let id = selectedID,
-              let day = days.first(where: { $0.files.contains { $0.id == id } }) else { return nil }
-        let count = day.files.filter { $0.isEjected && !$0.ejectedFolded }.count
-        return count > 0 ? (day.day, count) : nil
-    }
-
-    /// True when the day's folded photos may be unfolded from here: the
-    /// same days on which `foldedOfSelectedDay` offers the restore, outside
-    /// a search.
-    var canUnfoldSelectedDay: Bool {
-        foldedOfSelectedDay != nil && searchQuery.isEmpty && filterClusterId == 0
-    }
+    /// The day a fold, unfold or restore-all is running for.
+    @Published private(set) var foldBusyDay: String?
 
     @Published private(set) var isFolding = false
 
-    /// Fold the ejected photos of the selected photo's day into its tile
-    /// (they leave the strip), or put the folded ones back in the strip.
+    /// Fold the ejected photos of a day into its tile (they leave the
+    /// strip), or put the folded ones back in the strip.
     /// Runs after any eject still on its way, so that one is folded too.
     /// If the fold hides the photo in view, the nearest photo still shown
     /// is selected.
-    func setFoldOfSelectedDay(_ folded: Bool) {
-        guard !isFolding, !isRestoringFolded,
-              let dayKey = (folded ? unfoldedOfSelectedDay?.day : foldedOfSelectedDay?.day) else { return }
+    func setFold(day dayKey: String, folded: Bool) {
+        let tail = ejectTail(of: dayKey)
+        guard !isFolding, !isRestoringFolded, canChangeFold,
+              (folded ? tail.unfolded : tail.folded) > 0 else { return }
         isFolding = true
+        foldBusyDay = dayKey
         enqueue { [self] in
-            defer { isFolding = false }
+            defer { isFolding = false; foldBusyDay = nil }
             do {
                 guard let client = VurioGrpcClient.shared.duplicates else { return }
                 let response = try await client.setDayEjectFold(.with { $0.day = dayKey; $0.folded = folded })
@@ -516,13 +519,16 @@ final class ViewerViewModel: ObservableObject {
         }
     }
 
-    /// Restore every folded ejected photo of the selected photo's day. They
-    /// come back into the strip at their places; the selection stays.
-    func restoreFoldedOfSelectedDay() {
-        guard let target = foldedOfSelectedDay, !isRestoringFolded else { return }
+    /// Restore every folded ejected photo of a day. They come back into
+    /// the strip at their places; the selection stays.
+    func restoreFolded(day dayKey: String) {
+        let count = ejectTail(of: dayKey).folded
+        guard count > 0, !isRestoringFolded, !isFolding else { return }
+        let target = (day: dayKey, count: count)
         isRestoringFolded = true
+        foldBusyDay = dayKey
         enqueue { [self] in
-            defer { isRestoringFolded = false }
+            defer { isRestoringFolded = false; foldBusyDay = nil }
             do {
                 guard let client = VurioGrpcClient.shared.duplicates else { return }
                 let response = try await client.restoreDayEjected(.with { $0.day = target.day })
@@ -618,14 +624,16 @@ final class ViewerViewModel: ObservableObject {
     private func rebuildItems() {
         var out: [ViewerItem] = []
         for day in days {
-            // EJECT-FOLD-1: a folded ejected photo is not in the strip; a
-            // day with nothing else to show has no stamp either.
+            // EJECT-FOLD-1: a folded ejected photo is not in the strip; the
+            // day's tail holds the tile that stands for them. A day with
+            // only folded photos keeps its stamp and that tile.
             let shown = day.files.filter { !$0.ejectedFolded }
-            guard !shown.isEmpty else { continue }
+            guard !shown.isEmpty || day.foldedEjected > 0 else { continue }
             out.append(.stamp(day: day.day))
             for file in shown {
                 out.append(.image(ViewerImage(file)))
             }
+            out.append(.tail(day: day.day))
         }
         items = out
     }
