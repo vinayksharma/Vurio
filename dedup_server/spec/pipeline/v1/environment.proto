@@ -51,6 +51,12 @@ message Scene {
   // more. Above about 0.7 the picture is sharp, under 0.5 soft. Absent for
   // a picture with no edges to measure (a black frame).
   optional double sharpness = 8;
+  // True for a black-and-white picture: a grey one, or one toned (sepia,
+  // selenium, a split tone), where the only colour is a tint that follows
+  // the tones. False for a colour picture, however muted. It is measured
+  // from the pixels, so it is true for a colour file somebody converted
+  // and false for a colour scan of a black-and-white print with a stain.
+  optional bool monochrome = 9;
 }
 
 // What is in the picture.

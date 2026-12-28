@@ -1513,7 +1513,7 @@ The state of one detected mask source.
 
 | # | Field | Type | Meaning |
 |---|---|---|---|
-| 1 | `id` | `string` | The source: "subject", "sky", "people", "faces" or "prompt". |
+| 1 | `id` | `string` | The source: "subject", "sky", "people", "skin", "faces" or "prompt". |
 | 2 | `backend` | `string` | What computes it: "vision", "onnx" or "database". |
 | 3 | `model_path` | `string` | Where its model file is expected; "" when it needs none. |
 | 4 | `available` | `bool` | It can be used on this machine. |

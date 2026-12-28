@@ -690,6 +690,8 @@ TEST(ApiSpecTest, WhatTheServerWritesConformsToTheSchemas)
     // parameter's declaration in the drivers that follow it.
     files.push_back(std::string(VURIO_SPEC_DIR) + "/pipeline/v1/examples/parametric_print.vurio-pipeline.json");
     files.push_back(std::string(VURIO_SPEC_DIR) + "/pipeline/v1/examples/landscape_punch.vurio-pipeline.json");
+    files.push_back(std::string(VURIO_SPEC_DIR) + "/pipeline/v1/examples/window_light.vurio-pipeline.json");
+    files.push_back(std::string(VURIO_SPEC_DIR) + "/pipeline/v1/examples/teal_amber_lut.vurio-pipeline.json");
     ASSERT_GE(files.size(), 6u);
     for (const auto &path : files)
     {

@@ -1201,14 +1201,53 @@ installed again, or a session started by hand.
   differed with each file's ISO). It caught one mistake of mine in the
   new guide (what a missing value reads as), since corrected.*
 
+  *Third round, 2026-12-27 (branch `spec-gaps`).* **Built:** a `skin`
+  mask (the people detection, kept where the picture is skin coloured,
+  brightness divided out; no new model) and `scene.monochrome` (true for
+  a grey or toned picture: colour left after each tone band's mean tint
+  is taken away, under 0.85 in Lab; measured on twenty trial photographs
+  in grey, sepia, split-toned and quarter-saturation versions). On trial
+  copies: a lit face and neck taken with the shirt, hair, glasses and
+  sky left; a face in deep shade taken unevenly; a kangaroo and a
+  black-and-white portrait untouched; the portrait read as monochrome
+  and five colour pictures not.
+  **Tried by three agents holding only `spec/`:** hand-drawn masks
+  ("Window light portrait": a gradient, an oval, a brush stroke, a range
+  of tones, one area subtracted from another), a look-up table the agent
+  made and carried in the file with a knob on its strength ("Teal and
+  amber"), and two recipes in one file, one running the other, with
+  `skin` and `scene.monochrome` ("Family album"). All three imported and
+  rendered as asked on trial copies; the black-and-white portrait
+  skipped the warmth and the grain, the photograph with nobody in it
+  skipped the skin branch.
+  **A fault it found:** the first file was refused. A branch that forks
+  from the merge before it (one masked change after another) was read as
+  a node used twice, although it is what two splits in a row are written
+  as: a recipe with two splits in a row could be exported and not
+  imported again. Fixed in the reader, with a test.
+  **Spec changes from their reports:** the wiring rule says what forking
+  from a merge means; a section on carrying a look-up table (the step's
+  description said "a hash", the file says "a name"); what a recipe call
+  can and cannot take, and that order in a file does not matter; `skin`
+  among the masks; the rendering document maps splits and lanes to forks
+  and merges and no longer points outside the folder; two of the agents'
+  files are published examples.
+
   *Still open for an agent:*
   - ***Reaching a running Vurio.** The server has one client, the app;
     a second is answered BUSY, and the build check wants the app's own
     version and commit. An agent can write a file for the user to
     import, or drive a server of its own. Working beside the app is not
     designed: see "Needs the owner".*
-  - *No skin mask; nothing says a photograph is black and white; a value
-    follows one signal or one knob, not both.*
+  - *A value follows one signal or one knob, not both.*
+  - *A knob cannot be passed to a recipe that is called: `values` are
+    fixed numbers. An agent asked for it put the called recipe in a
+    branch and its knob on the merge's strength, which is the same only
+    while the called recipe's knob does nothing else.*
+  - *`skin` finds nothing in a black-and-white photograph, and is patchy
+    on skin so underexposed it has gone grey.*
+  - *A brush stroke's keys (`r`, `p`, `e`) are in prose only: the schema
+    cannot catch a misspelt one.*
   - *Search is one free-text query: no structured camera or date
     filter, no score, no camera in a result. An agent asked to "find the
     photo of the cake" has to open thumbnails.*
@@ -1217,8 +1256,6 @@ installed again, or a session started by hand.
     pixel (the guide tells authors to leave half a percent).*
   - *The app does not show the new descriptions (tooltips on the
     sliders would be the place).*
-  - *Not asked of an agent yet: masks drawn by hand (linear, radial,
-    brush), a LUT step, a recipe that calls another.*
 
   *Faults fixed the same day (each with a test):*
   - *`StartDatabaseIntegrityCheck` removed the records of every file it

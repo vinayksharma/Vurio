@@ -317,7 +317,7 @@ namespace MediaDedup::Adjustments
                 cv::Mat base_mask;
                 MaskService::Status status = MaskService::Status::Unavailable;
                 if (!ctx.file_path.empty())
-                    status = MaskService::instance().coverage(ctx.file_path, id(), detectorParams(s), ctx.inline_detection, base_mask);
+                    status = MaskService::instance().coverage(ctx.file_path, serviceId(), detectorParams(s), ctx.inline_detection, base_mask);
                 if (status == MaskService::Status::Pending)
                     ctx.pending = true;
                 if (status != MaskService::Status::Ready || base_mask.empty())
@@ -363,6 +363,10 @@ namespace MediaDedup::Adjustments
             }
 
         protected:
+            // The detector whose coverage this source shapes: its own,
+            // unless it is built on another's (skin, on people).
+            virtual std::string serviceId() const { return id(); }
+
             // The params the detector itself depends on (the cache key).
             virtual nlohmann::json detectorParams(const ParamState &) const { return nlohmann::json::object(); }
 
@@ -452,6 +456,76 @@ namespace MediaDedup::Adjustments
             }
         };
 
+        // Skin: the people the detector found, kept where the picture is
+        // skin coloured. The colour test is on the encoded picture entering
+        // the split: with Y the BT.601 luma, u = 0.713·(R − Y)/Y and
+        // v = 0.564·(B − Y)/Y are the colour with the brightness divided
+        // out, so pale and dark skin, lit or in shade, sit in one cluster
+        // about u 0.20, v −0.14. With d the distance from that centre in
+        // half-widths (0.10 in u, 0.09 in v, each scaled by
+        // 0.5 + tolerance), the colour coverage is 1 up to d = 0.7 and 0
+        // from d = 1.3; it fades out below a luma of 0.08, where colour is
+        // noise. It is then smoothed (a Gaussian of 0.4 % of the shorter
+        // side) so pores and specular points do not speckle.
+        class SkinMask final : public DetectedMask
+        {
+        public:
+            SkinMask()
+            {
+                descriptor_.id = "skin";
+                descriptor_.label = "Skin";
+                descriptor_.category = ToolCategory::Mask;
+                descriptor_.icon = "hand.raised";
+                descriptor_.summary = "skin";
+                schema_.number("tolerance", "Colour tolerance", 0, 1, 0.5, 0.01);
+                refineParam();
+                shapeParams();
+            }
+
+            void coverage(const ToolState &state, const Frame &fork, cv::Mat &out, const MaskContext &ctx) const override
+            {
+                DetectedMask::coverage(state, fork, out, ctx);
+                if (cv::countNonZero(out > 0.0f) == 0)
+                    return;
+                cv::Mat colour;
+                skinColour(encodedPixels(fork), as(state).number("tolerance", 0.5), colour);
+                cv::multiply(out, colour, out);
+            }
+
+            static void skinColour(const cv::Mat &bgr, double tolerance, cv::Mat &out)
+            {
+                const double k = 0.5 + std::min(1.0, std::max(0.0, tolerance));
+                const double half_u = 0.10 * k, half_v = 0.09 * k;
+                out = cv::Mat(bgr.rows, bgr.cols, CV_32FC1);
+                for (int y = 0; y < bgr.rows; ++y)
+                {
+                    const cv::Vec3f *px = bgr.ptr<cv::Vec3f>(y);
+                    float *row = out.ptr<float>(y);
+                    for (int x = 0; x < bgr.cols; ++x)
+                    {
+                        const double b = px[x][0], g = px[x][1], r = px[x][2];
+                        const double luma = 0.299 * r + 0.587 * g + 0.114 * b;
+                        const double y_safe = std::max(luma, 0.02);
+                        const double u = 0.713 * (r - luma) / y_safe, v = 0.564 * (b - luma) / y_safe;
+                        const double du = (u - 0.20) / half_u, dv = (v + 0.14) / half_v;
+                        const double d = std::sqrt(du * du + dv * dv);
+                        row[x] = static_cast<float>((1.0 - MaskMath::smoothstep(0.7, 1.3, d)) *
+                                                    MaskMath::smoothstep(0.03, 0.08, luma));
+                    }
+                }
+                const double sigma = 0.004 * std::min(bgr.rows, bgr.cols);
+                if (sigma >= 0.5)
+                    cv::GaussianBlur(out, out, cv::Size(0, 0), sigma);
+            }
+
+        protected:
+            std::string serviceId() const override { return "people"; }
+            nlohmann::json detectorParams(const ParamState &s) const override
+            {
+                return withRefine(nlohmann::json::object(), s);
+            }
+        };
+
         class FacesMask final : public DetectedMask
         {
         public:
@@ -524,6 +598,7 @@ namespace MediaDedup::Adjustments
         owned_.push_back(std::make_unique<SubjectMask>());
         owned_.push_back(std::make_unique<SkyMask>());
         owned_.push_back(std::make_unique<PeopleMask>());
+        owned_.push_back(std::make_unique<SkinMask>());
         owned_.push_back(std::make_unique<FacesMask>());
         owned_.push_back(std::make_unique<PromptMask>());
         for (const auto &m : owned_)

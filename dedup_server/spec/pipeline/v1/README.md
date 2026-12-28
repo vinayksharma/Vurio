@@ -60,8 +60,10 @@ recipe that Vurio accepts and that does what was asked.
   for: the `maximum` of `version` in the tool's schema. A parameter left
   out takes its default. A parameter the tool does not have is refused,
   so a misspelt name cannot pass silently.
-- Any tool that is not a geometry tool also takes `strength` (0 to 1: how
-  much of the step shows), and a layer tool takes `blend`.
+- A tool step other than a geometry tool or a `recipe` step also takes
+  `strength` (0 to 1: how much of the step shows). A tool whose schema
+  entry lists `blend` (the layer tools: it makes a picture that is laid
+  over the one coming in) takes a blend mode as well.
 - `enabled: false` keeps a step in the recipe, switched off.
 
 ## Wiring
@@ -105,11 +107,21 @@ Here `warm` forks: its picture goes on to `sky` as the base, and through
    edge. One edge reaches `out`. Every node leads to `out`. No cycles.
 2. A step's picture goes on to one step, or forks into branches that are
    merged back. No node is used in two places.
-3. A merge's branch forks from the step its base comes from (through any
-   merges of the same fork before it). A branch cannot read the picture
-   after another step, or from another branch. Several branches may fork
-   from one step; their merges follow one another, each taking the one
-   before as its base.
+3. A merge's branch forks either from the step its base comes from
+   (through any merges of the same fork before it), or from the merge
+   directly before it. The two mean different things:
+   - Several branches forking from one step all read that step's picture;
+     their merges follow one another, each taking the one before as its
+     base. With blend `normal`, a later one covers an earlier one where
+     their masks overlap.
+   - A branch forking from a merge reads the picture that merge made, so
+     its change is added on top of the earlier one. This is the usual way
+     to make one masked change after another: `in` to `a` to merge `m1`
+     (layer), `in` to `m1`; then `m1` to `b` to merge `m2` (layer), `m1`
+     to `m2`.
+
+   A branch cannot read the picture from anywhere else: not from a step
+   further back, and not from inside another branch.
 4. A branch may fork straight from `in`.
 5. No geometry tool (`rotate`, `crop`, `perspective`, `lens`) in a branch.
    A branch may fork inside a branch, at most 3 deep; an inner branch
@@ -127,7 +139,11 @@ in order by each component's `op` (`add`, `subtract`, `intersect`), then
 optionally `invert` and `feather`. The sources are in the schema under
 `$defs/mask`, each described: drawn shapes (`linear`, `radial`, `brush`),
 ranges (`luminance`, `color_range`), and detectors that find something in
-the picture (`sky`, `subject`, `people`, `faces`, `prompt`).
+the picture (`sky`, `subject`, `people`, `skin`, `faces`, `prompt`).
+A shape's positions and sizes are fractions of the picture, origin top
+left; each parameter's description says of which side. To use one area
+in two branches, write the same component in both: a mask cannot be
+named and referred to.
 
 A detector that is missing or finds nothing gives no coverage: the
 branch changes nothing. Inverted, that mask covers the whole picture, so
@@ -222,21 +238,64 @@ A step `{"tool": "recipe", "params": {"version": 1, "name": "...",
 with its knobs at the given values. See
 `examples/choose_and_call.vurio-pipeline.json`.
 
+- The name is looked up when the recipe is applied to a photograph, not
+  when the file is imported. The recipes of one file may come in any
+  order, and a file may call a recipe it does not carry; applying it
+  fails if the name is not in the library then.
+- The called recipe's own conditions are answered for the photograph.
+- The step may stand in a branch. It takes `enabled` and `when`, and no
+  `strength`, `blend` or `drivers`.
+- `values` are fixed numbers: a knob of the calling recipe cannot be
+  passed down. To put the whole called recipe on a knob, run it in a
+  branch and let the merge's `strength` follow the knob.
+
+## A look-up table travels in the file
+
+A `lut` step applies a 3D colour table. In a pipeline file the table
+itself is carried beside `pipelines`, under `luts`:
+
+```json
+{
+  "format": "vurio-pipeline", "version": 1,
+  "luts": {"my_look": {"name": "My look", "cube": "LUT_3D_SIZE 17\n0 0 0\n..."}},
+  "pipelines": [{"name": "...", "nodes": [
+    {"id": "look", "tool": "lut", "params": {"version": 1, "lut": "my_look"}, "strength": 0.7}], "edges": []}]
+}
+```
+
+- The key (`my_look`) is any name you choose; a step's `params.lut` is
+  that key. The server stores the table under an id of its own (a hash
+  of the table) and rewrites the step to it, so never compute an id.
+- `cube` is the text of a 3D `.cube` file: `LUT_3D_SIZE N` (2 to 65),
+  optional `TITLE`, `DOMAIN_MIN` and `DOMAIN_MAX` lines, then N x N x N
+  lines of three numbers, red changing fastest. 17 is enough for a
+  smooth look; 33 for one with sharp turns in colour.
+- The table is read with, and gives, encoded (sRGB) values 0 to 1. The
+  values that go in are clipped to its domain; what it gives is not.
+- A step that names a key the file does not carry is refused.
+- `requires` needs only `tool.lut@1`; a carried table has no entry.
+
 ## Examples
 
 | File | Shows |
 |---|---|
 | `examples/landscape_punch.vurio-pipeline.json` | Four steps, one branch through a sky mask with a condition, one knob that drives all of it |
+| `examples/window_light.vurio-pipeline.json` | Five masked changes one after another: a gradient, an oval, a painted stroke, a range of tones, and one area subtracted from another |
+| `examples/teal_amber_lut.vurio-pipeline.json` | A look-up table carried in the file, a knob on its strength, a step skipped on a black-and-white photograph |
 | `examples/adaptive_develop.vurio-pipeline.json` | Values that follow scene signals, conditions |
 | `examples/parametric_print.vurio-pipeline.json` | Five knobs, a condition that reads a knob |
 | `examples/choose_and_call.vurio-pipeline.json` | Choose-one branches, a recipe that runs another |
 
 ## What this format cannot do yet
 
-- There is no mask for skin; `people` (whole bodies) and `faces` are the
-  nearest.
+- A knob cannot be passed to a recipe that is called (see above).
+- A shape's size cannot be given as a fraction of the width alone:
+  `radial` radii are fractions of the shorter side.
+- `luminance` takes a range of tones as values, not as a share of the
+  picture's pixels.
+- `skin` finds nothing in a black-and-white photograph; use `people` or
+  `faces` there (`scene.monochrome` tells which).
+
 - `scene.brightness` has no fixed line for "dark"; below about 0.35 is a
   reasonable one. It is the same measure as the signal `scene_brightness`.
-- No value says "this photograph is black and white"; `scene.colourfulness`
-  near 0 is the nearest.
 - A value follows one signal or one knob, not a formula of several.

@@ -47,6 +47,10 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kShadows = "shadows";
         static constexpr const char *kContrast = "contrast";
         static constexpr const char *kColourfulness = "colourfulness";
+        // 1 for a black-and-white picture, plain or toned, else 0
+        // (scene.monochrome, a bool to a condition).
+        static constexpr const char *kMonochrome = "monochrome";
+        static constexpr double kMonochromeResidual = 0.85;
 
         // What the camera recorded; any of it may be missing.
         struct Exposure
@@ -85,6 +89,15 @@ namespace MediaDedup::Adjustments
         //   colourfulness: Hasler and Süsstrunk's measure on the 8-bit
         //     values, with rg = R − G and yb = (R + G)/2 − B:
         //     (√(σrg² + σyb²) + 0.3·√(μrg² + μyb²)) / 100.
+        //   monochrome: the picture has no colour beyond a tint that
+        //     follows its tones. On the measured picture after a 5 x 5 box
+        //     blur (JPEG colour noise), in CIE Lab (D65): the pixels are
+        //     put in 64 equal bands of L, and each pixel's a and b are
+        //     compared with the mean a and b of its band. The picture is
+        //     monochrome when √(mean (Δa² + Δb²)) is under 0.85. A grey
+        //     scan leaves 0, a sepia or split-toned JPEG under 0.6, a
+        //     colour photograph at a quarter of its saturation 1.1 or more
+        //     (measured on twenty photographs).
         static SceneSignals measure(const cv::Mat &bgr8, const Exposure &exposure);
 
         nlohmann::json toJson() const;

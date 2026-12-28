@@ -311,6 +311,8 @@ namespace MediaDedup::Adjustments::Conditions
             scene["contrast"] = signals.value(SceneSignals::kContrast);
         if (signals.has(SceneSignals::kColourfulness))
             scene["colourfulness"] = signals.value(SceneSignals::kColourfulness);
+        if (signals.has(SceneSignals::kMonochrome))
+            scene["monochrome"] = signals.value(SceneSignals::kMonochrome) != 0.0;
         // CAP-1a: the lookup may carry what is in the picture beside the
         // file's own facts; it is a variable of its own to a condition.
         nlohmann::json content = nlohmann::json::object();
