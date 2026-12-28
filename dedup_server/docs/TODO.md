@@ -254,6 +254,35 @@ installed again, or a session started by hand.
   export; show the embedded JPEG at once while the develop runs.
   Done when the numbers before and after are written here and a slider
   move on a RAW feels the same as on a JPEG of the same size.
+  *Measured 2026-12-27* on a 26 megapixel Fuji RAF (6246x4170) with a
+  nine step chain (auto recipe, dehaze, brightness, white balance,
+  colour mixer, a sky lane holding a linear gradient lane with shadows
+  and highlights and exposure), on a copy in a trial catalogue:
+  the interactive preview is quick (107 ms at 1280, 1.2 s cold at 2560,
+  6 to 170 ms when only the last step changes); the full size render
+  after every slider release took 18.2 s, of which dehaze 12.8 s. Dehaze
+  is fixed (`minOverEllipse`, same pixels): the render is now 4.4 s:
+  RAW develop 2.2 s, dehaze 0.85 s, sky lane 0.75 s (its mask 0.5 s),
+  colour mixer 0.5 s, the rest 0.2 s.
+  What is left, largest first: (1) the develop runs again for every
+  full size render; keeping the developed picture between renders of
+  one photograph would halve what remains. (2) Every slider release
+  starts a full size render and a new thumbnail; a short wait before
+  starting, so that a run of small changes renders once, would save
+  most of them. (3) The sidecar carries the whole undo history (59
+  steps, 285 KB for this photograph) and is rewritten whole on every
+  commit, onto the photograph's own drive: slow on a network share.
+  (4) Colour mixer and the mask's resize are single threaded.
+
+- **MASK-FIX-1 — a detected mask is the same before and after it is
+  read back.** *Found 2026-12-27 while measuring PIPE-OPT-RAW-1.* A
+  detected mask (sky, people) is used as computed, in floating point,
+  until the server restarts, and from then on as read back from its 8
+  bit PNG. The two full size renders of one unchanged edit differed in
+  0.04% of pixels by up to 6 levels of 255. To fix: use the stored form
+  from the start (round the mask through the same 8 bits when it is
+  computed), or store it losslessly. Done when a render before a
+  restart and one after are the same bytes, with a test.
 
 - **STATE-1 — the app comes back where it was left.** *Added 2026-12-27
   (asked for by the owner). Not designed yet.* Vurio remembers the last
