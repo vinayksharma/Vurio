@@ -600,6 +600,13 @@ namespace MediaDedup::Adjustments
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
         if (ok && !mask.empty())
         {
+            // MASK-FIX-1: the mask is used in the form it is stored in, 8
+            // bits, from the first render on. Kept as computed it gave one
+            // picture until a restart and a slightly different one after,
+            // when it came back from its PNG.
+            cv::Mat stored;
+            mask.convertTo(stored, CV_8U, 255.0);
+            stored.convertTo(mask, CV_32F, 1.0 / 255.0);
             storeToDisk(job.key, mask);
             logger().information("Mask %s computed for %s in %Ld ms", job.source, job.file_path, static_cast<long long>(ms));
         }

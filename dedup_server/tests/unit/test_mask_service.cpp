@@ -231,6 +231,39 @@ TEST_F(ServiceFixture, PreviewIsPendingThenReadyAndThumbnailsComputeInline)
     EXPECT_EQ(calls.load(), 3);
 }
 
+TEST_F(ServiceFixture, AMaskIsTheSameBeforeAndAfterItIsReadBack)
+{
+    configure();
+    // A soft mask whose values do not sit on 8-bit steps.
+    MaskService::instance().setDetectorForTest(
+        [](const std::string &, const json &, const cv::Mat &base_bgr8, cv::Mat &out, std::string &) {
+            out = cv::Mat(base_bgr8.rows, base_bgr8.cols, CV_32FC1);
+            for (int y = 0; y < out.rows; ++y)
+                for (int x = 0; x < out.cols; ++x)
+                    out.at<float>(y, x) = static_cast<float>(x) / static_cast<float>(out.cols) * 0.9973f + 0.0011f;
+            return true;
+        });
+    cv::Mat fresh;
+    ASSERT_EQ(MaskService::instance().coverage("/p/a.jpg", "sky", json::object(), true, fresh), MaskService::Status::Ready);
+    fresh = fresh.clone();
+
+    // A restart: the memory is gone and no detector answers.
+    MaskService::Config c;
+    c.enabled = true;
+    c.size = 400;
+    c.cache_dir = dir.string();
+    MaskService::instance().configure(c, [](const std::string &path, int, Size &full) {
+        full = {400, 200};
+        return path.empty() ? cv::Mat() : base();
+    }, nullptr, nullptr);
+    MaskService::instance().setDetectorForTest(
+        [](const std::string &, const json &, const cv::Mat &, cv::Mat &, std::string &) { return false; });
+    cv::Mat back;
+    ASSERT_EQ(MaskService::instance().coverage("/p/a.jpg", "sky", json::object(), true, back), MaskService::Status::Ready);
+    ASSERT_EQ(back.size(), fresh.size());
+    EXPECT_EQ(cv::norm(fresh, back, cv::NORM_INF), 0.0) << "the mask a render used before the restart is the one it uses after";
+}
+
 TEST_F(ServiceFixture, AFailedDetectionIsNotRetriedUntilTheCacheClears)
 {
     configure();
