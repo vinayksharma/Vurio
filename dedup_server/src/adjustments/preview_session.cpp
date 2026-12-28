@@ -110,7 +110,23 @@ namespace MediaDedup::Adjustments
         return "@" + std::to_string(base_scaled.width()) + "x" + std::to_string(base_scaled.height());
     }
 
-    void PreviewSession::put(const std::string &key, const Frame &frame, bool share)
+    void PreviewSession::sweep()
+    {
+        for (auto it = cache_.begin(); it != cache_.end();)
+        {
+            const Cached &c = it->second;
+            if (c.used != 0 && c.scope == scope_ && c.used + 2 <= now_)
+            {
+                cache_bytes_ -= c.frame.bytes();
+                lru_.erase(c.lru);
+                it = cache_.erase(it);
+            }
+            else
+                ++it;
+        }
+    }
+
+    void PreviewSession::put(const std::string &key, const Frame &frame, bool share, bool passing, const std::string &hash)
     {
         size_t bytes = frame.bytes();
         if (bytes == 0 || bytes > cache_limit_)
@@ -124,13 +140,29 @@ namespace MediaDedup::Adjustments
         }
         while (cache_bytes_ + bytes > cache_limit_ && !lru_.empty())
         {
-            auto victim = cache_.find(lru_.back());
+            // Step 5: the least recently used picture of a chain that is
+            // not the one being rendered (the values a slider has left
+            // behind); failing that, the least recently used of all. Plain
+            // LRU threw out the rest size's pictures in front of a dragged
+            // node, which the frame after the drag resumes from, to keep
+            // the ones behind it, which nothing reads again.
+            auto pick = std::prev(lru_.end());
+            for (auto r = lru_.rbegin(); r != lru_.rend(); ++r)
+            {
+                auto c = cache_.find(*r);
+                if (c != cache_.end() && !c->second.hash.empty() && !live_.count(c->second.hash))
+                {
+                    pick = std::prev(r.base());
+                    break;
+                }
+            }
+            auto victim = cache_.find(*pick);
             if (victim != cache_.end())
             {
                 cache_bytes_ -= victim->second.frame.bytes();
                 cache_.erase(victim);
             }
-            lru_.pop_back();
+            lru_.erase(pick);
         }
         lru_.push_front(key);
         Cached c;
@@ -138,6 +170,12 @@ namespace MediaDedup::Adjustments
         c.frame.base_to_canvas = frame.base_to_canvas;
         c.frame.domain = frame.domain;
         c.lru = lru_.begin();
+        if (passing)
+        {
+            c.scope = scope_;
+            c.used = now_;
+        }
+        c.hash = hash;
         cache_bytes_ += bytes;
         cache_.emplace(key, std::move(c));
     }
@@ -148,6 +186,8 @@ namespace MediaDedup::Adjustments
         if (it == cache_.end())
             return nullptr;
         lru_.splice(lru_.begin(), lru_, it->second.lru);
+        if (it->second.used != 0 && it->second.scope == scope_)
+            it->second.used = now_;
         return &it->second.frame;
     }
 
@@ -196,6 +236,13 @@ namespace MediaDedup::Adjustments
         // View modes change every node's output: their own cache lines.
         const std::string wk = workingKey(scaled) + (options.any() ? "|solo=" + options.solo_lane_id + "|ov=" + options.overlay_lane_id + "|fo=" + options.focus_lane_id : "");
 
+        // Step 5: this view's render count, for the passing pictures.
+        scope_ = wk;
+        now_ = ++renders_[wk];
+        live_.clear();
+        for (const auto &n : plan.nodes())
+            live_.insert(n.prefix_hash);
+
         // Longest cached prefix.
         const auto &nodes = plan.nodes();
         size_t start = 0;
@@ -240,6 +287,8 @@ namespace MediaDedup::Adjustments
         struct SessionLaneCache final : LaneCache
         {
             PreviewSession &session;
+            // Step 5: set while a node from the changed one onward runs.
+            bool passing = false;
             explicit SessionLaneCache(PreviewSession &s) : session(s) {}
             // A lane's rendered steps are a whole picture each, and a
             // split has several: they are kept as half floats (half the
@@ -264,7 +313,12 @@ namespace MediaDedup::Adjustments
                     pixels.convertTo(f.pixels, CV_16F);
                 else
                     f.pixels = pixels;
-                session.put(key, f, /*share=*/true);
+                // A split is keyed by the picture that enters it, so under
+                // the changed node everything it keeps (its lanes' steps
+                // and their coverage) is made again by the next change.
+                // What is read again (a lane untouched by a change inside
+                // the split) stays as long as it is read.
+                session.put(key, f, /*share=*/true, passing);
             }
         } lane_cache(*this);
         opts.lane_cache = &lane_cache;
@@ -281,23 +335,42 @@ namespace MediaDedup::Adjustments
                 size_t d = 0;
                 while (d < hashes.size() && d < last_hashes_.size() && hashes[d] == last_hashes_[d])
                     ++d;
+                // The first chain a session sees is not a change to one:
+                // all of it is kept, for the change that comes next.
+                if (last_hashes_.empty())
+                    d = static_cast<size_t>(-1);
                 changing_node_ = d;
                 last_hashes_ = std::move(hashes);
             }
             opts.fuse_break_before = changing_node_;
         }
+        // Step 5: what the node being changed and the ones after it make
+        // is made again by the next change, so of those only the finished
+        // picture is kept (it costs no copy, and the same plan asked for
+        // again reads it), marked as passing. Everything in front of the
+        // changed node is kept as before: the next change resumes there.
+        // Before, every tick of a drag stored each of them, and a run of
+        // ticks pushed the rest-size pictures out of the cache, so the
+        // frame after a drag started from the first node.
+        lane_cache.passing = start >= changing_node_;
         double store_ms = 0;
         plan.render(frame, start, [&](size_t index, const Frame &after)
                     {
+                        const bool last = index + 1 == nodes.size();
+                        const bool passing = index >= changing_node_;
+                        lane_cache.passing = index + 1 >= changing_node_;
                         if (!opts.pending_lanes->empty())
                             return;
+                        if (passing && !last)
+                            return;
                         const auto t = std::chrono::steady_clock::now();
-                        // PIPE-OPT-1, step 5: the last node's picture is not
-                        // written to again (fitting makes a new one, packing
-                        // only reads), so the cache keeps it without a copy.
-                        put(nodes[index].prefix_hash + wk, after, /*share=*/index + 1 == nodes.size());
+                        // The last node's picture is not written to again
+                        // (fitting makes a new one, packing only reads), so
+                        // the cache keeps it without a copy.
+                        put(nodes[index].prefix_hash + wk, after, /*share=*/last, passing, nodes[index].prefix_hash);
                         store_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
                     }, opts);
+        sweep();
         out.pending_lanes = *opts.pending_lanes;
         timings->add("store", store_ms);
 

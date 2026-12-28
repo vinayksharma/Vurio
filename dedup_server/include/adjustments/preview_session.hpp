@@ -20,6 +20,7 @@
 #include <deque>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace MediaDedup::Adjustments
@@ -113,11 +114,26 @@ namespace MediaDedup::Adjustments
         {
             Frame frame;
             std::list<std::string>::iterator lru;
+            // PIPE-OPT-1, step 5: a picture from the node being changed
+            // onward is passing: the next change makes another. It is
+            // dropped once two renders of its view have gone by without
+            // reading it. `scope` is the view (size and mode) it belongs
+            // to, `used` that view's render count when it was last stored
+            // or read; 0 = kept until the byte limit says otherwise.
+            std::string scope;
+            uint64_t used = 0;
+            // A node's picture: the node's prefix hash. When room is
+            // needed, a picture of a chain that is no longer the one being
+            // rendered goes before any picture of the one that is.
+            std::string hash;
         };
         std::string workingKey(const Frame &base_scaled) const;
         // `share`: keep the caller's pixels instead of a copy; the caller
         // must not change them afterwards.
-        void put(const std::string &key, const Frame &frame, bool share = false);
+        void put(const std::string &key, const Frame &frame, bool share = false, bool passing = false,
+                 const std::string &hash = std::string());
+        // Drops the passing pictures of the current view that went unread.
+        void sweep();
         const Frame *get(const std::string &key);
 
         std::string file_path_;
@@ -133,6 +149,11 @@ namespace MediaDedup::Adjustments
         // changed, which a fused run stops in front of.
         std::vector<std::string> last_hashes_;
         size_t changing_node_ = static_cast<size_t>(-1);
+        // Step 5: the view being rendered and how many renders each view has had.
+        std::string scope_;
+        std::unordered_set<std::string> live_; // the prefix hashes of the plan being rendered
+        std::unordered_map<std::string, uint64_t> renders_;
+        uint64_t now_ = 0;
         mutable std::mutex mutex_;
         std::chrono::steady_clock::time_point last_used_ = std::chrono::steady_clock::now();
     };

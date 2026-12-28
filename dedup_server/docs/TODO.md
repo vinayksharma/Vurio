@@ -469,8 +469,10 @@ installed again, or a session started by hand.
   "Only if" sliders have no description from the server and show none.*
 
 - **PIPE-OPT-1 — a faster processing pipeline.** *Planned 2026-12-26;
-  work is on the branch `processing-pipe-optimization`. Steps 1 and 2
-  are built (2026-12-26, not yet run in the app); 3 to 7 are open.*
+  merged to main. Steps 1 to 6 are built; what each leaves open is said
+  under it. Step 7 (GPU) waits for the owner. Open after 2026-12-28:
+  rendering only the visible region when zoomed in (step 6), which needs
+  its own design.*
 
   **Measured (M4 Pro, preview long side 2560, four photos from the
   exports folder, median of nine slider ticks).** Before: a six-step
@@ -597,7 +599,28 @@ installed again, or a session started by hand.
      floats for node outputs. Converting costs more than copying (store
      0.8 ms became 1.9 ms, resume 0.8 ms became 1.6 ms), so they would
      only buy memory, which is not what limits a tick. Not done: saving
-     every few steps.* Each saved step is a full float picture (about
+     every few steps.*
+     *Built 2026-12-28: the cache keeps what the next change will read.
+     Found on a 26 MP RAW with a nine-step chain: the frame after every
+     drag started from the first node (`resume@0/9`), because each tick
+     of the drag stored the pictures of the dragged node and every node
+     after it, which nothing reads again, and plain LRU threw out the
+     rest size's pictures in front of the dragged node to make room. Now
+     (1) from the node being changed onward only the finished picture is
+     kept (no copy), marked as passing, and a passing picture is dropped
+     once two renders of its view have gone by without reading it, so
+     before/after and the same plan again still read it; a split under
+     the changed node keeps its lanes the same way; (2) when room is
+     needed, a picture of an earlier state of the chain goes before any
+     picture of the current one; (3) a session's first chain counts as
+     nothing changing. Measured on the trial server, same photo and
+     chain, 30 ticks of the white balance at 1280 then the rest frame at
+     2560: 312 ms from the first node before, 221 ms resuming at node 5
+     after (node 6 on the next release); a tick's store stage went from
+     0.7 ms to 0. Dragging a tool in a nested lane: 14 ms a tick. Test
+     `PreviewSessionTest.TheFrameAfterADragResumesInFrontOfTheChangedNode`.
+     Left: the rest frame still runs everything from the dragged node
+     on at 2560 (here the colour mixer and the split, about 200 ms).* Each saved step is a full float picture (about
      50 MB at preview size), copied in and out. Half-float storage, or
      saving every few steps, cuts memory traffic.
   6. **Render only what is seen.** *Built 2026-12-27 (#105); in the
@@ -607,7 +630,24 @@ installed again, or a session started by hand.
      it steps down when round trips average over 40 ms and up when under
      14 ms, after four frames at a size (`PreviewSizer`). At rest it
      asks for 2560 as before. Not done: rendering only the visible
-     region when zoomed in.* While dragging, render smaller and
+     region when zoomed in.*
+     *2026-12-28: the size stepping along its ladder was seen, in a
+     trace of the trial app's frames while the white balance of a 26 MP
+     RAW was dragged: 2560 at rest, 1280 as the drag began, then 960 and
+     640. The visible region was looked at and not built, because it is
+     not an optimisation of what exists but a new contract for every
+     tool: a tool is handed a whole picture and nothing says where a
+     piece of one lies in it, so vignette and grain (position), dehaze
+     and auto levels (statistics of the whole picture), local tone,
+     clarity and the blurs (a neighbourhood that needs a margin),
+     detected masks and every geometry node would each need to be told
+     the full canvas and the piece's place in it, and a session would
+     need the photograph at full size, not at 2560. To design before
+     building: the region contract (canvas size and offset in the render
+     context, a margin each tool declares, tools that must see the whole
+     picture and so switch region rendering off for a chain), and where
+     the full-size base comes from (the full-size store already keeps
+     the developed original).* While dragging, render smaller and
      refine on release, with the size adapted from the measured tick
      time; when zoomed in, render the visible region.
   7. **GPU.** Per-pixel tools and blurs on Metal, with an equivalent

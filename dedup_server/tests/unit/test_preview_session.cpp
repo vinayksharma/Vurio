@@ -100,6 +100,46 @@ TEST(PreviewSessionTest, RendersFramesAndReusesCachedPrefixes)
     EXPECT_GT(out.render_ms, -1);
 }
 
+// PIPE-OPT-1, step 5: a drag at the drag size must not push the rest
+// size's pictures out, or the frame after the drag starts from nothing.
+TEST(PreviewSessionTest, TheFrameAfterADragResumesInFrontOfTheChangedNode)
+{
+    // Room for the rest size's five 2000x1500 float pictures (36 MB each)
+    // and little else: 60 ticks of three 8 MB pictures would not fit.
+    PreviewSession session("/x/a.jpg", base(), Size{2000, 1500}, 230ull * 1024 * 1024);
+    PreviewResult out;
+    std::string error;
+    auto chain = [](double angle) {
+        auto sharpen = [](const char *id, double amount) {
+            return json{{"id", id}, {"tool", "sharpen"}, {"params", {{"version", 1}, {"amount", amount}}}};
+        };
+        return compile(json::array({sharpen("node_a", 0.2), sharpen("node_b", 0.3), sharpen("node_c", angle / 10.0),
+                                    sharpen("node_d", 0.4)}));
+    };
+    // At rest: every node's picture is kept.
+    ASSERT_TRUE(session.render(chain(3.0), 2000, 85, out, error)) << error;
+    // A long drag of the third node at the drag size.
+    for (int tick = 0; tick < 60; ++tick)
+    {
+        ASSERT_TRUE(session.render(chain(3.0 + 0.01 * (tick + 1)), 960, 85, out, error)) << error;
+        if (tick > 0)
+            EXPECT_EQ(session.lastCacheHits(), 2) << "tick " << tick << " resumes in front of the node being dragged";
+    }
+    size_t during = session.cachedFrames();
+    EXPECT_LE(during, 12u) << "a tick leaves its finished picture, not one per node, and old ticks are dropped";
+    // Letting go: the same chain at the rest size resumes where the drag did.
+    ASSERT_TRUE(session.render(chain(3.0 + 0.01 * 60), 2000, 85, out, error)) << error;
+    EXPECT_EQ(session.lastCacheHits(), 2) << "the rest size's pictures in front of the dragged node were kept";
+    // The same plan again reads its finished picture.
+    ASSERT_TRUE(session.render(chain(3.0 + 0.01 * 60), 2000, 85, out, error)) << error;
+    EXPECT_EQ(session.lastCacheHits(), 4);
+    // Before and back: the finished picture outlives one other render of its view.
+    ASSERT_TRUE(session.render(RenderPlan::identity(), 2000, 85, out, error)) << error;
+    ASSERT_TRUE(session.render(chain(3.0 + 0.01 * 60), 2000, 85, out, error)) << error;
+    EXPECT_EQ(session.lastCacheHits(), 4);
+    EXPECT_LE(session.cachedBytes(), 230ull * 1024 * 1024);
+}
+
 TEST(PreviewSessionTest, CacheStaysWithinItsByteLimit)
 {
     // A limit that holds roughly one 1280x960 float frame (~14.7 MB).
