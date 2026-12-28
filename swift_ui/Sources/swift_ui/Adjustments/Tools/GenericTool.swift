@@ -326,8 +326,13 @@ struct GenericInspector: View {
                                              : "\(tool.descriptor.label) \(p.group) \(p.label)"
     }
 
-    @ViewBuilder
+    /// TIP-1: every control says what it does when the pointer rests on it.
     private func row(_ p: ToolParamSpec) -> some View {
+        control(p).hoverTip(HoverTip.lead(p.description, sentences: 2))
+    }
+
+    @ViewBuilder
+    private func control(_ p: ToolParamSpec) -> some View {
         switch p.kind {
         case .number:
             ParamSlider(label: p.label, value: Binding(get: { tool.numbers[p.id] ?? p.defaultValue },

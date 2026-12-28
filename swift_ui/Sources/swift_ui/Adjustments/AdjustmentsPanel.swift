@@ -849,6 +849,7 @@ private struct ChainRow: View {
             Text(descriptor?.label ?? node.tool)
                 .font(.system(size: 11, weight: .medium))
                 .foregroundColor(node.enabled ? Theme.textPrimary : Theme.textSecondary)
+                .hoverTip(HoverTip.lead(descriptor?.description ?? "", sentences: 1))
             Spacer(minLength: 4)
             Text(node.isSplit ? splitSummary : (tool?.summary() ?? (descriptor == nil ? "unknown tool" : "")))
                 .font(.custom("Menlo", size: 9))
@@ -970,7 +971,7 @@ private struct GroupInspector: View {
                                         model.setKnob(knob, in: group, to: model.knobValue(knob, in: group), interactive: false)
                                     }
                                 })
-                        .help(knob.description.isEmpty ? "Changes the recipe's steps that follow \(knob.label)" : knob.description)
+                        .hoverTip(knob.description.isEmpty ? "Changes the recipe's steps that follow \(knob.label)." : knob.description)
                 }
                 Text(steps)
                     .font(.system(size: 11))
@@ -1743,7 +1744,8 @@ private struct WrappingChips: View {
                 }
                 .vurioButtonStyle(tint: Theme.textPrimary)
                 .disabled(!hasImage || refused)
-                .hoverCallout(tool.label.uppercased())
+                .hoverCallout(tool.description.isEmpty ? tool.label.uppercased()
+                                                       : HoverTip.text(HoverTip.lead(tool.description, sentences: 1), title: tool.label))
                 .onDrag { NSItemProvider(object: NSString(string: CatalogueView.dragPrefix + tool.id)) }
             }
         }

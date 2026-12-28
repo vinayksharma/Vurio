@@ -454,6 +454,19 @@ installed again, or a session started by hand.
   one. No new server work; nothing shown when a description is empty.
   Done when every control of every tool shows its sentence in the trial
   app, and the callout does not get in the way of dragging.
+  *Built 2026-12-28. Every control a tool or a mask draws from its
+  descriptor (slider, switch, picker, curve) shows its description in
+  the app's callout after the pointer has rested on it for 0.6 s; a
+  press, a right click or the wheel takes any text callout down, so it
+  is gone while a slider is dragged. A tool's name in its chain row and
+  a tool in the Catalogue show the tool's. The descriptions were written
+  for an agent as much as for a person and run long, so the app shows
+  the first sentence of a tool's and the first two of a parameter's. A
+  recipe parameter shows its own description, in the callout now, not
+  the system tooltip. Seen in the trial app: the Temperature slider,
+  the callout gone during a drag, a chain row, a Catalogue chip. Not
+  gone through tool by tool; a lane's Feather and Strength and the
+  "Only if" sliders have no description from the server and show none.*
 
 - **PIPE-OPT-1 — a faster processing pipeline.** *Planned 2026-12-26;
   work is on the branch `processing-pipe-optimization`. Steps 1 and 2

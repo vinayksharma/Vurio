@@ -629,8 +629,20 @@ final class CalloutState: ObservableObject {
     @Published var text: String?
 
     func show(_ text: String, at point: CGPoint) {
+        watchPresses()
         self.text = text
         self.point = point
+    }
+
+    /// TIP-1: a press takes a text callout down, so that one raised over a
+    /// slider is not in the way of dragging it.
+    private var pressMonitor: Any?
+    private func watchPresses() {
+        guard pressMonitor == nil else { return }
+        pressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .scrollWheel]) { [weak self] event in
+            if self?.text != nil { self?.text = nil }
+            return event
+        }
     }
 
     /// Hides the text callout only if it is still the caller's, so a

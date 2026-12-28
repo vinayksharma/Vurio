@@ -31,6 +31,8 @@ struct ToolParamSpec: Equatable {
     /// "#RRGGBB" gradient stops for the slider's track (Color Mixer's
     /// bands); empty = the plain track.
     let trackColors: [String]
+    /// TIP-1: what the parameter does, its unit and which way it goes.
+    let description: String
 
     init(_ p: Vurio_Dedup_ParamSpec) {
         id = p.id
@@ -47,6 +49,7 @@ struct ToolParamSpec: Equatable {
         presets = Dictionary(p.presets.map { ($0.option, $0.values) }, uniquingKeysWith: { _, last in last })
         customOption = p.customOption
         trackColors = p.trackColors
+        description = p.description_p
     }
 
     /// The default of a `curve` param as points (identity when unparsable).
@@ -92,6 +95,8 @@ struct ToolDescriptor: Equatable {
     /// The eyedropper is press-and-drag: the server answers a press with a
     /// weight per param and the drag moves those params together.
     let pickDrag: Bool
+    /// TIP-1: what the tool (or mask source) does, in a sentence.
+    let description: String
     let params: [ToolParamSpec]
 
     init(_ d: Vurio_Dedup_ToolDescriptor) {
@@ -106,6 +111,7 @@ struct ToolDescriptor: Equatable {
         activeAtDefaults = d.activeAtDefaults
         pickHint = d.pickHint
         pickDrag = d.pickDrag
+        description = d.description_p
         params = d.params.map(ToolParamSpec.init)
     }
 
