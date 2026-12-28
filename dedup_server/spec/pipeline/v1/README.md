@@ -12,6 +12,7 @@ recipe that Vurio accepts and that does what was asked.
 | `environment.yaml`, `environment.proto` | What a condition (`when`) may read, as a CEL environment |
 | `examples/` | Complete files that import as they are |
 | `conformance.json`, `render_conformance.json` | Test vectors for someone building their own reader |
+| `auto.md`, `auto_conformance.json` | What Auto measures in a photograph and the chain it writes for it, with vectors |
 
 ## How to work
 
@@ -169,6 +170,17 @@ be high", `!has(source.iso) || source.iso < 800` for "low or unknown".
 For what is in the picture, 0 and absent both mean "not found" for most
 purposes: `content.sky > 0.02`, `content.people > 0`, `content.subject >
 0.02` are the usual tests.
+
+Beyond the shares, a condition may read how a region looks and what
+kind of scene it is: `scene.haze`, `scene.range`, `scene.tilt`,
+`content.sky_brightness`, `content.sky_highlights`,
+`content.ground_brightness`, `content.subject_brightness`,
+`content.skin`, `content.skin_brightness`, and the kinds
+`scene.sunset`, `scene.night`, `scene.fog`, `scene.snow`,
+`scene.indoor` (true or false; absent reads as false). These are the
+readings Auto takes; `auto.md` says how each is measured. For example
+`scene.haze > 0.35 && !scene.fog`, or
+`content.sky_brightness > 0.78 && content.sky_highlights < 0.25`.
 
 `RecipesService.CheckCondition` parses an expression and, given a
 photograph, returns what it evaluates to and every value it read.

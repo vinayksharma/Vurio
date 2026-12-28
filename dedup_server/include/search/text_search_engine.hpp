@@ -108,6 +108,11 @@ namespace MediaDedup
         Result search(const std::string &query, Routes routes);
         Result search(const std::string &query) { return search(query, Routes()); }
 
+        /// AUTO-2: the unit-length CLIP embedding of a text, in the space
+        /// the stored image embeddings are in. False when the tokenizer or
+        /// the text model is not available.
+        bool embedText(const std::string &text, std::vector<float> &out);
+
         /// QP-1d test seam: force the LLM structurer path with an injected
         /// completion function (no model file involved). Call before the
         /// first search.

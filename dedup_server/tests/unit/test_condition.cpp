@@ -94,7 +94,7 @@ TEST(ConditionTest, AFailureWhileRunningIsAnErrorNotAnAnswer)
 TEST(ConditionTest, TheFieldsAreTheEnvironmentsDeclarations)
 {
     const auto fields = ConditionEngine::instance().fields();
-    ASSERT_EQ(fields.size(), 25u);
+    ASSERT_EQ(fields.size(), 39u);
     EXPECT_EQ(fields[0].path, "source.iso");
     EXPECT_EQ(fields[0].kind, "number");
     EXPECT_TRUE(fields[0].optional);
@@ -106,7 +106,9 @@ TEST(ConditionTest, TheFieldsAreTheEnvironmentsDeclarations)
         if (MediaDedup::Adjustments::PictureFacts::isCostly(f.path))
         {
             ++measured_on_demand;
-            EXPECT_TRUE(f.kind == "number" && f.optional) << f.path;
+            // (AUTO-2: a scene kind is a bool.)
+            const char *kind = MediaDedup::Adjustments::PictureFacts::isBool(f.path) ? "bool" : "number";
+            EXPECT_TRUE(f.kind == kind && f.optional) << f.path;
         }
         if (f.path == "source.camera_model")
             model = f.kind == "text" && f.optional;
@@ -128,7 +130,8 @@ TEST(ConditionTest, TheFieldsAreTheEnvironmentsDeclarations)
     EXPECT_TRUE(time);
     EXPECT_TRUE(raw);
     EXPECT_TRUE(faces);
-    EXPECT_EQ(measured_on_demand, 4) << "scene.sharpness, content.sky, content.people, content.subject";
+    EXPECT_EQ(measured_on_demand, 18) << "scene.sharpness, content.sky, content.people, content.subject, "
+                                         "and AUTO-2's nine readings and five scene kinds";
 }
 
 // CAP-1b: a condition reads a recipe parameter as params.<id>.
@@ -383,6 +386,156 @@ TEST(ConditionTest, CostlyValuesAreMeasuredOnlyWhenAConditionReadsThem)
     service.forget("/p/sharp.jpg");
     Conditions::valuesFor("/p/sharp.jpg", {PictureFacts::kSharpness});
     EXPECT_EQ(facts.decodes["/p/sharp.jpg@2048"], 2);
+}
+
+// AUTO-2: what Auto reads of a photograph comes from one look at it, however
+// many of the values a pipeline's conditions read; a scene kind is a bool.
+TEST(ConditionTest, ReadingsThatComeTogetherAreMeasuredOnce)
+{
+    int looks = 0, kind_looks = 0;
+    bool embedded = false;
+    FactService::instance().configure(
+        nullptr, {}, nullptr,
+        {FactService::Bundle{PictureFacts::readingPaths(),
+                             [&looks](const std::string &file) -> std::optional<std::map<std::string, double>> {
+                                 ++looks;
+                                 if (file == "/p/unreadable.jpg")
+                                     return std::nullopt;
+                                 // A picture with a sky and no skin: what it does not have is left out.
+                                 return std::map<std::string, double>{{PictureFacts::kHaze, 0.6},
+                                                                      {PictureFacts::kRange, 0.5},
+                                                                      {PictureFacts::kSkyBrightness, 0.9},
+                                                                      {PictureFacts::kGroundBrightness, 0.3}};
+                             }},
+         FactService::Bundle{PictureFacts::kindPaths(),
+                             [&kind_looks, &embedded](const std::string &) -> std::optional<std::map<std::string, double>> {
+                                 ++kind_looks;
+                                 if (!embedded)
+                                     return std::nullopt; // the library has not looked at it yet
+                                 return std::map<std::string, double>{{"scene.sunset", 1.0}, {"scene.night", 0.0},
+                                                                      {"scene.fog", 0.0},    {"scene.snow", 0.0},
+                                                                      {"scene.indoor", 0.0}};
+                             }}});
+    struct Reset
+    {
+        ~Reset()
+        {
+            FactService::instance().reset();
+            Conditions::configure(nullptr);
+        }
+    } reset;
+
+    const char *recipe = R"J([
+        {"tool":"dehaze","when":"scene.haze >= 0.35 && scene.range < 0.9 && !scene.fog"},
+        {"tool":"exposure","when":"content.sky_brightness - content.ground_brightness > 0.3"},
+        {"tool":"white_balance","when":"!scene.sunset"},
+        {"tool":"sharpen","when":"has(content.skin) && content.skin_brightness < 0.35"},
+        {"tool":"rotate","when":"has(scene.tilt)"}
+    ])J";
+    // Before the library has an embedding: the kinds are absent (false to
+    // a condition), asked for again the next time.
+    json first = json::parse(recipe);
+    EXPECT_EQ(Conditions::resolve(first, Conditions::bindingsFor("/p/hazy.jpg")), 2) << first.dump();
+    EXPECT_TRUE(first[0].value("enabled", true));
+    EXPECT_TRUE(first[1].value("enabled", true));
+    EXPECT_TRUE(first[2].value("enabled", true)) << "not known to be a sunset";
+    EXPECT_FALSE(first[3].value("enabled", true)) << "no skin: no value";
+    EXPECT_FALSE(first[4].value("enabled", true)) << "no horizon found";
+    EXPECT_EQ(looks, 1) << "five readings, one look";
+    EXPECT_EQ(kind_looks, 1);
+
+    embedded = true;
+    json second = json::parse(recipe);
+    EXPECT_EQ(Conditions::resolve(second, Conditions::bindingsFor("/p/hazy.jpg")), 3);
+    EXPECT_FALSE(second[2].value("enabled", true)) << "a sunset keeps its warmth";
+    EXPECT_EQ(looks, 1) << "the readings are remembered";
+    EXPECT_EQ(kind_looks, 2);
+    json third = json::parse(recipe);
+    Conditions::resolve(third, Conditions::bindingsFor("/p/hazy.jpg"));
+    EXPECT_EQ(kind_looks, 2) << "and now the kinds are";
+
+    // The editor's values: a kind is a bool, an absent reading is absent.
+    const json values = Conditions::valuesFor("/p/hazy.jpg");
+    EXPECT_TRUE(values["scene"]["sunset"].is_boolean());
+    EXPECT_TRUE(values["scene"]["sunset"].get<bool>());
+    EXPECT_FALSE(values["scene"]["night"].get<bool>());
+    EXPECT_NEAR(values["scene"]["haze"].get<double>(), 0.6, 1e-12);
+    EXPECT_FALSE(values["scene"].contains("tilt"));
+    EXPECT_FALSE(values.contains("content") && values["content"].contains("skin"));
+    bool answer = false;
+    std::string error;
+    ASSERT_TRUE(ConditionEngine::instance().evaluate("scene.sunset && scene.haze > 0.5 && !has(scene.tilt)", values, answer, error)) << error;
+    EXPECT_TRUE(answer);
+
+    // A photograph that cannot be read: no values, and it is tried again.
+    Conditions::valuesFor("/p/unreadable.jpg", {PictureFacts::kHaze});
+    Conditions::valuesFor("/p/unreadable.jpg", {PictureFacts::kHaze});
+    EXPECT_EQ(looks, 3);
+}
+
+// AUTO-2: a scene kind holds when the photograph's embedding is nearer what
+// the kind is than what it is told from, by the kind's margin.
+TEST(ConditionTest, ASceneKindIsTheNearerOfTwoTexts)
+{
+    using MediaDedup::Adjustments::SceneKinds;
+    using MediaDedup::Adjustments::SceneKindService;
+    const auto &kinds = SceneKinds::catalogue();
+    ASSERT_GE(kinds.size(), 4u);
+    // Texts on axes of their own: kind k is axis 2k, what it is not 2k+1.
+    const size_t dim = kinds.size() * 2;
+    std::vector<std::vector<float>> texts(dim, std::vector<float>(dim, 0.0f));
+    for (size_t i = 0; i < dim; ++i)
+        texts[i][i] = 1.0f;
+    std::vector<float> image(dim, 0.0f);
+    image[0] = 0.30f;                                              // the first kind, plainly
+    image[1] = 0.10f;
+    image[2] = 0.20f;                                              // the second: nearer, but not by its margin
+    image[3] = static_cast<float>(0.20 - kinds[1].margin * 0.5);
+    image[5] = 0.40f;                                              // the third: the other way
+    const auto scores = SceneKinds::scores(image, texts);
+    ASSERT_EQ(scores.size(), kinds.size());
+    EXPECT_NEAR(scores.at(kinds[0].id), 0.20 - kinds[0].margin, 1e-6);
+    EXPECT_LT(scores.at(kinds[1].id), 0);
+    EXPECT_LT(scores.at(kinds[2].id), 0);
+    EXPECT_EQ(SceneKinds::holding(scores), std::vector<std::string>{kinds[0].id});
+    EXPECT_TRUE(SceneKinds::scores(image, {}).empty()) << "no texts: nothing is said";
+    EXPECT_TRUE(SceneKinds::scores({}, texts).empty());
+    for (const auto &kind : kinds)
+        EXPECT_TRUE(PictureFacts::isBool(SceneKinds::pathOf(kind.id))) << kind.id;
+
+    // The service embeds the texts once and remembers a photograph's
+    // kinds; one with no embedding is asked about again.
+    int text_calls = 0, image_calls = 0;
+    bool have = false;
+    auto &service = SceneKindService::instance();
+    service.configure(
+        [&](const std::string &, std::vector<float> &out) {
+            ++image_calls;
+            if (!have)
+                return false;
+            out = image;
+            return true;
+        },
+        [&](const std::string &text, std::vector<float> &out) {
+            for (size_t k = 0; k < kinds.size(); ++k)
+            {
+                if (text == kinds[k].is)
+                    out = texts[2 * k];
+                if (text == kinds[k].is_not)
+                    out = texts[2 * k + 1];
+            }
+            ++text_calls;
+            return !out.empty();
+        });
+    EXPECT_TRUE(service.kindsFor("/p/a.jpg").empty());
+    have = true;
+    EXPECT_EQ(service.kindsFor("/p/a.jpg"), std::vector<std::string>{kinds[0].id});
+    service.kindsFor("/p/a.jpg");
+    service.kindsFor("/p/b.jpg");
+    EXPECT_EQ(image_calls, 3);
+    EXPECT_EQ(text_calls, static_cast<int>(dim));
+    service.reset();
+    EXPECT_TRUE(service.kindsFor("/p/a.jpg").empty()) << "nothing to ask";
 }
 
 #include "adjustments/mask_detectors.hpp"

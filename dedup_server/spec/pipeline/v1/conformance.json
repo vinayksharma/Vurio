@@ -108,6 +108,16 @@
     {"name": "a subject that fills a third", "when": "content.subject >= 0.3 && content.subject <= 1.0", "bindings": {"content": {"subject": 0.36}}, "expect": true},
     {"name": "sky and no people", "when": "content.sky > 0.1 && !(content.people > 0.02)", "bindings": {"content": {"sky": 0.4, "people": 0}}, "expect": true},
     {"name": "a share is not text", "when": "content.sky == 'blue'", "expect": "rejected"},
-    {"name": "sharpness alone is not an answer", "when": "scene.sharpness", "expect": "rejected"}
+    {"name": "sharpness alone is not an answer", "when": "scene.sharpness", "expect": "rejected"},
+    {"name": "haze, and not fog", "when": "scene.haze > 0.35 && !scene.fog", "bindings": {"scene": {"haze": 0.5, "fog": false}}, "expect": true},
+    {"name": "fog keeps its veil", "when": "scene.haze > 0.35 && !scene.fog", "bindings": {"scene": {"haze": 0.5, "fog": true}}, "expect": false},
+    {"name": "an absent kind reads as false", "when": "scene.sunset", "bindings": {"scene": {"brightness": 0.4}}, "expect": false},
+    {"name": "a kind known to hold", "when": "has(scene.night) && scene.night", "bindings": {"scene": {"night": true}}, "expect": true},
+    {"name": "a bright sky with something left in it", "when": "content.sky_brightness > 0.78 && content.sky_highlights < 0.25", "bindings": {"content": {"sky": 0.4, "sky_brightness": 0.9, "sky_highlights": 0.1}}, "expect": true},
+    {"name": "a subject darker than the ground", "when": "content.subject_brightness < content.ground_brightness - 0.15", "bindings": {"content": {"subject_brightness": 0.2, "ground_brightness": 0.5}}, "expect": true},
+    {"name": "dark skin", "when": "content.skin > 0.03 && content.skin_brightness < 0.35", "bindings": {"content": {"skin": 0.08, "skin_brightness": 0.3}}, "expect": true},
+    {"name": "a tilt not believed is absent", "when": "has(scene.tilt)", "bindings": {"scene": {"range": 0.8}}, "expect": false},
+    {"name": "a wide range", "when": "scene.range >= 0.85", "bindings": {"scene": {"range": 0.9}}, "expect": true},
+    {"name": "a kind is not a number", "when": "scene.indoor > 0.5", "expect": "rejected"}
   ]
 }

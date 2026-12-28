@@ -2224,6 +2224,12 @@ final class AdjustmentsViewModel: ObservableObject {
 
     @Published private(set) var isAutoRunning = false
 
+    /// Auto's reasons (the note under each of its steps and lanes, and
+    /// "What Auto saw") are kept in the document and hidden: Auto reads as
+    /// a recipe made for the photograph. To see them while debugging:
+    /// `defaults write <app> autoShowsReasons -bool YES`.
+    static let showsAutoReasons = UserDefaults.standard.bool(forKey: "autoShowsReasons")
+
     /// Auto: the server measures the photo as it looks now and adds the
     /// tools that correct it, as one "Auto" row. Pressing it again replaces
     /// that row. With a strip selection, every selected photo gets its own.
@@ -2243,7 +2249,10 @@ final class AdjustmentsViewModel: ObservableObject {
                     continue
                 }
                 if path == filePath {
-                    await reloadDocument()
+                    // Its look goes up at once on the picture on screen, as
+                    // a slider's does, and the full size takes its place
+                    // when it is rendered.
+                    await reloadDocument(showsLookNow: true)
                     if let row = document.groups.first(where: { $0.id.hasPrefix(ChainGroup.autoPrefix) }) {
                         selectedNodeID = row.id
                     }
@@ -2257,7 +2266,10 @@ final class AdjustmentsViewModel: ObservableObject {
             }
             if targets.count == 1 {
                 if failed.isEmpty {
-                    let steps = document.groups.first { $0.id.hasPrefix(ChainGroup.autoPrefix) }?.count ?? 0
+                    // (Its own lens and straighten steps count too: on a
+                    // good photograph they can be all it adds.)
+                    let steps = (document.groups.first { $0.id.hasPrefix(ChainGroup.autoPrefix) }?.count ?? 0)
+                        + document.nodes.filter { $0.isAutoGeometry }.count
                     MessageCenter.shared.post("Auto added \(steps) step\(steps == 1 ? "" : "s")")
                 } else {
                     MessageCenter.shared.post(RecipesModel.shared.lastError ?? "Auto could not be applied")
@@ -2272,13 +2284,13 @@ final class AdjustmentsViewModel: ObservableObject {
 
     /// Fetch the committed document again (after a server-side change such
     /// as a recipe apply) without dropping the panel state.
-    private func reloadDocument() async {
+    private func reloadDocument(showsLookNow: Bool = false) async {
         guard let path = filePath, let client = VurioGrpcClient.shared.adjustments else { return }
         do {
             let response = try await client.getAdjustments(Vurio_Dedup_AdjustmentsFileRequest.with { $0.filePath = path })
             guard filePath == path else { return }
             apply(response: response)
-            noteEdit()
+            noteEdit(afterGesture: showsLookNow)
         } catch {
             if !isGrpcCancellation(error) { logDebug("GetAdjustments failed for \(path): \(error)") }
         }

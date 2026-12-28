@@ -22,6 +22,7 @@
 
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/adjustment_store.hpp"
+#include "adjustments/auto_enhance.hpp"
 #include "adjustments/conditions.hpp"
 #include "adjustments/drivers.hpp"
 #include "adjustments/pipeline_requirements.hpp"
@@ -1761,4 +1762,109 @@ TEST_F(RecipeStoreTest, APipelineFileCarriesTheTablesItsRecipesUse)
     auto found = store.importJson(known.dump(), RecipeStore::ConflictPolicy::KeepBoth);
     ASSERT_EQ(found.outcomes.size(), 1u);
     EXPECT_EQ(found.outcomes[0].outcome, "imported") << found.outcomes[0].message;
+}
+
+// ---------------------------------------------------------------------------
+// AUTO-2: where Auto's steps go in a photograph's chain.
+// ---------------------------------------------------------------------------
+namespace
+{
+    // A dark, flat picture: Auto has Levels to do on it.
+    cv::Mat dullPicture()
+    {
+        cv::Mat img(240, 320, CV_8UC3);
+        for (int y = 0; y < img.rows; ++y)
+            for (int x = 0; x < img.cols; ++x)
+            {
+                const uchar v = static_cast<uchar>(25 + 55 * (x / 20) / 15 + ((x * 7 + y * 13) % 5));
+                img.at<cv::Vec3b>(y, x) = {v, v, v};
+            }
+        return img;
+    }
+    std::vector<std::string> toolsOf(const json &chain)
+    {
+        std::vector<std::string> out;
+        for (const auto &n : chain)
+            out.push_back(Adjustments::AutoEnhance::isAutoNode(n) ? "auto:" + n.value("tool", "") : n.value("tool", ""));
+        return out;
+    }
+    struct AutoLoader
+    {
+        AutoLoader()
+        {
+            Adjustments::AutoEnhance::configure([](const std::string &, int, Adjustments::Size &full) {
+                full = {1000, 800};
+                return dullPicture();
+            });
+        }
+        ~AutoLoader() { Adjustments::AutoEnhance::configure(nullptr); }
+    };
+}
+
+TEST_F(RecipeStoreTest, AutoGoesUnderTheLookAndBehindTheGeometry)
+{
+    AutoLoader loader;
+    // A photograph with a crop and a look on it.
+    json doc = {{"format", "vurio-adjustments"},
+                {"version", 2},
+                {"chain", json::array({{{"id", "c1"}, {"tool", "crop"}, {"params", {{"left", 0.1}, {"top", 0.1}, {"width", 0.8}, {"height", 0.8}}}},
+                                       {{"id", "s1"}, {"tool", "saturation"}, {"params", {{"amount", -1.0}}}},
+                                       {{"id", "v1"}, {"tool", "vignette"}, {"params", {{"amount", -0.3}}}}})}};
+    ASSERT_EQ(AdjustmentStore::instance().setDocument(asset_, doc.dump(), "look").outcome, AdjustmentStore::Outcome::Ok);
+
+    auto first = Adjustments::AutoEnhance::apply(asset_);
+    ASSERT_EQ(first.outcome, AdjustmentStore::Outcome::Ok) << first.error;
+    json chain = json::parse(first.document_json)["chain"];
+    std::vector<std::string> tools = toolsOf(chain);
+    ASSERT_GE(tools.size(), 4u);
+    EXPECT_EQ(tools.front(), "crop");
+    EXPECT_EQ(tools[1].rfind("auto:", 0), 0u) << tools[1];
+    EXPECT_EQ(tools[tools.size() - 2], "saturation");
+    EXPECT_EQ(tools.back(), "vignette");
+    // Its first step carries what Auto saw, and the group one parameter.
+    EXPECT_TRUE(chain[1].contains("saw"));
+    EXPECT_EQ(chain[1]["group"].value("name", ""), "Auto");
+    bool has_parameter = false;
+    for (const auto &n : chain)
+        if (Adjustments::AutoEnhance::isAutoNode(n) && n.contains("drivers"))
+            for (const auto &[param, driver] : n["drivers"].items())
+                has_parameter = has_parameter || driver.value("param", "") == "auto";
+    EXPECT_TRUE(has_parameter);
+
+    // A second Auto replaces the first: one group, in the same place.
+    auto second = Adjustments::AutoEnhance::apply(asset_);
+    ASSERT_EQ(second.outcome, AdjustmentStore::Outcome::Ok) << second.error;
+    EXPECT_EQ(toolsOf(json::parse(second.document_json)["chain"]), tools);
+
+    // The chain, with Auto's notes in it, saves as a recipe.
+    auto saved = RecipeStore::instance().save("With Auto", "", "", asset_, false);
+    EXPECT_EQ(saved.outcome, RecipeStore::Outcome::Ok) << saved.error;
+}
+
+TEST_F(RecipeStoreTest, ASecondAutoTakesBackItsOwnGeometryAndLeavesAChangedOne)
+{
+    AutoLoader loader;
+    const json lens_params = {{"profile", "Test lens"}, {"distortion", 0.08}, {"vignetting", 0.3}};
+    const json params = lens_params;
+    // As Auto left it: the mark holds the params it wrote.
+    json lens = {{"id", "l1"}, {"tool", "lens"}, {"params", params}, {"note", "Lens: Test lens"}, {"auto", {{"params", params}}}};
+    json doc = {{"format", "vurio-adjustments"}, {"version", 2}, {"chain", json::array({lens})}};
+    ASSERT_EQ(AdjustmentStore::instance().setDocument(asset_, doc.dump(), "auto").outcome, AdjustmentStore::Outcome::Ok);
+    auto again = Adjustments::AutoEnhance::apply(asset_);
+    ASSERT_EQ(again.outcome, AdjustmentStore::Outcome::Ok) << again.error;
+    // (No lens is known for this file, so the step is not written again.)
+    for (const auto &n : json::parse(again.document_json)["chain"])
+        EXPECT_NE(n.value("tool", ""), "lens");
+
+    // Changed by the user since, it is the user's and stays.
+    json changed = lens;
+    changed["params"]["vignetting"] = params.value("vignetting", 0.0) * 0.5;
+    doc["chain"] = json::array({changed});
+    ASSERT_EQ(AdjustmentStore::instance().setDocument(asset_, doc.dump(), "edit").outcome, AdjustmentStore::Outcome::Ok);
+    auto kept = Adjustments::AutoEnhance::apply(asset_);
+    ASSERT_EQ(kept.outcome, AdjustmentStore::Outcome::Ok) << kept.error;
+    const json chain = json::parse(kept.document_json)["chain"];
+    ASSERT_FALSE(chain.empty());
+    EXPECT_EQ(chain[0].value("tool", ""), "lens");
+    EXPECT_NEAR(chain[0]["params"].value("vignetting", 0.0), params.value("vignetting", 0.0) * 0.5, 1e-6);
 }

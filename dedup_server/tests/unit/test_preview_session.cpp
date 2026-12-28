@@ -1700,7 +1700,24 @@ TEST(CompiledOps, CompilingAThirtyNodeChainIsCheap)
         stages = ops.size();
     }
     EXPECT_GT(stages, 5u) << "the chain merged to almost nothing: not much of a measure";
-    EXPECT_LT(best, 0.3) << "compiling 30 nodes took " << best << " ms at best";
+    // The 0.3 ms is for a machine at full speed. On one that is held back
+    // (Low Power Mode, a hot case) the limit grows by as much as a fixed
+    // piece of arithmetic is slower than it is at full speed here.
+    volatile double sink = 0;
+    double reference = 1e9;
+    for (int round = 0; round < 7; ++round)
+    {
+        const auto start = std::chrono::steady_clock::now();
+        double sum = 0;
+        for (int i = 1; i <= 20000; ++i)
+            sum += std::pow(i * 5e-5, 1.0 / 2.4);
+        sink = sum;
+        reference = std::min(reference, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+    const double kReferenceAtFullSpeed = 0.1; // ms on the development Mac at full speed
+    const double limit = 0.3 * std::max(1.0, reference / kReferenceAtFullSpeed);
+    std::printf("reference arithmetic: %.3f ms, limit %.3f ms\n", reference, limit);
+    EXPECT_LT(best, limit) << "compiling 30 nodes took " << best << " ms at best";
     std::printf("compiling 30 nodes (%zu ops after merging): %.3f ms at best\n", stages, best);
 }
 

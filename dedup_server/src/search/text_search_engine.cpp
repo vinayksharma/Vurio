@@ -690,6 +690,33 @@ namespace MediaDedup
         return merged;
     }
 
+    bool TextSearchEngine::embedText(const std::string &text, std::vector<float> &out)
+    {
+        out.clear();
+        ensureTokenizerLoaded();
+        if (!tokenizer_.isLoaded())
+            return false;
+        const auto encoded = tokenizer_.encode(text);
+        std::string reason;
+        if (!OnnxAdapter::ComputeTextEmbedding(encoded.input_ids, encoded.attention_mask, text_model_path_, embedding_dim_, out, &reason))
+        {
+            out.clear();
+            return false;
+        }
+        double norm_sq = 0.0;
+        for (float v : out)
+            norm_sq += static_cast<double>(v) * v;
+        if (norm_sq <= 0.0)
+        {
+            out.clear();
+            return false;
+        }
+        const float inv = static_cast<float>(1.0 / std::sqrt(norm_sq));
+        for (float &v : out)
+            v *= inv;
+        return true;
+    }
+
     TextSearchEngine::Result TextSearchEngine::clipSearch(const std::string &query,
                                                           const std::vector<int> *scope_ids)
     {

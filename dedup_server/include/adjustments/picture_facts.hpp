@@ -24,8 +24,23 @@ namespace MediaDedup::Adjustments
         static constexpr const char *kSky = "content.sky";
         static constexpr const char *kPeople = "content.people";
         static constexpr const char *kSubject = "content.subject";
+        // AUTO-2: what Auto reads of the photograph, served together
+        // (FactService::Bundle) from one look at it.
+        static constexpr const char *kHaze = "scene.haze";
+        static constexpr const char *kRange = "scene.range";
+        static constexpr const char *kTilt = "scene.tilt";
+        static constexpr const char *kSkyBrightness = "content.sky_brightness";
+        static constexpr const char *kSkyHighlights = "content.sky_highlights";
+        static constexpr const char *kGroundBrightness = "content.ground_brightness";
+        static constexpr const char *kSubjectBrightness = "content.subject_brightness";
+        static constexpr const char *kSkin = "content.skin";
+        static constexpr const char *kSkinBrightness = "content.skin_brightness";
+        static const std::vector<std::string> &readingPaths();
+        // The scene kinds' paths (scene.sunset, ...): bools to a condition.
+        static const std::vector<std::string> &kindPaths();
         static const std::vector<std::string> &paths();
         static bool isCostly(const std::string &path);
+        static bool isBool(const std::string &path);
 
         // ----- sharpness -----
         // Measured on the picture's luma with its long side at most
@@ -87,6 +102,59 @@ namespace MediaDedup::Adjustments
         static double share(const cv::Mat &coverage, double threshold);
     };
 
+    // AUTO-2: what kind of scene a photograph is, from the CLIP embedding
+    // every photograph in the library already has. Each kind is a pair of
+    // texts, what it is and what it is not; the photograph is of the kind
+    // when its embedding lies nearer the first than the second by the
+    // kind's margin (cosine similarities of unit vectors). A kind never
+    // sets a value; Auto uses it to leave a step out (a sunset keeps its
+    // warmth) and a condition can read it (scene.sunset).
+    struct SceneKinds
+    {
+        struct Kind
+        {
+            const char *id;     // "sunset": the condition path is scene.<id>
+            const char *is;     // the text it is
+            const char *is_not; // the text it is told from
+            double margin;      // cos(is) - cos(is_not) at or above this
+        };
+        static const std::vector<Kind> &catalogue();
+        // `texts`: the embeddings of the catalogue's texts, is then is_not
+        // for each kind in order, unit length like `image`. The margin by
+        // which each kind holds (negative: it does not); empty when the
+        // sizes do not fit.
+        static std::map<std::string, double> scores(const std::vector<float> &image, const std::vector<std::vector<float>> &texts);
+        static std::vector<std::string> holding(const std::map<std::string, double> &scores);
+        static std::string pathOf(const std::string &id) { return "scene." + id; }
+    };
+
+    // The scene kinds per file. The texts are embedded once, the first
+    // time a photograph is asked about. A photograph with no embedding yet
+    // has no kinds; that answer is not remembered.
+    class SceneKindService
+    {
+    public:
+        // Unit-length embeddings; false when there is none.
+        using ImageEmbedding = std::function<bool(const std::string &file_path, std::vector<float> &out)>;
+        using TextEmbedding = std::function<bool(const std::string &text, std::vector<float> &out)>;
+        static SceneKindService &instance();
+        void configure(ImageEmbedding image, TextEmbedding text);
+        void reset();
+        // By kind id: the margin it holds by. Empty when not known.
+        std::map<std::string, double> scoresFor(const std::string &file_path);
+        std::vector<std::string> kindsFor(const std::string &file_path) { return SceneKinds::holding(scoresFor(file_path)); }
+        void forget(const std::string &file_path);
+
+    private:
+        static constexpr size_t kCacheEntries = 2048;
+        std::mutex mutex_;
+        ImageEmbedding image_;
+        TextEmbedding text_;
+        std::vector<std::vector<float>> texts_;
+        bool texts_failed_ = false;
+        std::map<std::string, std::map<std::string, double>> cache_;
+    };
+
     // The costly values per file. Each is measured the first time it is
     // asked for and remembered, also when the answer is "none" (a black
     // frame has no sharpness). As with the signals, nothing measured on a
@@ -107,9 +175,20 @@ namespace MediaDedup::Adjustments
 
         static FactService &instance();
 
+        // AUTO-2: values that come together from one look at the file.
+        // `paths`: what it may answer; a path it leaves out of its answer
+        // has no value for this photograph. nullopt: nothing can be said
+        // yet (ask again later).
+        struct Bundle
+        {
+            std::vector<std::string> paths;
+            std::function<std::optional<std::map<std::string, double>>(const std::string &file_path)> measure;
+        };
+
         // `sources`: by condition path. A path with no source is never
         // answered (the build or the machine cannot measure it).
-        void configure(BaseLoader loader, std::map<std::string, Source> sources, Provisional provisional = nullptr);
+        void configure(BaseLoader loader, std::map<std::string, Source> sources, Provisional provisional = nullptr,
+                       std::vector<Bundle> bundles = {});
         void reset();
 
         // The values among `wanted` that this photograph has.
@@ -124,6 +203,7 @@ namespace MediaDedup::Adjustments
         BaseLoader loader_;
         Provisional provisional_;
         std::map<std::string, Source> sources_;
+        std::vector<Bundle> bundles_;
         std::map<std::string, std::map<std::string, std::optional<double>>> cache_;
         int measured_ = 0;
     };

@@ -241,29 +241,61 @@ installed again, or a session started by hand.
 ## Open
 
 
-- **AUTO-2 status: built 2026-12-28, with four things left.** *Auto now
-  reads the photograph and its sky, skin and subject, and places a group
-  named Auto at the front of the chain, under any look: white balance,
-  Dehaze (haze read off the ground only), levels, contrast, Shadows &
-  Highlights, one split with lanes for the sky, the skin (only where a face
-  was found) and the subject, saturation, denoise, sharpen. Each step is
-  tried on the working copy, measured again, halved once and then dropped
-  when it did not help. Every step carries its reason ("Sky 6% clipped"),
-  shown under its row; the group's inspector lists "What Auto saw" and has
-  the one Auto slider (0 to 1.5, CAP-1b parameter `auto`). Lens corrections
-  and a straighten go in front as steps of their own, outside the group.
-  Checked: 7 unit tests (`AutoPaletteTest`), 45 photographs on the trial
-  server (copies; 1.5 s at most each), and the group, the reasons and the
-  slider seen in the trial app. Left: (1) the scene kinds (sunset, fog,
-  night, snow) are honoured by the planner and tested, but nothing
-  classifies a photograph yet (`AutoEnhance::configureKinds` is never
-  called; it needs a reader for the stored CLIP image embedding and a
-  public text embedding on `TextSearchEngine`), so a warm lamp or a sunset
-  still gets its cast neutralised by AUTO-1's white balance; (2) the new
-  readings are not scene signals or condition facts; (3) no conformance
-  vectors for Auto; (4) the straighten is deliberately timid (it fired on
-  none of the 45) and a second Auto leaves the first one's lens and
-  straighten steps in place.*
+- **AUTO-2 status: complete 2026-12-28, except what needs a screen.**
+  *Auto reads the photograph and its sky, skin and subject, and places a
+  group named Auto at the front of the chain, under any look: white
+  balance, Dehaze (haze read off the ground only), levels, contrast,
+  Shadows & Highlights, one split with lanes for the sky, the skin (only
+  where a face was found) and the subject, saturation, denoise, sharpen.
+  Each step is tried on the working copy, measured again, halved once and
+  then dropped when it did not help. Every step and every lane carries its
+  reason, shown under its row; the group's inspector lists "What Auto saw"
+  and has the one Auto slider (0 to 1.5, parameter `auto`; a lane fades in
+  with it). Lens corrections and a straighten go in front, outside the
+  group, marked as Auto's: a second Auto takes back the ones nobody has
+  changed and leaves a changed one alone.*
+  *In the app (owner, 2026-12-28): Auto reads as a recipe made for the
+  photograph, so the reasons and "What Auto saw" are kept in the document
+  but not shown (`defaults write <app> autoShowsReasons -bool YES` shows
+  them, for debugging). Its look goes up at once on the picture on screen
+  and the full size takes its place when rendered, as after a slider. Not
+  yet seen on screen.*
+  *Scene kinds: sunset, night, fog, snow and indoor are decided from the
+  stored CLIP embedding against a pair of sentences each
+  (`SceneKindService`). A sunset keeps its warmth, a lamp-lit room half of
+  it, a night scene the colour of its lights and its darkness; fog and
+  snow keep their veil and their white sky.*
+  *Readings as conditions: `scene.haze`, `scene.range`, `scene.tilt`,
+  `content.sky_brightness`, `content.sky_highlights`,
+  `content.ground_brightness`, `content.subject_brightness`,
+  `content.skin`, `content.skin_brightness` and the five kinds, measured
+  once per photograph when a condition reads one.*
+  *Spec: `spec/pipeline/v1/auto.md` (readings, kinds with their sentences
+  and margins, every row with its thresholds, the group, the parameter,
+  the geometry marks) and `auto_conformance.json` (17 pictures with the
+  readings and plan each must give; regenerate with
+  `VURIO_UPDATE_AUTO_VECTORS=1 --gtest_filter='AutoConformance.*'`, only
+  before they are published). Ten condition cases appended to
+  `conformance.json`.*
+  *Checked: the whole unit suite (1028 pass) including tests for each row
+  firing and not firing, a step dropped by the verify, Auto's place under
+  a look and behind a crop, a second Auto, its geometry, and a recipe
+  saved from a chain with Auto in it. All 123 exported JPEGs and 88 RAW
+  files (copies, on the trial server) looked at before and after on
+  contact sheets, twice; the second look led to two changes (a sky a
+  quarter or more clipped is left alone, where it had been turned grey;
+  night gets no white balance). First Auto on a photograph, with the Mac
+  in Low Power Mode: JPEG 1.2 s median, 3.1 s at most; RAW 2.5 s median,
+  11.7 s at most, most of it the develop. So the 2 s aim is met for JPEG
+  and not for a RAW that has not been developed yet.*
+  *Not proven: (1) the fog and snow margins: the photographs have neither,
+  so the margins only keep everything out; (2) the straighten: 26
+  photographs gave a tilt and none has a level horizon to check against
+  (hills, treelines), so it fired on none and is untested on a real tilted
+  sea or plain; (3) the vectors do not cover the skin lane, contrast,
+  saturation or geometry; (4) on screen, only the first build was seen:
+  the lane reasons and the slider past 1 have not been looked at in the
+  app.*
 - **AUTO-2: an Auto that looks at the photograph and picks from a palette
   of tools (owner, 2026-12-28).** Today's Auto (AUTO-1) measures the
   whole picture and adds up to six whole-picture steps (denoise, white

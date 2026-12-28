@@ -1,4 +1,5 @@
 #include "adjustments/auto_enhance.hpp"
+#include "adjustments/picture_facts.hpp"
 #include "adjustments/adjustment_document.hpp"
 #include "adjustments/adjustment_geometry.hpp"
 #include "adjustments/drivers.hpp"
@@ -193,7 +194,9 @@ namespace MediaDedup::Adjustments
         //     does), and only by a little.
         // In a picture that is largely green things, green is never
         // taken out, and steps 2 and 3 are not tried at all.
-        void whiteBalance(nlohmann::json &chain, Frame &frame)
+        // `keep`: how much of the cast along the blue-amber axis is left
+        // in (0 none; a room under lamps keeps half of its warmth).
+        void whiteBalance(nlohmann::json &chain, Frame &frame, double keep = 0.0)
         {
             const Planes p = planesOf(frame.pixels);
             const cv::Mat lit = litOf(p);
@@ -243,6 +246,7 @@ namespace MediaDedup::Adjustments
             }
             if (leafy && tint > 0)
                 tint = 0;
+            temperature *= 1.0 - keep;
             temperature = round2(temperature);
             tint = round2(tint);
             if (std::abs(temperature) >= kLeastCast || std::abs(tint) >= kLeastCast)
@@ -358,9 +362,10 @@ namespace MediaDedup::Adjustments
         constexpr double kDarkShare = 0.2;      // of the picture under kDarkTone: shadows to open
         constexpr double kDarkTone = 0.12;
         constexpr double kSkyBright = 0.78;     // a sky whose median is over this is toned down
-        constexpr double kSkyGone = 0.35;       // of the sky clipped: nothing left to bring back
+        constexpr double kSkyGone = 0.25;       // of the sky clipped: nothing left to bring back
         constexpr double kSkyLeast = 0.15;      // a sky under this share of the frame gets no lane
         constexpr double kSubjectUnder = 0.15;  // subject darker than its surroundings by this
+        constexpr double kTiltSure = 0.7;       // a horizon's tilt is believed from this confidence
         constexpr double kSkinDark = 0.35;      // skin whose median is under this is lifted
 
         struct RegionReading
@@ -556,6 +561,17 @@ namespace MediaDedup::Adjustments
     nlohmann::json AutoEnhance::planFor(const cv::Mat &picture_bgr8, double noise, const Regions &regions, const Kinds &kinds,
                                         Insight *insight)
     {
+        return planned(picture_bgr8, noise, regions, kinds, insight, true);
+    }
+
+    void AutoEnhance::diagnose(const cv::Mat &picture_bgr8, double noise, const Regions &regions, const Kinds &kinds, Insight &insight)
+    {
+        planned(picture_bgr8, noise, regions, kinds, &insight, false);
+    }
+
+    nlohmann::json AutoEnhance::planned(const cv::Mat &picture_bgr8, double noise, const Regions &regions, const Kinds &kinds,
+                                        Insight *insight, bool plan)
+    {
         nlohmann::json chain = nlohmann::json::array();
         if (picture_bgr8.empty())
             return chain;
@@ -564,7 +580,7 @@ namespace MediaDedup::Adjustments
         ChainEngine::ensure(frame, Frame::Domain::Encoded);
         const cv::Size size = frame.pixels.size();
         const bool sunset = kinds.count("sunset") > 0, fog = kinds.count("fog") > 0, night = kinds.count("night") > 0,
-                   snow = kinds.count("snow") > 0;
+                   snow = kinds.count("snow") > 0, indoor = kinds.count("indoor") > 0;
 
         // ---- 1. diagnose ------------------------------------------------
         Planes p = planesOf(frame.pixels);
@@ -637,7 +653,10 @@ namespace MediaDedup::Adjustments
             };
             saw("brightness", median, "Brightness " + number(median));
             saw("range", range, "Range " + number(range));
-            saw("haze", haze, "Haze " + number(haze));
+            if (grounded)
+                saw("haze", haze, "Haze " + number(haze));
+            if (sky.known)
+                insight->readings.emplace_back("ground.brightness", rest_at_first);
             saw("clipped_highlights", clipped, "Highlights clipped " + percent(clipped));
             saw("clipped_shadows", blocked, "Shadows blocked " + percent(blocked));
             if (noise >= 0)
@@ -664,14 +683,18 @@ namespace MediaDedup::Adjustments
                 insight->saw.push_back("Scene: " + k);
             double sure = 0;
             const double tilt = tiltOf(picture_bgr8, regions.sky, &sure);
+            insight->tilt = tilt;
+            insight->tilt_confidence = sure;
             if (sure > 0)
                 saw("tilt", tilt, "Horizon tilted " + number(std::abs(tilt), 1) + "\u00b0");
-            if (sure >= 0.7 && std::abs(tilt) >= 0.5 && std::abs(tilt) <= 4.0)
+            if (sure >= kTiltSure && std::abs(tilt) >= 0.5 && std::abs(tilt) <= 4.0)
             {
                 insight->straighten = std::round(tilt * 10.0) / 10.0;
                 insight->straighten_note = "Horizon tilted " + number(std::abs(tilt), 1) + "\u00b0";
             }
         }
+        if (!plan)
+            return chain;
         auto noted = [&](size_t from, const std::string &note) {
             for (size_t i = from; i < chain.size(); ++i)
                 if (!chain[i].contains("note"))
@@ -680,8 +703,10 @@ namespace MediaDedup::Adjustments
 
         // ---- 2. the whole picture ----------------------------------------
         size_t at = chain.size();
-        if (!one_hue && !sunset) // a sunset keeps its warmth
-            whiteBalance(chain, frame);
+        // A sunset keeps its warmth, a room under lamps half of it, and a night
+        // scene the colour of its lights.
+        if (!one_hue && !sunset && !night)
+            whiteBalance(chain, frame, indoor ? 0.5 : 0.0);
         noted(at, "A colour cast on the greys");
 
         // Dehaze, in proportion, before the tones are set (Levels' black
@@ -914,9 +939,18 @@ namespace MediaDedup::Adjustments
             if (node.contains("lanes") && node["lanes"].is_array())
             {
                 for (auto &lane : node["lanes"])
+                {
                     if (lane.contains("steps") && lane["steps"].is_array())
                         for (auto &step : lane["steps"])
                             drive(step);
+                    // The lane itself fades in with the slider: nothing of
+                    // it at 0, all of it from 1 on.
+                    lane["drivers"] = {{"strength",
+                                        {{"param", kParameter},
+                                         {"points", nlohmann::json::array({{0.0, 0.0}, {1.0, 1.0}, {1.5, 1.0}})},
+                                         {"declaration", declaration},
+                                         {"value", 1.0}}}};
+                }
                 return;
             }
             const AdjustmentTool *tool = ToolRegistry::instance().find(node.value("tool", std::string()));
@@ -1071,12 +1105,129 @@ namespace MediaDedup::Adjustments
         g_prepare = std::move(prepare);
     }
 
+    namespace
+    {
+        // What Auto is told about a file beside its pixels.
+        struct Gathered
+        {
+            AutoEnhance::Regions regions;
+            AutoEnhance::Kinds kinds;
+            double noise = -1;
+        };
+        Gathered gather(const std::string &file_path)
+        {
+            using Regions = AutoEnhance::Regions;
+            using Kinds = AutoEnhance::Kinds;
+            using KindsFor = AutoEnhance::KindsFor;
+            // The regions, from the detectors (each answers once per file and
+            // is the mask the lanes then render with).
+            Regions regions;
+            auto &masks = MaskService::instance();
+            const nlohmann::json refine = {{"refine", true}};
+            if (masks.coverage(file_path, "sky", refine, true, regions.sky) != MaskService::Status::Ready)
+                regions.sky = cv::Mat();
+            if (masks.coverage(file_path, "people", refine, true, regions.people) != MaskService::Status::Ready)
+                regions.people = cv::Mat();
+            // (The people detector also answers for an animal; skin is only
+            // looked for where a face was found too.)
+            if (!regions.people.empty())
+            {
+                cv::Mat faces;
+                if (masks.coverage(file_path, "faces", nlohmann::json::object(), true, faces) != MaskService::Status::Ready || faces.empty() ||
+                    cv::countNonZero(faces > 0.5f) == 0)
+                    regions.people = cv::Mat();
+            }
+            if (masks.coverage(file_path, "subject", refine, true, regions.subject) != MaskService::Status::Ready)
+                regions.subject = cv::Mat();
+            Kinds kinds;
+            {
+                KindsFor kinds_for;
+                {
+                    std::lock_guard<std::mutex> lock(g_mutex);
+                    kinds_for = g_kinds;
+                }
+                if (kinds_for)
+                    kinds = kinds_for(file_path);
+            }
+            const SceneSignals signals = SignalService::instance().forFile(file_path);
+            const double noise = signals.value(SceneSignals::kNoise, -1.0);
+            Gathered out;
+            out.regions = regions;
+            out.kinds = kinds;
+            out.noise = noise;
+            return out;
+        }
+    }
+
+    std::optional<std::map<std::string, double>> AutoEnhance::readingsFor(const std::string &file_path)
+    {
+        BaseLoader loader;
+        Prepare prepare;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            loader = g_loader;
+            prepare = g_prepare;
+        }
+        if (prepare)
+            prepare(file_path);
+        Size base_full{0, 0};
+        const cv::Mat base = loader ? loader(file_path, kMeasureSide, base_full) : cv::Mat();
+        if (base.empty())
+            return std::nullopt;
+        const Gathered seen = gather(file_path);
+        Insight insight;
+        diagnose(base, seen.noise, seen.regions, seen.kinds, insight);
+        static const std::map<std::string, const char *> paths = {
+            {"haze", PictureFacts::kHaze},
+            {"range", PictureFacts::kRange},
+            {"sky.brightness", PictureFacts::kSkyBrightness},
+            {"sky.clipped", PictureFacts::kSkyHighlights},
+            {"ground.brightness", PictureFacts::kGroundBrightness},
+            {"subject.brightness", PictureFacts::kSubjectBrightness},
+            {"skin.share", PictureFacts::kSkin},
+            {"skin.brightness", PictureFacts::kSkinBrightness}};
+        std::map<std::string, double> out;
+        for (const auto &[id, value] : insight.readings)
+        {
+            const auto path = paths.find(id);
+            if (path != paths.end())
+                out[path->second] = value;
+        }
+        if (insight.tilt_confidence >= kTiltSure)
+            out[PictureFacts::kTilt] = insight.tilt;
+        return out;
+    }
+
     bool AutoEnhance::isAutoNode(const nlohmann::json &node)
     {
         if (!node.is_object() || !node.contains("group") || !node["group"].is_object())
             return false;
         const std::string id = node["group"].value("id", std::string());
         return id.rfind(kGroupIdPrefix, 0) == 0;
+    }
+
+    bool AutoEnhance::isAutoGeometry(const nlohmann::json &node)
+    {
+        if (!node.is_object() || !node.contains(kGeometryMark) || !node[kGeometryMark].is_object() || !node.contains("params") ||
+            !node["params"].is_object())
+            return false;
+        const nlohmann::json &written = node[kGeometryMark].value("params", nlohmann::json::object());
+        if (!written.is_object() || written.empty())
+            return false;
+        for (auto it = written.begin(); it != written.end(); ++it)
+        {
+            if (!node["params"].contains(it.key()))
+                return false;
+            const nlohmann::json &now = node["params"][it.key()];
+            if (it->is_number() && now.is_number())
+            {
+                if (std::abs(it->get<double>() - now.get<double>()) > 1e-6)
+                    return false;
+            }
+            else if (*it != now)
+                return false;
+        }
+        return true;
     }
 
     AdjustmentStore::CommitResult AutoEnhance::apply(const std::string &file_path)
@@ -1106,9 +1257,12 @@ namespace MediaDedup::Adjustments
         const std::string current_text = AdjustmentStore::instance().documentJsonFor(file_path);
         if (!current_text.empty())
             RecipeStore::parseChain(current_text, current, error);
+        // (And without the lens and straighten steps Auto put in front,
+        // as long as they are still as Auto wrote them: one the user has
+        // changed since is the user's, and stays.)
         nlohmann::json rest = nlohmann::json::array();
         for (const auto &node : current)
-            if (!isAutoNode(node))
+            if (!isAutoNode(node) && !isAutoGeometry(node))
                 rest.push_back(node);
 
         // AUTO-2 (owner, 2026-12-28): Auto corrects the photograph itself.
@@ -1129,38 +1283,10 @@ namespace MediaDedup::Adjustments
             has_lens = has_lens || node.value("tool", std::string()) == LensTool::kId;
         }
 
-        // The regions, from the detectors (each answers once per file and
-        // is the mask the lanes then render with).
-        Regions regions;
-        auto &masks = MaskService::instance();
-        const nlohmann::json refine = {{"refine", true}};
-        if (masks.coverage(file_path, "sky", refine, true, regions.sky) != MaskService::Status::Ready)
-            regions.sky = cv::Mat();
-        if (masks.coverage(file_path, "people", refine, true, regions.people) != MaskService::Status::Ready)
-            regions.people = cv::Mat();
-        // (The people detector also answers for an animal; skin is only
-        // looked for where a face was found too.)
-        if (!regions.people.empty())
-        {
-            cv::Mat faces;
-            if (masks.coverage(file_path, "faces", nlohmann::json::object(), true, faces) != MaskService::Status::Ready || faces.empty() ||
-                cv::countNonZero(faces > 0.5f) == 0)
-                regions.people = cv::Mat();
-        }
-        if (masks.coverage(file_path, "subject", refine, true, regions.subject) != MaskService::Status::Ready)
-            regions.subject = cv::Mat();
-        Kinds kinds;
-        {
-            KindsFor kinds_for;
-            {
-                std::lock_guard<std::mutex> lock(g_mutex);
-                kinds_for = g_kinds;
-            }
-            if (kinds_for)
-                kinds = kinds_for(file_path);
-        }
-        const SceneSignals signals = SignalService::instance().forFile(file_path);
-        const double noise = signals.value(SceneSignals::kNoise, -1.0);
+        const Gathered seen = gather(file_path);
+        const Regions &regions = seen.regions;
+        const Kinds &kinds = seen.kinds;
+        const double noise = seen.noise;
         Insight insight;
         nlohmann::json nodes = planFor(base, noise, regions, kinds, &insight);
 
@@ -1221,7 +1347,10 @@ namespace MediaDedup::Adjustments
             first = false;
         }
         for (auto &n : geometry)
+        {
             n["id"] = AdjustmentDocument::newNodeId();
+            n[kGeometryMark] = {{"params", n["params"]}};
+        }
 
         auto assemble = [&](const nlohmann::json &front) {
             nlohmann::json merged = nlohmann::json::array();

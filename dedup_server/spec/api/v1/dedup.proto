@@ -1877,16 +1877,21 @@ service RecipesService {
   // step. Conditions are answered and driven values written for that
   // photograph first.
   rpc ApplyRecipe(ApplyRecipeRequest) returns (SetAdjustmentsResponse);
-  // Measures the photograph and saves the tools that correct it, as one
-  // group named "Auto". A new group goes at the end of the chain and
-  // corrects the photograph as it looks now. One that is already there is
-  // replaced in place and corrects the photograph as it reaches that
-  // place; steps after it are kept. A tool is left out when the photograph
-  // does not need it, and when a step before the group already sets what
-  // it would correct (colour, tone, saturation, noise or sharpness). A RAW
-  // file is developed first.
-  // INVALID_ARGUMENT: nothing to add; the message says whether the
-  // photograph needs nothing or the chain already sets it all.
+  // Reads the photograph (its tones, haze, noise, its sky, skin and subject,
+  // the kind of scene) and saves the tools that correct what it finds, as
+  // one group named "Auto" (spec/pipeline/v1/auto.md). The group goes at
+  // the front of the chain, behind any geometry and under everything else:
+  // Auto corrects the photograph itself, not the look on it. One that is
+  // already there is replaced. The group has one parameter, "auto"
+  // (SetChainParameters): 0 is the photograph as it was, 1 what Auto
+  // worked out, up to 1.5 half as much again. Each step carries a "note"
+  // with the reading that called for it, and the group's first step "saw",
+  // the readings as lines of text. Lens corrections (when the lens is
+  // known) and a straighten with its crop (when the chain has no geometry
+  // and a tilted horizon was found) go in front as steps of their own,
+  // marked "auto"; the next Auto replaces those the user has not changed.
+  // A RAW file is developed first.
+  // INVALID_ARGUMENT: the photograph needs nothing.
   // NOT_FOUND: the photograph could not be read.
   rpc AutoEnhance(AdjustmentsFileRequest) returns (SetAdjustmentsResponse);
   // Checks a condition and, when a file is given, answers it for that

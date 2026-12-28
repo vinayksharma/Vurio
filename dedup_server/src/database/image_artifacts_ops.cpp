@@ -7,7 +7,9 @@
 #include <Poco/Data/Statement.h>
 #include <Poco/Data/LOB.h>
 #include <Poco/Logger.h>
+#include <Poco/Data/RecordSet.h>
 #include <cmath>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -146,6 +148,35 @@ namespace MediaDedup
         catch (...)
         {
             Poco::Logger::get("ImageArtifactsOps").error("upsertEmbedding unknown exception");
+            return false;
+        }
+    }
+
+    bool ImageArtifactsOps::embeddingFor(DatabaseManager &db, const std::string &file_path, std::vector<float> &out)
+    {
+        out.clear();
+        try
+        {
+            auto lease = db.acquireSessionLease();
+            Session &sess = lease.get();
+            std::string path = file_path;
+            Statement stmt(sess);
+            stmt << "SELECT embedding FROM image_artifacts WHERE file_path=? AND embedding IS NOT NULL LIMIT 1", Keywords::use(path);
+            stmt.execute();
+            Poco::Data::RecordSet rs(stmt);
+            if (!rs.moveFirst())
+                return false;
+            const Poco::Data::BLOB blob = rs[0].extract<Poco::Data::BLOB>();
+            out.resize(blob.size() / sizeof(float));
+            if (out.empty())
+                return false;
+            std::memcpy(out.data(), blob.rawContent(), out.size() * sizeof(float));
+            return true;
+        }
+        catch (const std::exception &e)
+        {
+            Poco::Logger::get("ImageArtifactsOps").warning(std::string("embeddingFor: ") + e.what());
+            out.clear();
             return false;
         }
     }

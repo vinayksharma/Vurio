@@ -23,5 +23,8 @@ namespace MediaDedup
     public:
         static bool ensureTable(DatabaseManager &db);
         static bool upsertEmbedding(DatabaseManager &db, const ImageEmbeddingRecord &r);
+        // AUTO-2: the stored embedding of a file (unit length, as written).
+        // False when the file has none.
+        static bool embeddingFor(DatabaseManager &db, const std::string &file_path, std::vector<float> &out);
     };
 }

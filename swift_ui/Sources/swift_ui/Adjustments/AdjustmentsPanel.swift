@@ -877,7 +877,9 @@ private struct ChainRow: View {
             }
         }
         // AUTO-2: why Auto added the step (the reading that called for it).
-        if let note = node.note {
+        // A split's lanes say their own. For debugging only: Auto reads as
+        // a recipe, and a recipe's steps carry no commentary.
+        if AdjustmentsViewModel.showsAutoReasons, let note = node.note, !(node.lanes ?? []).contains(where: { $0.note != nil }) {
             Text(note)
                 .font(.system(size: 9))
                 .foregroundColor(Theme.textSecondary)
@@ -988,8 +990,8 @@ private struct GroupInspector: View {
                     .font(.system(size: 11))
                     .foregroundColor(Theme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                // AUTO-2: the readings Auto took of the photograph.
-                if let saw = saw, !saw.isEmpty {
+                // AUTO-2: the readings Auto took of the photograph (debugging only).
+                if AdjustmentsViewModel.showsAutoReasons, let saw = saw, !saw.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("What Auto saw")
                             .font(.system(size: 10, weight: .semibold))
@@ -1046,6 +1048,7 @@ private struct LaneRow: View {
         let colour = AdjustmentsViewModel.laneColor(laneIndex)
         let solo = model.soloLaneID == lane.id
         let overlay = model.shownOverlayLaneID == lane.id
+        VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 1).fill(colour).frame(width: 3)
                 .padding(.leading, CGFloat(max(0, depth - 1)) * 10)
@@ -1100,6 +1103,16 @@ private struct LaneRow: View {
             if let condition = lane.condition { ConditionBadge(condition: condition) }
             RowMuteButton(enabled: lane.enabled, what: "the lane", locked: model.isFullResPending) { model.setLaneEnabled(lane.id, !lane.enabled) }
             RowDeleteButton(help: "Remove the lane and its steps") { model.removeLane(lane.id) }
+        }
+        // AUTO-2: why Auto added the lane (debugging only).
+        if AdjustmentsViewModel.showsAutoReasons, let note = lane.note {
+            Text(note)
+                .font(.system(size: 9))
+                .foregroundColor(Theme.textSecondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, CGFloat(max(0, depth - 1)) * 10 + 45)
+        }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)

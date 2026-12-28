@@ -3,6 +3,7 @@
 #include "database/faces_ops.hpp"
 #include "adjustments/scene_signals.hpp"
 #include "adjustments/conditions.hpp"
+#include "database/image_artifacts_ops.hpp"
 #include "adjustments/picture_facts.hpp"
 #include "adjustments/mask_detectors.hpp"
 #include "adjustments/mask_service.hpp"
@@ -270,6 +271,21 @@ void GrpcServerCore::start(const std::string& instance_dir,
             },
             develop_raw);
 
+        // AUTO-2: the scene kinds, from the embedding the library keeps for
+        // every photograph and the search's text model.
+        MediaDedup::Adjustments::SceneKindService::instance().configure(
+            [db_shared](const std::string& file_path, std::vector<float>& out) {
+                return db_shared && MediaDedup::ImageArtifactsOps::embeddingFor(*db_shared, file_path, out);
+            },
+            [engine = text_search_engine_](const std::string& text, std::vector<float>& out) {
+                return engine && engine->embedText(text, out);
+            });
+        MediaDedup::Adjustments::AutoEnhance::configureKinds([](const std::string& file_path) {
+            MediaDedup::Adjustments::AutoEnhance::Kinds kinds;
+            for (const auto& k : MediaDedup::Adjustments::SceneKindService::instance().kindsFor(file_path)) kinds.insert(k);
+            return kinds;
+        });
+
         // SPEC-1 (docs/todo_pipeline_spec.md): what a pipeline condition
         // reads as `source`, beyond the exposure the signals already carry.
         MediaDedup::Adjustments::Conditions::configure([db_shared](const std::string& file_path) {
@@ -357,7 +373,23 @@ void GrpcServerCore::start(const std::string& instance_dir,
                     if (!db_shared) return true;
                     auto cached = MediaDedup::PreviewCacheOps::getPreview(*db_shared, file_path);
                     return !(cached && std::filesystem::exists(cached->cached_path));
-                });
+                },
+                // AUTO-2: what Auto reads of the photograph and its regions,
+                // from one look at it, and the scene kinds.
+                {FactService::Bundle{PictureFacts::readingPaths(),
+                                     [](const std::string& file_path) {
+                                         return MediaDedup::Adjustments::AutoEnhance::readingsFor(file_path);
+                                     }},
+                 FactService::Bundle{PictureFacts::kindPaths(),
+                                     [](const std::string& file_path) -> std::optional<std::map<std::string, double>> {
+                                         const auto scores =
+                                             MediaDedup::Adjustments::SceneKindService::instance().scoresFor(file_path);
+                                         if (scores.empty()) return std::nullopt; // no embedding yet
+                                         std::map<std::string, double> values;
+                                         for (const auto& [id, margin] : scores)
+                                             values[MediaDedup::Adjustments::SceneKinds::pathOf(id)] = margin >= 0 ? 1.0 : 0.0;
+                                         return values;
+                                     }}});
         }
 
         // CHAIN-6 (docs §8): export. Native-resolution base through the
@@ -486,6 +518,8 @@ void GrpcServerCore::stop() {
         MediaDedup::Adjustments::SignalService::instance().reset(); // LOOK-4: lets go of the database
         MediaDedup::Adjustments::Conditions::configure(nullptr);    // SPEC-1: likewise
         MediaDedup::Adjustments::FactService::instance().reset();   // CAP-1a: likewise
+        MediaDedup::Adjustments::SceneKindService::instance().reset(); // AUTO-2: likewise (the database, the text model)
+        MediaDedup::Adjustments::AutoEnhance::configureKinds(nullptr);
         Poco::Logger::get("GrpcServerCore").information("gRPC Server stopped.");
     }
     if (!instance_dir_.empty()) {

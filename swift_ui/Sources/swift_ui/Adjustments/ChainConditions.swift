@@ -298,4 +298,11 @@ extension ChainNode {
     var note: String? { (extras["note"] as? String).flatMap { $0.isEmpty ? nil : $0 } }
     /// The readings Auto took of the photograph, on its group's first step.
     var saw: [String]? { extras["saw"] as? [String] }
+    /// A lens or straighten step Auto put in front of the chain.
+    var isAutoGeometry: Bool { extras["auto"] != nil }
+}
+
+extension Lane {
+    /// Why Auto added the lane ("Sky 6% clipped").
+    var note: String? { (extras["note"] as? String).flatMap { $0.isEmpty ? nil : $0 } }
 }

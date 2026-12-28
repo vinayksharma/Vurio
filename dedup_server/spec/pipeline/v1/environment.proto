@@ -57,6 +57,25 @@ message Scene {
   // from the pixels, so it is true for a colour file somebody converted
   // and false for a colour scan of a black-and-white print with a stain.
   optional bool monochrome = 9;
+  // What Auto reads (auto.md, "The readings"). Costly: each is measured
+  // only for a pipeline whose conditions read it.
+  // Haze over the ground: 0 clear, 1 a veil over everything. Absent for a
+  // picture with no sky over it (haze is only judged outdoors).
+  optional double haze = 10;
+  // The spread of the tones: the 99th minus the 1st percentile of luma,
+  // 0 flat grey, 1 black to white.
+  optional double range = 11;
+  // The degrees the picture has to be turned clockwise to level its
+  // horizon (negative: anticlockwise). Absent when no straight horizon
+  // was found with confidence.
+  optional double tilt = 12;
+  // The kind of scene, from the photograph's CLIP embedding (auto.md,
+  // "Scene kinds"). Absent until the library has looked at the photograph.
+  optional bool sunset = 13; // a sunset or a sunrise
+  optional bool night = 14;
+  optional bool fog = 15;    // fog or mist
+  optional bool snow = 16;
+  optional bool indoor = 17; // indoors under warm lamp light
 }
 
 // What is in the picture.
@@ -73,4 +92,14 @@ message Content {
   optional double sky = 2;
   optional double people = 3;
   optional double subject = 4;
+  // What Auto reads of the regions (auto.md, "The readings"), each 0..1
+  // and absent when the region is under 3% of the picture or its detector
+  // is not installed. Brightness is the median luma as encoded, 0 black,
+  // 1 white. Costly, as the three above.
+  optional double sky_brightness = 5;
+  optional double sky_highlights = 6;    // the share of the sky that is clipped to white
+  optional double ground_brightness = 7; // everything that is not sky; absent without a sky
+  optional double subject_brightness = 8;
+  optional double skin = 9;              // how much of the picture is skin, where a face was found
+  optional double skin_brightness = 10;
 }

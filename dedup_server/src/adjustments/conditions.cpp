@@ -134,7 +134,11 @@ namespace MediaDedup::Adjustments::Conditions
                 nlohmann::json &variable = values[path.substr(0, dot)];
                 if (!variable.is_object())
                     variable = nlohmann::json::object();
-                variable[path.substr(dot + 1)] = value;
+                // (A scene kind is a bool to a condition.)
+                if (PictureFacts::isBool(path))
+                    variable[path.substr(dot + 1)] = value != 0.0;
+                else
+                    variable[path.substr(dot + 1)] = value;
             }
         }
 

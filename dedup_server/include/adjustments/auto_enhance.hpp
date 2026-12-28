@@ -35,7 +35,9 @@
 #include "adjustments/adjustment_store.hpp"
 #include "adjustments/frame.hpp"
 #include <functional>
+#include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
 #include <utility>
 #include <vector>
@@ -96,13 +98,22 @@ namespace MediaDedup::Adjustments
             std::vector<std::string> saw; // the readings as lines of text
             double straighten = 0;
             std::string straighten_note;
+            double tilt = 0, tilt_confidence = 0; // as tiltOf gives them
         };
         // The scene kinds that hold for the photograph: any of "sunset",
-        // "fog", "night", "snow". They switch steps off or move targets;
-        // they never solve a value.
+        // "fog", "night", "snow", "indoor" (SceneKinds::catalogue). They
+        // switch steps off or move targets; they never solve a value.
         using Kinds = std::set<std::string>;
         static nlohmann::json planFor(const cv::Mat &picture_bgr8, double noise, const Regions &regions, const Kinds &kinds,
                                       Insight *insight = nullptr);
+
+        // The readings alone, with no plan made: `insight` as planFor
+        // fills it.
+        static void diagnose(const cv::Mat &picture_bgr8, double noise, const Regions &regions, const Kinds &kinds, Insight &insight);
+        // The readings of a file as condition values, by path
+        // (PictureFacts::readingPaths; a reading the photograph does not
+        // have is left out). nullopt when the photograph cannot be read.
+        static std::optional<std::map<std::string, double>> readingsFor(const std::string &file_path);
 
         // The one "Auto" parameter (CAP-1b): every value of `nodes` that
         // is not its tool's default follows it, from the default at 0
@@ -134,5 +145,14 @@ namespace MediaDedup::Adjustments
         static AdjustmentStore::CommitResult apply(const std::string &file_path);
 
         static bool isAutoNode(const nlohmann::json &node);
+        // A lens or straighten step Auto put in front of the chain carries
+        // this key with the params as Auto wrote them. True while the step
+        // still has those values: the next Auto then replaces it.
+        static constexpr const char *kGeometryMark = "auto";
+        static bool isAutoGeometry(const nlohmann::json &node);
+
+    private:
+        static nlohmann::json planned(const cv::Mat &picture_bgr8, double noise, const Regions &regions, const Kinds &kinds,
+                                      Insight *insight, bool plan);
     };
 }

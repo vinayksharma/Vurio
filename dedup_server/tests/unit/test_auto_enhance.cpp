@@ -7,6 +7,9 @@
 #include "adjustments/drivers.hpp"
 #include "adjustments/render_plan.hpp"
 #include "adjustments/tool_registry.hpp"
+#include <cstdlib>
+#include <fstream>
+#include <functional>
 #include <gtest/gtest.h>
 #include <opencv2/imgproc.hpp>
 #include <random>
@@ -628,6 +631,12 @@ TEST(AutoPaletteTest, ASunsetKeepsItsWarmth)
     cv::multiply(warm, cv::Scalar(0.85, 1.0, 1.15), warm);
     ASSERT_NE(nodeOf(AutoEnhance::planFor(warm, -1, AutoEnhance::Regions(), {}), "white_balance"), nullptr);
     EXPECT_EQ(nodeOf(AutoEnhance::planFor(warm, -1, AutoEnhance::Regions(), {"sunset"}), "white_balance"), nullptr);
+    // A room under lamps keeps half of it.
+    const nlohmann::json plain = AutoEnhance::planFor(warm, -1, AutoEnhance::Regions(), {});
+    const nlohmann::json room = AutoEnhance::planFor(warm, -1, AutoEnhance::Regions(), {"indoor"});
+    ASSERT_NE(nodeOf(room, "white_balance"), nullptr) << room.dump();
+    EXPECT_NEAR((*nodeOf(room, "white_balance"))["params"]["temperature"].get<double>(),
+                (*nodeOf(plain, "white_balance"))["params"]["temperature"].get<double>() / 2, 0.011);
 }
 
 TEST(AutoPaletteTest, EveryValueFollowsTheOneAutoParameter)
@@ -724,3 +733,452 @@ TEST(AutoPaletteTest, ATiltedHorizonIsMeasuredAndALevelOneIsLeft)
     EXPECT_NEAR(insight.straighten, -2.0, 0.4);
     EXPECT_FALSE(insight.straighten_note.empty());
 }
+
+// AUTO-2 §3: a step that does what it was added for but makes something
+// else worse is halved, and dropped when the half does too.
+TEST(AutoPaletteTest, AStepThatMakesSomethingElseWorseIsDropped)
+{
+    // `specks`: the 8-bit level of highlights on the subject (0 = none).
+    auto scene = [](int specks, AutoEnhance::Regions &regions) {
+        cv::Mat picture(360, 480, CV_8UC3);
+        std::mt19937 rng(3);
+        std::uniform_int_distribution<int> jitter(-6, 6);
+        regions.subject = cv::Mat::zeros(picture.size(), CV_32FC1);
+        const cv::Rect body(170, 90, 140, 220);
+        for (int y = 0; y < picture.rows; ++y)
+            for (int x = 0; x < picture.cols; ++x)
+            {
+                const bool in = body.contains(cv::Point(x, y));
+                int v = (in ? 45 + ((x / 10 + y / 10) % 2) * 25 : 170 + ((x / 16 + y / 16) % 2) * 20) + jitter(rng);
+                if (in && specks && (x / 10) % 3 == 0 && (y / 10) % 2 == 0)
+                    v = specks;
+                // (White is already in the picture: the tone step leaves it be.)
+                if (x < 60 && y < 40)
+                    v = 253;
+                picture.at<cv::Vec3b>(y, x) = {cv::saturate_cast<uchar>(v), cv::saturate_cast<uchar>(v), cv::saturate_cast<uchar>(v)};
+                if (in)
+                    regions.subject.at<float>(y, x) = 1.0f;
+            }
+        return picture;
+    };
+    AutoEnhance::Regions regions;
+    const nlohmann::json whole = AutoEnhance::planFor(scene(0, regions), -1, regions, {});
+    const nlohmann::json *lane = laneOf(whole, "subject");
+    ASSERT_NE(lane, nullptr) << whole.dump();
+    EXPECT_GT((*lane)["steps"][0]["params"]["ev"].get<double>(), 0);
+    // Highlights the lift leaves under white: it stays.
+    EXPECT_NE(laneOf(AutoEnhance::planFor(scene(200, regions), -1, regions, {}), "subject"), nullptr);
+    // Highlights the lift would clip. Half the lift would spare them, but
+    // moves the subject too little to count as lifting it: no lane.
+    const nlohmann::json chain = AutoEnhance::planFor(scene(243, regions), -1, regions, {});
+    EXPECT_EQ(laneOf(chain, "subject"), nullptr) << "lifting it would clip its highlights: " << chain.dump();
+}
+
+// AUTO-2 §2: the rows of the palette not covered above, firing and not.
+TEST(AutoPaletteTest, DeepShadowsAreOpenedAndDarkSkinIsLifted)
+{
+    // The foot of the picture down in the dark under a well exposed rest.
+    cv::Mat contrasty(360, 480, CV_8UC3);
+    std::mt19937 rng(5);
+    std::uniform_int_distribution<int> jitter(-8, 8);
+    for (int y = 0; y < contrasty.rows; ++y)
+        for (int x = 0; x < contrasty.cols; ++x)
+        {
+            const int v = (y < 260 ? 120 + ((x / 12 + y / 12) % 2) * 120 : 12 + ((x / 12 + y / 12) % 2) * 10) + jitter(rng);
+            contrasty.at<cv::Vec3b>(y, x) = {cv::saturate_cast<uchar>(v), cv::saturate_cast<uchar>(v + 3), cv::saturate_cast<uchar>(v + 6)};
+        }
+    const nlohmann::json opened = AutoEnhance::planFor(contrasty, -1, AutoEnhance::Regions(), {});
+    const nlohmann::json *tone = nodeOf(opened, "local_tone");
+    ASSERT_NE(tone, nullptr) << opened.dump();
+    EXPECT_GT((*tone)["params"]["shadows"].get<double>(), 0);
+    EXPECT_FALSE(tone->value("note", std::string()).empty());
+    EXPECT_EQ(nodeOf(AutoEnhance::planFor(contrasty, -1, AutoEnhance::Regions(), {"night"}), "local_tone"), nullptr)
+        << "at night the dark is the picture";
+
+    // A face in shade in front of a bright wall.
+    auto portrait = [&](int skin_level, AutoEnhance::Regions &regions) {
+        cv::Mat picture(360, 480, CV_8UC3);
+        regions.people = cv::Mat::zeros(picture.size(), CV_32FC1);
+        for (int y = 0; y < picture.rows; ++y)
+            for (int x = 0; x < picture.cols; ++x)
+            {
+                const double dx = (x - 240) / 90.0, dy = (y - 180) / 120.0;
+                const bool in = dx * dx + dy * dy < 1.0;
+                const int j = jitter(rng);
+                if (in)
+                {
+                    // Skin: red over green over blue.
+                    picture.at<cv::Vec3b>(y, x) = {cv::saturate_cast<uchar>(skin_level * 0.55 + j), cv::saturate_cast<uchar>(skin_level * 0.75 + j),
+                                                   cv::saturate_cast<uchar>(skin_level + j)};
+                    regions.people.at<float>(y, x) = 1.0f;
+                }
+                else
+                {
+                    const int v = 150 + ((x / 16 + y / 16) % 2) * 60 + j;
+                    picture.at<cv::Vec3b>(y, x) = {cv::saturate_cast<uchar>(v), cv::saturate_cast<uchar>(v), cv::saturate_cast<uchar>(v)};
+                }
+            }
+        return picture;
+    };
+    AutoEnhance::Regions dark_regions, lit_regions;
+    const cv::Mat dark = portrait(70, dark_regions), lit = portrait(190, lit_regions);
+    AutoEnhance::Insight insight;
+    const nlohmann::json lifted = AutoEnhance::planFor(dark, -1, dark_regions, {}, &insight);
+    const nlohmann::json *lane = laneOf(lifted, "skin");
+    ASSERT_NE(lane, nullptr) << lifted.dump();
+    EXPECT_GT((*lane)["steps"][0]["params"]["ev"].get<double>(), 0);
+    bool said = false;
+    for (const auto &line : insight.saw)
+        said = said || line.rfind("Skin ", 0) == 0;
+    EXPECT_TRUE(said);
+    EXPECT_EQ(laneOf(AutoEnhance::planFor(lit, -1, lit_regions, {}), "skin"), nullptr);
+    EXPECT_EQ(laneOf(AutoEnhance::planFor(dark, -1, AutoEnhance::Regions(), {}), "skin"), nullptr) << "no people found: no skin";
+}
+
+// AUTO-2 §1: the readings alone are the ones the plan was made from, and a
+// lane follows the one Auto parameter with its strength.
+TEST(AutoPaletteTest, TheReadingsCanBeTakenWithoutAPlan)
+{
+    AutoEnhance::Regions regions;
+    const cv::Mat picture = landscape(0.93, 0.35, regions.sky);
+    AutoEnhance::Insight planned, alone;
+    nlohmann::json chain = AutoEnhance::planFor(picture, -1, regions, {"snow"}, &planned);
+    AutoEnhance::diagnose(picture, -1, regions, {"snow"}, alone);
+    EXPECT_EQ(alone.readings, planned.readings);
+    EXPECT_EQ(alone.saw, planned.saw);
+    std::map<std::string, double> by_id(alone.readings.begin(), alone.readings.end());
+    for (const char *id : {"range", "haze", "sky.share", "sky.brightness", "sky.clipped", "ground.brightness"})
+        EXPECT_TRUE(by_id.count(id)) << id;
+    EXPECT_GT(by_id["sky.brightness"], by_id["ground.brightness"] + 0.3);
+    EXPECT_FALSE(by_id.count("subject.brightness"));
+    // No sky found: haze is not judged.
+    AutoEnhance::Insight skyless;
+    AutoEnhance::diagnose(picture, -1, AutoEnhance::Regions(), {}, skyless);
+    for (const auto &reading : skyless.readings)
+        EXPECT_NE(reading.first, "haze");
+
+    chain = AutoEnhance::planFor(picture, -1, regions, {});
+    AutoEnhance::addParameter(chain);
+    const nlohmann::json *lane = laneOf(chain, "sky");
+    ASSERT_NE(lane, nullptr);
+    ASSERT_TRUE(lane->contains("drivers") && (*lane)["drivers"].contains("strength")) << lane->dump();
+    std::string error;
+    ASSERT_TRUE(Drivers::validate(chain, ToolRegistry::instance(), error)) << error;
+    nlohmann::json none = chain;
+    ASSERT_TRUE(Drivers::setParameters(none, {{AutoEnhance::kParameter, 0.0}}, ToolRegistry::instance(), nullptr, error)) << error;
+    EXPECT_NEAR((*laneOf(none, "sky"))["merge"]["strength"].get<double>(), 0.0, 1e-9);
+    nlohmann::json more = chain;
+    ASSERT_TRUE(Drivers::setParameters(more, {{AutoEnhance::kParameter, 1.5}}, ToolRegistry::instance(), nullptr, error)) << error;
+    EXPECT_NEAR((*laneOf(more, "sky"))["merge"]["strength"].get<double>(), 1.0, 1e-9);
+}
+
+// AUTO-2 §5: a lens or straighten step Auto wrote is Auto's until the user
+// changes it.
+TEST(AutoPaletteTest, AutosOwnGeometryIsKnownUntilItIsChanged)
+{
+    nlohmann::json rotate = {{"tool", "rotate"},
+                             {"params", {{"angle", 1.4}, {"version", 1}}},
+                             {AutoEnhance::kGeometryMark, {{"params", {{"angle", 1.4}}}}}};
+    EXPECT_TRUE(AutoEnhance::isAutoGeometry(rotate));
+    rotate["params"]["angle"] = 2.0;
+    EXPECT_FALSE(AutoEnhance::isAutoGeometry(rotate)) << "the user's now";
+    EXPECT_FALSE(AutoEnhance::isAutoGeometry({{"tool", "rotate"}, {"params", {{"angle", 1.4}}}}));
+    nlohmann::json lens = {{"tool", "lens"},
+                           {"params", {{"profile", "A lens"}, {"distortion", 0.02}}},
+                           {AutoEnhance::kGeometryMark, {{"params", {{"profile", "A lens"}, {"distortion", 0.02}}}}}};
+    EXPECT_TRUE(AutoEnhance::isAutoGeometry(lens));
+    lens["params"]["profile"] = "Another";
+    EXPECT_FALSE(AutoEnhance::isAutoGeometry(lens));
+}
+
+// ---------------------------------------------------------------------------
+// AUTO-2: the published vectors (spec/pipeline/v1/auto_conformance.json).
+// Each is a small picture, the regions and scene kinds it is given, the
+// readings Auto must take of it and the steps it must plan.
+// ---------------------------------------------------------------------------
+#ifdef VURIO_SPEC_DIR
+namespace
+{
+    using json = nlohmann::json;
+    const int kVectorWidth = 64, kVectorHeight = 48;
+    const double kReadingTolerance = 0.01, kValueTolerance = 0.02;
+    std::string autoVectorsPath() { return std::string(VURIO_SPEC_DIR) + "/pipeline/v1/auto_conformance.json"; }
+
+    // A picture from a rule, with no randomness: 8-bit R, G, B.
+    using Pixel = std::function<cv::Vec3d(int x, int y)>; // r, g, b in 0..1
+    json pictureOf(const Pixel &pixel)
+    {
+        json values = json::array();
+        for (int y = 0; y < kVectorHeight; ++y)
+            for (int x = 0; x < kVectorWidth; ++x)
+            {
+                const cv::Vec3d c = pixel(x, y);
+                for (int k = 0; k < 3; ++k)
+                    values.push_back(static_cast<int>(std::lround(std::clamp(c[k], 0.0, 1.0) * 255.0)));
+            }
+        return values;
+    }
+    // A texture without randomness: a checker of `cell` pixels (0 or 1) and a small ripple.
+    double checker(int x, int y, int cell) { return ((x / cell + y / cell) % 2) ? 1.0 : 0.0; }
+    double ripple(int x, int y) { return (((x * 7 + y * 13) % 5) - 2) / 255.0 * 3.0; }
+
+    cv::Mat inputOf(const json &vector)
+    {
+        const int w = vector.value("width", 0), h = vector.value("height", 0);
+        cv::Mat img(h, w, CV_8UC3);
+        const json &values = vector["input"];
+        size_t i = 0;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x, i += 3)
+                img.at<cv::Vec3b>(y, x) = {static_cast<uchar>(values[i + 2].get<int>()), static_cast<uchar>(values[i + 1].get<int>()),
+                                           static_cast<uchar>(values[i].get<int>())};
+        return img;
+    }
+    // A region is the union of rectangles [x, y, width, height], coverage 1 inside.
+    cv::Mat regionOf(const json &vector, const char *name)
+    {
+        if (!vector.contains("regions") || !vector["regions"].contains(name))
+            return cv::Mat();
+        cv::Mat cover = cv::Mat::zeros(vector.value("height", 0), vector.value("width", 0), CV_32FC1);
+        for (const json &r : vector["regions"][name])
+            cover(cv::Rect(r[0].get<int>(), r[1].get<int>(), r[2].get<int>(), r[3].get<int>())).setTo(1.0f);
+        return cover;
+    }
+    // What Auto plans, without the words: tool, params, and a split's lanes
+    // by the source of their mask.
+    json bare(const json &chain)
+    {
+        json out = json::array();
+        for (const json &node : chain)
+        {
+            if (node.contains("lanes"))
+            {
+                json lanes = json::array();
+                for (const json &lane : node["lanes"])
+                    lanes.push_back({{"source", lane["mask"]["components"][0].value("source", "")}, {"steps", bare(lane["steps"])}});
+                out.push_back({{"tool", "split"}, {"lanes", lanes}});
+                continue;
+            }
+            json params = node.value("params", json::object());
+            params.erase("version");
+            out.push_back({{"tool", node.value("tool", "")}, {"params", params}});
+        }
+        return out;
+    }
+    void run(const json &vector, json &readings, json &plan)
+    {
+        AutoEnhance::Regions regions;
+        regions.sky = regionOf(vector, "sky");
+        regions.people = regionOf(vector, "people");
+        regions.subject = regionOf(vector, "subject");
+        AutoEnhance::Kinds kinds;
+        for (const json &k : vector.value("kinds", json::array()))
+            kinds.insert(k.get<std::string>());
+        AutoEnhance::Insight insight;
+        plan = bare(AutoEnhance::planFor(inputOf(vector), vector.value("noise", -1.0), regions, kinds, &insight));
+        readings = json::object();
+        for (const auto &[id, value] : insight.readings)
+            readings[id] = std::round(value * 1e4) / 1e4;
+    }
+    // Same shape, same words, numbers within `tolerance`.
+    bool near(const json &a, const json &b, double tolerance, std::string &where, const std::string &at = "")
+    {
+        if (a.is_number() && b.is_number())
+        {
+            if (std::abs(a.get<double>() - b.get<double>()) <= tolerance)
+                return true;
+            where = at + ": " + a.dump() + " against " + b.dump();
+            return false;
+        }
+        if (a.type() != b.type() || a.size() != b.size())
+        {
+            where = at + ": " + a.dump() + " against " + b.dump();
+            return false;
+        }
+        if (a.is_object())
+        {
+            for (auto it = a.begin(); it != a.end(); ++it)
+                if (!b.contains(it.key()) || !near(*it, b[it.key()], tolerance, where, at + "." + it.key()))
+                {
+                    if (where.empty())
+                        where = at + "." + it.key() + " is missing";
+                    return false;
+                }
+            return true;
+        }
+        if (a.is_array())
+        {
+            for (size_t i = 0; i < a.size(); ++i)
+                if (!near(a[i], b[i], tolerance, where, at + "[" + std::to_string(i) + "]"))
+                    return false;
+            return true;
+        }
+        if (a != b)
+            where = at + ": " + a.dump() + " against " + b.dump();
+        return a == b;
+    }
+
+    json buildAutoVectors()
+    {
+        json vectors = json::array();
+        auto add = [&](const std::string &name, const std::string &about, const Pixel &pixel, json regions = json::object(),
+                       json kinds = json::array(), double noise = -1.0) {
+            json v = {{"name", name}, {"about", about}, {"width", kVectorWidth}, {"height", kVectorHeight}, {"input", pictureOf(pixel)}};
+            if (!regions.empty())
+                v["regions"] = regions;
+            if (!kinds.empty())
+                v["kinds"] = kinds;
+            if (noise >= 0)
+                v["noise"] = noise;
+            json readings, plan;
+            run(v, readings, plan);
+            v["readings"] = readings;
+            v["plan"] = plan;
+            vectors.push_back(v);
+        };
+        const int W = kVectorWidth, H = kVectorHeight;
+        auto grey = [](double v) { return cv::Vec3d(v, v, v); };
+        // Greys from black to white with coloured patches: nothing to correct but softness.
+        const Pixel good = [=](int x, int y) {
+            if (y >= 36 && x < 21)
+                return cv::Vec3d(0.75, 0.25, 0.2);
+            if (y >= 36 && x < 42)
+                return cv::Vec3d(0.2, 0.6, 0.25);
+            if (y >= 36)
+                return cv::Vec3d(0.2, 0.3, 0.75);
+            return grey(0.02 + 0.96 * (x / 4) / 15.0 + ripple(x, y));
+        };
+        add("a good picture", "Tones from black to white, greys with no cast, ordinary colour: a light sharpen and nothing else.", good);
+        add("a black frame", "Nothing lit: no readings worth acting on and no plan.", [=](int, int) { return grey(0.0); });
+        add("dark and flat", "The tones sit between 0.08 and 0.3: Levels sets the ends and lifts the middle.",
+            [=](int x, int y) { return grey(0.08 + 0.22 * (x / 4) / 15.0 + ripple(x, y) * 0.3); });
+        // The same greys under amber light.
+        const Pixel warm = [=](int x, int y) {
+            const cv::Vec3d c = good(x, y);
+            return cv::Vec3d(c[0] * 1.12, c[1], c[2] * 0.84);
+        };
+        add("a cast on the greys", "Amber light on grey things: White balance takes most of it out.", warm);
+        add("a cast, at sunset", "The same picture known to be a sunset: the warmth stays.", warm, json::object(), {"sunset"});
+        add("a cast, indoors", "The same picture known to be a room under lamps: half the warmth stays.", warm, json::object(), {"indoor"});
+        add("a cast, at night", "The same picture known to be a night scene: its lights keep their colour.", warm, json::object(), {"night"});
+        add("a noisy picture", "The good picture with the noise signal at 0.7: Denoise goes first and the sharpen is lighter.", good,
+            json::object(), json::array(), 0.7);
+        // A sky over textured ground.
+        auto land = [=](double sky_light, double ground_light, double lift) {
+            return Pixel([=](int x, int y) {
+                if (y < 21)
+                {
+                    const double v = lift + (1 - lift) * (sky_light + 0.01 * ((x / 8) % 2));
+                    return cv::Vec3d(v * 0.86, v * 0.93, v);
+                }
+                const double v = lift + (1 - lift) * std::clamp(ground_light * (0.12 + 0.88 * checker(x, y, 3)) + ripple(x, y), 0.0, 1.0);
+                return cv::Vec3d(v * 0.85, v, v * 0.7);
+            });
+        };
+        const json sky = {{"sky", json::array({json::array({0, 0, W, 21})})}};
+        add("a bright sky", "A sky far brighter than the ground under it: a sky lane brings it down.", land(0.93, 0.35, 0.0), sky);
+        add("a sky clipped away", "A sky with nothing left in it (white all over): there is nothing to bring back, so no lane.",
+            land(1.0, 0.35, 0.0), sky);
+        add("an ordinary sky", "A sky no brighter than it should be: no lane.", land(0.6, 0.45, 0.0), sky);
+        add("haze", "Everything lifted off black by a veil: Dehaze, in proportion.", land(0.75, 0.5, 0.3), sky);
+        add("haze, in fog", "The same picture known to be fog: it keeps its veil.", land(0.75, 0.5, 0.3), sky, {"fog"});
+        add("haze, no sky found", "The same picture with no sky detected: not known to be outdoors, no Dehaze and no haze reading.",
+            land(0.75, 0.5, 0.3));
+        // A dark figure in front of a light wall.
+        const cv::Rect body(22, 12, 20, 32);
+        const Pixel figure = [=](int x, int y) {
+            if (body.contains(cv::Point(x, y)))
+                return grey(0.18 + 0.1 * checker(x, y, 2) + ripple(x, y));
+            return grey(0.66 + 0.08 * checker(x, y, 4) + ripple(x, y));
+        };
+        const json subject = {{"subject", json::array({json::array({body.x, body.y, body.width, body.height})})}};
+        add("a dark subject", "The subject darker than what is around it: a subject lane lifts it.", figure, subject);
+        add("a dark subject, at night", "The same picture known to be a night scene: the dark is the picture.", figure, subject, {"night"});
+        add("deep shadows", "A picture that spans black to white with a good part of it in deep shadow: Shadows & Highlights opens the shadows.",
+            [=](int x, int y) {
+                if (x < 2)
+                    return grey(0.016); // (near black is in the picture: Levels leaves the shadows where they are)
+                if (y < 22)
+                    return grey(0.5 + 0.45 * checker(x, y, 3) + ripple(x, y));
+                return grey(0.09 + 0.41 * checker(x, y, 3) + ripple(x, y) * 0.5);
+            });
+        (void)H;
+        return {{"format", "vurio-auto-conformance"},
+                {"version", 1},
+                {"about", "Vectors of Auto (auto.md). `input` is a picture of `width` x `height` 8-bit sRGB values, R, G, B, row by row. "
+                          "`regions` gives the detected regions (sky, people, subject), each as rectangles [x, y, width, height] with "
+                          "coverage 1 inside; `kinds` the scene kinds that hold; `noise` the noise signal (absent: unknown). "
+                          "`readings` is what Auto must measure and `plan` the steps it must add, in order: a tool and its params, or "
+                          "a split with its lanes by the source of their mask. Numbers agree within the tolerances; the tools, their "
+                          "order and the lanes agree exactly."},
+                {"reading_tolerance", kReadingTolerance},
+                {"value_tolerance", kValueTolerance},
+                {"vectors", vectors}};
+    }
+
+    std::string writeAutoVectors(const json &file)
+    {
+        // One vector to a line pair: its picture on one line, the rest readable.
+        std::ostringstream out;
+        out << "{\n";
+        for (const char *key : {"format", "version", "about", "reading_tolerance", "value_tolerance"})
+            out << "  \"" << key << "\": " << file[key].dump() << ",\n";
+        out << "  \"vectors\": [\n";
+        const json &vectors = file["vectors"];
+        for (size_t i = 0; i < vectors.size(); ++i)
+        {
+            out << "    {\n";
+            bool first = true;
+            for (auto it = vectors[i].begin(); it != vectors[i].end(); ++it)
+            {
+                out << (first ? "" : ",\n") << "      \"" << it.key() << "\": " << it->dump();
+                first = false;
+            }
+            out << "\n    }" << (i + 1 < vectors.size() ? ",\n" : "\n");
+        }
+        out << "  ]\n}\n";
+        return out.str();
+    }
+}
+
+TEST(AutoConformance, AutoPlansEveryPublishedVector)
+{
+    if (std::getenv("VURIO_UPDATE_AUTO_VECTORS"))
+        std::ofstream(autoVectorsPath()) << writeAutoVectors(buildAutoVectors());
+    std::ifstream in(autoVectorsPath());
+    ASSERT_TRUE(in.good()) << autoVectorsPath() << " is missing: run this test once with VURIO_UPDATE_AUTO_VECTORS=1";
+    const json file = json::parse(in, nullptr, false);
+    ASSERT_TRUE(file.is_object());
+    EXPECT_EQ(file.value("format", ""), "vurio-auto-conformance");
+    const double reading_tolerance = file.value("reading_tolerance", 0.0), value_tolerance = file.value("value_tolerance", 0.0);
+    std::set<std::string> tools, lanes;
+    for (const json &v : file["vectors"])
+    {
+        json readings, plan;
+        run(v, readings, plan);
+        std::string where;
+        EXPECT_TRUE(near(v["readings"], readings, reading_tolerance, where)) << v.value("name", "") << ": readings" << where;
+        where.clear();
+        EXPECT_TRUE(near(v["plan"], plan, value_tolerance, where)) << v.value("name", "") << ": plan" << where << "\n" << plan.dump();
+        for (const json &node : plan)
+        {
+            tools.insert(node.value("tool", ""));
+            if (node.contains("lanes"))
+                for (const json &lane : node["lanes"])
+                    lanes.insert(lane.value("source", ""));
+        }
+        // What is planned is a chain the engine takes.
+        AutoEnhance::Regions regions;
+        regions.sky = regionOf(v, "sky");
+        regions.people = regionOf(v, "people");
+        regions.subject = regionOf(v, "subject");
+        std::string error;
+        EXPECT_TRUE(compiles(AutoEnhance::planFor(inputOf(v), v.value("noise", -1.0), regions, {}), error)) << v.value("name", "") << error;
+    }
+    // Every row of the palette that needs no detector of its own is in a vector.
+    for (const char *tool : {"denoise", "white_balance", "dehaze", "levels", "local_tone", "split", "sharpen"})
+        EXPECT_TRUE(tools.count(tool)) << tool;
+    for (const char *source : {"sky", "subject"})
+        EXPECT_TRUE(lanes.count(source)) << source;
+}
+#endif
