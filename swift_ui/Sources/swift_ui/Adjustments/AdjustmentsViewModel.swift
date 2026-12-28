@@ -1278,6 +1278,10 @@ final class AdjustmentsViewModel: ObservableObject {
         let clamped = min(max(value, knob.min), knob.max)
         knobDrafts[group.id + "/" + knob.id] = clamped
         knobPending = (group.id, knob.id, clamped, interactive ? nil : "\(group.name): \(knob.label)")
+        // The picture follows a recipe's slider as it follows a tool's. It
+        // counts as moving until the server has answered its last position:
+        // only then is there an edit to hold the preview up for.
+        isInteracting = true
         guard !knobBusy else { return }
         knobBusy = true
         Task { await sendKnobs() }
@@ -1294,11 +1298,13 @@ final class AdjustmentsViewModel: ObservableObject {
             guard filePath == path else {
                 knobDrafts = [:]
                 knobPending = nil
+                isInteracting = false
                 return
             }
             guard let chain = result.chain, chain.nodes.count == document.nodes.count else {
                 knobDrafts = [:]
                 lastError = result.error
+                if next.commit != nil { endInteraction() }
                 MessageCenter.shared.post("The recipe's \(next.knobID) could not be changed: \(result.error)")
                 continue
             }
@@ -1307,9 +1313,10 @@ final class AdjustmentsViewModel: ObservableObject {
             // The server moved these values, not a hand: they keep following.
             driverBaseline = editedDocument()
             if knobPending == nil { knobDrafts = [:] }
+            if next.commit != nil, knobPending == nil { isInteracting = false }
             requestPreview()
             if let label = next.commit {
-                noteEdit()
+                noteEdit(afterGesture: true)
                 scheduleCommit(label: label)
             }
         }
