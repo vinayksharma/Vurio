@@ -2,7 +2,7 @@ import SwiftUI
 
 struct AdvancedSection: View {
     @ObservedObject var viewModel: SettingsViewModel
-    @State private var isCollapsed = true
+    @RememberedCollapsed("settings.advanced") private var isCollapsed // STATE-1
     @AppStorage("advancedOverlayEnabled") private var advancedOverlayEnabled = false
     
     var body: some View {

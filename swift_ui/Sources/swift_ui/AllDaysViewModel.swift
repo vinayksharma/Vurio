@@ -178,6 +178,52 @@ class AllDaysViewModel: ObservableObject {
         }
     }
 
+    /// STATE-1: the search and the person filter as they were left, set
+    /// without the debounce and without resetting the ai/xf/fc switches as a
+    /// freshly typed query does. The caller loads the list.
+    func restoreSearch(_ saved: SessionSnapshot.Search) {
+        let query = saved.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Before the text: its didSet starts a debounce, which then finds
+        // the query already active and leaves everything alone.
+        activeSearchQuery = query
+        searchText = saved.text
+        if !query.isEmpty, saved.ai || saved.exif || saved.face {
+            searchIncludeAi = saved.ai
+            searchIncludeExif = saved.exif
+            searchIncludeFace = saved.face
+        }
+        if saved.personID != 0 {
+            personFilter = PeopleNavigator.ClusterFilter(id: saved.personID, name: saved.personName)
+        }
+    }
+
+    /// STATE-1: the day at a row of the list as filtered now; nil when it
+    /// cannot be read.
+    func dayKey(atRow row: Int) async -> String? {
+        guard let client = VurioGrpcClient.shared.duplicates else { return nil }
+        let request = Vurio_Dedup_GetDayGroupsRequest.with {
+            $0.limit = 1
+            $0.offset = Int32(row)
+            $0.filesPerDay = 1
+            $0.searchQuery = activeSearchQuery
+            $0.searchIncludeAi = searchIncludeAi
+            $0.searchIncludeExif = searchIncludeExif
+            $0.searchIncludeFace = searchIncludeFace
+            $0.filterClusterID = personFilter?.id ?? 0
+        }
+        let response = try? await callWithBusyRetry { try await client.getDayGroups(request) }
+        return response?.days.first?.day
+    }
+
+    /// STATE-1: the row a day stands at now, or the nearest day's when it
+    /// is gone. `hint` is its row when it was remembered.
+    func row(ofDay key: String, hint: Int) async -> Int {
+        await DayLocator.find(key: key, hint: hint, count: Int(totalDays)) { row in
+            if row < self.days.count, let loaded = self.days[row].day { return loaded.day }
+            return await self.dayKey(atRow: row)
+        }
+    }
+
     /// Clear the filter immediately (X button), skipping the debounce delay.
     func clearSearch() {
         searchDebounceTask?.cancel()

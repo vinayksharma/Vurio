@@ -3,7 +3,7 @@ import SwiftUI
 struct PurityOrderSection: View {
     @ObservedObject var viewModel: SettingsViewModel
     
-    @State private var isCollapsed = true
+    @RememberedCollapsed("settings.purity") private var isCollapsed // STATE-1
     
     // Hardcoded for now. Would ideally fetch from config.
     @State private var rules = [

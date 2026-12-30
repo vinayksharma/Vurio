@@ -474,7 +474,8 @@ installed again, or a session started by hand.
   tests pass.*
 
 - **STATE-1 — the app comes back where it was left.** *Added 2026-12-27
-  (asked for by the owner). Decided 2026-12-29; not built.* Vurio
+  (asked for by the owner). Decided and built 2026-12-29 on branch
+  `state-restore`; run in the trial app the same day.* Vurio
   remembers the last state of the application and returns to it on the
   next start.
 
@@ -504,6 +505,38 @@ installed again, or a session started by hand.
   place in it and the same open photo, on a trial catalogue, after a
   clean quit and after a forced one, and a missing photo or catalogue
   falls back quietly.
+  *Built 2026-12-29, in the app only; no server change.
+  `SessionState.swift` keeps one snapshot per catalogue in the app's
+  defaults (`state.v1.<catalogue id>`), written half a second after a
+  change and at quit. Nothing the views report before the restore is done
+  replaces what was saved. A place in a list is a day or a group with its
+  row as a hint: a day's row is found again by halving over one-day
+  requests (`DayLocator`), a group's with `GetGroupIndex`. The window's
+  frame is kept by the app itself, in the snapshot and under
+  `state.v1.window` for the Mac (the window opens before the catalogue is
+  known): the system's own frame saving kept the size but opened the
+  window on the second display when it had been left on the first.*
+  *Seen in the trial app on copies of the exports (94 files, 13 days),
+  after ⌘Q and after `kill -9`: VU's scroll position, selected row and
+  selected tile; the filters card open and a search run again with its
+  counts and its place; BINNED's scroll position, selected group and
+  candidate; a photograph open from VU under the search with its zoom,
+  pan, selected recipe and the recipe's steps showing; one open from
+  BINNED with zoom, pan and three tiles selected in the strip (the same
+  picture to the pixel); Settings with two sections open; the window's
+  place and size. With the remembered day and photograph made up (gone),
+  the list and the viewer came up at the neighbouring day without a
+  message. Ten unit tests (`SessionStateTests`).*
+  *Not kept: which stacked groups are opened out on VU (a card's own
+  state, lost on scrolling today as well); how far Settings and a day's
+  reel are scrolled sideways or down; the strip's own scroll position in
+  the viewer (it comes back centred on the open photograph); the panel's
+  scroll position beyond bringing the selected step into view; full
+  screen. Not seen: the PEOPLE tab coming back as the tab in front, a
+  person filter, a second catalogue keeping its own state (unit test
+  only), a selection in the strip made with ⌘-click (made with ⌘A).
+  Unrelated and seen on main too: `StripFillWidthTests` fails in this
+  session (rows 17 pt narrower than the list).*
 
 - **FACE-FIX-1 — choosing a face for one person changes another person's
   face.** *Added 2026-12-27 (reported by the owner). A bug; needs

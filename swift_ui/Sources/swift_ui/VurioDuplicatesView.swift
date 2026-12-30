@@ -31,7 +31,7 @@ struct VurioDuplicatesView: View {
     @State private var showingGroupEjectConfirmation = false
     @State private var isEjectButtonHovered = false
     @State private var isRestoreButtonHovered = false
-    @State private var isFiltersCollapsed = true
+    @RememberedCollapsed("filters") private var isFiltersCollapsed // STATE-1
     // Mode is driven by the selected sidebar tab: BINNED (duplicate groups) vs
     // VU (every photo grouped by capture day). false = binned, true = ALL/day view.
     let showAllMode: Bool
@@ -51,6 +51,11 @@ struct VurioDuplicatesView: View {
     @State private var binnedViewerRequest: ViewerRequest? = nil
 
     private static let viewerSlide = Animation.spring(response: 0.4, dampingFraction: 0.85)
+
+    // STATE-1: the tab in front as it is now, for the start-up task, which
+    // captured the view before the remembered tab was put back.
+    private final class ModeBox { var isAll = true }
+    @State private var modeBox = ModeBox()
 
     @EnvironmentObject var appState: AppState
 
@@ -109,10 +114,102 @@ struct VurioDuplicatesView: View {
             closeViewer(inAllMode: true)
             closeViewer(inAllMode: false)
         }
+        // STATE-1: what is selected and searched for is remembered.
+        .onChange(of: vuSelection) { _, row in
+            let key = row.flatMap { $0 < allViewModel.days.count ? allViewModel.days[$0].day?.day : nil } ?? ""
+            SessionState.shared.update { $0.vu.selectedIndex = row; $0.vu.selectedKey = key }
+        }
+        .onChange(of: binnedSelection) { _, row in
+            let key = row.flatMap { $0 < viewModel.groups.count ? viewModel.groups[$0].group?.groupID : nil } ?? ""
+            SessionState.shared.update { $0.binned.selectedIndex = row; $0.binned.selectedKey = key }
+        }
+        .onChange(of: selectedVUFilePath) { _, path in
+            SessionState.shared.update { $0.vuSelectedFile = path }
+        }
+        .onChange(of: selectedCandidateIndex) { _, index in
+            SessionState.shared.update { $0.binnedCandidate = index }
+        }
+        .onChange(of: searchState) { _, search in
+            SessionState.shared.update {
+                guard $0.search != search else { return }
+                $0.search = search
+                // Another list: the old place in it means nothing. The
+                // selected row stays where it is, as it does on screen.
+                $0.vu = SessionSnapshot.ListPlace(selectedIndex: vuSelection)
+            }
+        }
         // HIST-1: a photo open in the tab on show hands the navigation
         // pane's place to the viewer's own left panel (ContentView).
         .onChange(of: isFrontmost && activeViewerOpen, initial: true) { _, open in
             ViewerChrome.shared.viewerActive = open
+        }
+    }
+
+    /// STATE-1: the search as the day list is filtered by it now.
+    private var searchState: SessionSnapshot.Search {
+        SessionSnapshot.Search(text: allViewModel.activeSearchQuery,
+                               ai: allViewModel.searchIncludeAi,
+                               exif: allViewModel.searchIncludeExif,
+                               face: allViewModel.searchIncludeFace,
+                               personID: allViewModel.personFilter?.id ?? 0,
+                               personName: allViewModel.personFilter?.name ?? "")
+    }
+
+    /// STATE-1: puts back what was on show when the app was last used: the
+    /// search, each list's place and selection, and the photograph open in
+    /// the viewer. Anything that is gone gives way to the nearest thing
+    /// still there, without a word.
+    private func restoreSession(_ saved: SessionSnapshot) async {
+        if !saved.search.isEmpty { allViewModel.restoreSearch(saved.search) }
+        await allViewModel.refresh()
+
+        var vuTop = 0
+        if allViewModel.totalDays > 0 {
+            vuTop = await allViewModel.row(ofDay: saved.vu.topKey, hint: saved.vu.topIndex)
+            if vuTop > 0 || saved.vu.offsetIntoRow > 0 {
+                allViewModel.triggerLoadPage(Int32(vuTop) / allViewModel.pageSize)
+                vuAnchorHandle.requestRestore(to: vuTop, offsetIntoRow: CGFloat(saved.vu.offsetIntoRow))
+            }
+            if let selected = saved.vu.selectedIndex {
+                // Its row when saved, moved as far as the top row moved.
+                let hint = selected + (vuTop - saved.vu.topIndex)
+                vuSelection = await allViewModel.row(ofDay: saved.vu.selectedKey, hint: hint)
+            }
+            selectedVUFilePath = saved.vuSelectedFile
+        }
+
+        if !saved.binned.topKey.isEmpty || saved.binned.topIndex > 0 || saved.binned.offsetIntoRow > 0 {
+            let found = saved.binned.topKey.isEmpty ? nil : await viewModel.fetchGroupIndex(saved.binned.topKey)
+            let top = found ?? saved.binned.topIndex
+            viewModel.anchorHandle.requestRestore(to: top, offsetIntoRow: CGFloat(saved.binned.offsetIntoRow))
+            if let selected = saved.binned.selectedIndex {
+                let moved = selected + (top - saved.binned.topIndex)
+                let again = saved.binned.selectedKey.isEmpty ? nil : await viewModel.fetchGroupIndex(saved.binned.selectedKey)
+                binnedSelection = max(0, again ?? moved)
+            }
+        } else if let selected = saved.binned.selectedIndex {
+            binnedSelection = selected
+        }
+        selectedCandidateIndex = saved.binnedCandidate
+
+        guard let viewer = saved.viewer, !viewer.filePath.isEmpty, viewer.tab == saved.tab else { return }
+        if viewer.tab == "vu" {
+            guard allViewModel.totalDays > 0 else { return }
+            let row = await allViewModel.row(ofDay: viewer.key, hint: vuSelection ?? vuTop)
+            let file = Vurio_Dedup_DayFile.with { $0.filePath = viewer.filePath }
+            vuViewerRequest = ViewerRequest(
+                content: .timeline(anchorDayIndex: row, file: file,
+                                   searchQuery: allViewModel.activeSearchQuery,
+                                   searchIncludeAi: allViewModel.searchIncludeAi,
+                                   searchIncludeExif: allViewModel.searchIncludeExif,
+                                   searchIncludeFace: allViewModel.searchIncludeFace,
+                                   filterClusterId: allViewModel.personFilter?.id ?? 0),
+                restore: viewer)
+        } else if viewer.tab == "binned",
+                  let row = await viewModel.fetchGroupIndex(viewer.key),
+                  let group = await viewModel.fetchGroup(atRow: row), group.groupID == viewer.key {
+            let index = group.files.firstIndex { $0.filePath == viewer.filePath } ?? 0
+            binnedViewerRequest = ViewerRequest(content: .group(group, selectedIndex: index), restore: viewer)
         }
     }
 
@@ -163,6 +260,7 @@ struct VurioDuplicatesView: View {
         ViewerView(
             request: vuViewerRequest,
             isActive: isFrontmost && showAllMode && vuViewerRequest != nil,
+            tab: "vu",
             onClose: { closeViewer(inAllMode: true) }
         )
         .offset(x: vuViewerRequest != nil ? 0 : width)
@@ -172,6 +270,7 @@ struct VurioDuplicatesView: View {
         ViewerView(
             request: binnedViewerRequest,
             isActive: isFrontmost && !showAllMode && binnedViewerRequest != nil,
+            tab: "binned",
             onClose: { closeViewer(inAllMode: false) }
         )
         .offset(x: binnedViewerRequest != nil ? 0 : width)
@@ -355,10 +454,18 @@ struct VurioDuplicatesView: View {
             Text("Every photo of this group shown on this day will be ejected, the one kept as its representative included. Ejected photos can be restored.")
         }
         .task {
-            await coordinator.initialLoad(appState: appState, isAllMode: showAllMode)
+            // STATE-1: first what was remembered, then the ordinary start,
+            // which leaves alone the lists it finds loaded.
+            coordinator.rememberScrolls(vu: vuAnchorHandle)
+            if let saved = await SessionState.shared.saved() {
+                await restoreSession(saved)
+            }
+            SessionState.shared.restored("lists")
+            await coordinator.initialLoad(appState: appState, isAllMode: modeBox.isAll)
         }
-        .onChange(of: showAllMode) { _, isAll in
-            coordinator.modeChanged(isAll: isAll)
+        .onChange(of: showAllMode, initial: true) { was, isAll in
+            modeBox.isAll = isAll
+            if was != isAll { coordinator.modeChanged(isAll: isAll) }
         }
         .onChange(of: appState.duplicateGroupsCount) { _, newCount in
             coordinator.duplicateGroupsCountChanged(to: newCount)

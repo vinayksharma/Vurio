@@ -15,7 +15,7 @@ struct MediaLocationsView: View {
     @State private var selectedRegisteredLocation: String? = nil
     @State private var isDeregistering: Bool = false
     @State private var showDeregisterAlert: Bool = false
-    @State private var isCollapsed = true
+    @RememberedCollapsed("settings.locations") private var isCollapsed // STATE-1
     // ADJ-2: optional edits folder for the location being registered.
     @State private var editsFolder: String = ""
     // ADJ-2: sidecar counts for the selected location, fetched before the

@@ -321,7 +321,7 @@ class DuplicatesViewModel: ObservableObject {
 
     /// Current row index of a group in the server's display order, or nil when
     /// the group no longer exists (or the lookup fails).
-    private func fetchGroupIndex(_ groupID: String) async -> Int? {
+    func fetchGroupIndex(_ groupID: String) async -> Int? {
         guard let client = VurioGrpcClient.shared.duplicates else { return nil }
         do {
             let request = Vurio_Dedup_GetGroupIndexRequest.with { $0.groupID = groupID }
@@ -333,6 +333,19 @@ class DuplicatesViewModel: ObservableObject {
         }
     }
     
+    /// STATE-1: the group at a row, read on its own (the list may not have
+    /// its rows yet); nil when there is none or it cannot be read.
+    func fetchGroup(atRow row: Int) async -> Vurio_Dedup_DuplicateGroup? {
+        if row < groups.count, let loaded = groups[row].group { return loaded }
+        guard let client = VurioGrpcClient.shared.duplicates else { return nil }
+        let request = Vurio_Dedup_GetGroupsRequest.with {
+            $0.limit = 1
+            $0.offset = Int32(row)
+        }
+        let response = try? await callWithBusyRetry { try await client.getDuplicateGroups(request) }
+        return response?.groups.first
+    }
+
     func ejectGroupFiles(_ filePaths: [String], for groupID: String) async {
         guard !isProcessing else { return }
         isEjecting = true

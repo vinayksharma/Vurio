@@ -96,6 +96,30 @@ final class DuplicatesCoordinator: ObservableObject {
 
     // MARK: - View lifecycle entry points
 
+    /// STATE-1: each scroll of either list is remembered as the row at the
+    /// top (its day or group, and its row as a hint) and how far into it.
+    func rememberScrolls(vu: ScrollAnchorHandle) {
+        vu.onScroll = { [weak self, weak vu] in
+            guard let self, let top = vu?.anchor() else { return }
+            let key = top.index < self.days.days.count ? (self.days.days[top.index].day?.day ?? "") : ""
+            SessionState.shared.update {
+                $0.vu.topKey = key
+                $0.vu.topIndex = top.index
+                $0.vu.offsetIntoRow = Double(top.offsetIntoRow)
+            }
+        }
+        let handle = binned.anchorHandle
+        handle.onScroll = { [weak self, weak handle] in
+            guard let self, let top = handle?.anchor() else { return }
+            let key = top.index < self.binned.groups.count ? (self.binned.groups[top.index].group?.groupID ?? "") : ""
+            SessionState.shared.update {
+                $0.binned.topKey = key
+                $0.binned.topIndex = top.index
+                $0.binned.offsetIntoRow = Double(top.offsetIntoRow)
+            }
+        }
+    }
+
     /// The view's `.task`: wire up, fetch settings, load initial data, then
     /// stay on the streamed-updates subscription (runs until view teardown).
     func initialLoad(appState: AppState, isAllMode: Bool) async {

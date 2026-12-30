@@ -17,8 +17,16 @@ struct ViewerView: View {
     // the slid-in viewer of the frontmost tab: both instances stay mounted
     // while hidden and must not swallow keys meant for VU/BINNED.
     let isActive: Bool
+    /// STATE-1: the tab this viewer belongs to, "vu" or "binned".
+    var tab: String = "vu"
     /// Closes the viewer (X button / Esc): the owner slides the grid back in.
     let onClose: () -> Void
+
+    // STATE-1: what a restored request still has to put back, each taken
+    // when its moment comes: zoom and pan when the picture is up, the
+    // panel when the photograph's chain has loaded.
+    @State private var restoreZoom: SessionSnapshot.Viewer?
+    @State private var restorePanel: SessionSnapshot.Viewer?
 
     @StateObject private var model = ViewerViewModel()
     /// ADJ-2 / CHAIN-1: the selected file's chain, the panel's state, the
@@ -199,13 +207,31 @@ struct ViewerView: View {
         .task(id: request?.id) {
             model.observeFoldChanges()
             if let request {
+                restoreZoom = request.restore
+                restorePanel = request.restore
                 await model.load(request)
+                if let restore = request.restore {
+                    model.restoreSelection(paths: restore.selection)
+                    // The photograph is gone: nothing of it to put back.
+                    if model.selectedImage?.filePath != restore.filePath {
+                        restoreZoom = nil
+                        restorePanel = nil
+                    }
+                }
             }
+            rememberSession()
         }
         // ADJ-2: the selected file's edits load alongside its preview.
         .task(id: model.selectedID) {
-            await adjustments.load(filePath: model.selectedImage?.filePath)
+            let path = model.selectedImage?.filePath
+            await adjustments.load(filePath: path)
+            if let restore = restorePanel, restore.filePath == path, !Task.isCancelled {
+                restorePanel = nil
+                adjustments.restorePanel(selected: restore.selectedNode, expanded: restore.expandedGroups)
+                rememberSession()
+            }
         }
+        .background(sessionWatch)
         .onReceive(NotificationCenter.default.publisher(for: .adjustmentsChanged)) { note in
             guard let filePath = note.userInfo?["filePath"] as? String,
                   let revision = note.userInfo?["renderRevision"] as? Int else { return }
@@ -238,11 +264,18 @@ struct ViewerView: View {
         )
         .onChange(of: model.selection) { _, _ in
             adjustments.batchPaths = model.selectionPaths
+            rememberSession()
         }
         .onChange(of: model.items.count) { _, _ in
             adjustments.batchPaths = model.selectionPaths
         }
         .onChange(of: model.selectedID) { _, _ in
+            // STATE-1: moved on from the restored photograph.
+            if let restore = restoreZoom ?? restorePanel, model.selectedImage?.filePath != restore.filePath {
+                restoreZoom = nil
+                restorePanel = nil
+            }
+            rememberSession()
             // A ramp still running would fight the reset below, and it is
             // zooming an image that is on its way out.
             cancelZoom()
@@ -1372,6 +1405,52 @@ struct ViewerView: View {
         }
     }
 
+    /// STATE-1: the photograph on show and how it is shown are remembered.
+    /// Apart from `body`, which is at the type checker's limit.
+    private var sessionWatch: some View {
+        Color.clear
+            .onChange(of: scale) { _, _ in rememberSession() }
+            .onChange(of: panOffset) { _, _ in rememberSession() }
+            .onChange(of: adjustments.selectedNodeID) { _, _ in rememberSession() }
+            .onChange(of: adjustments.expandedGroups) { _, _ in rememberSession() }
+    }
+
+    /// STATE-1: the zoom and pan a restored photograph was left at, once its
+    /// picture is on screen.
+    private func applyRestoredZoom(for filePath: String) {
+        guard let restore = restoreZoom, restore.filePath == filePath else { return }
+        restoreZoom = nil
+        if restore.scale != 1 || restore.panX != 0 || restore.panY != 0 {
+            scale = clampScale(CGFloat(restore.scale))
+            gestureScaleBase = scale
+            panOffset = CGSize(width: restore.panX, height: restore.panY)
+            panBase = panOffset
+        }
+        rememberSession()
+    }
+
+    /// STATE-1: records the photograph on show, the strip's selection, zoom
+    /// and pan, and the panel's open step. Nothing while a restore is still
+    /// being put back: the values on the way would replace the ones kept.
+    private func rememberSession() {
+        let tab = self.tab
+        guard request != nil else {
+            SessionState.shared.update { if $0.viewer?.tab == tab { $0.viewer = nil } }
+            return
+        }
+        guard restoreZoom == nil, restorePanel == nil, let image = model.selectedImage else { return }
+        let ownChain = adjustments.filePath == image.filePath
+        let viewer = SessionSnapshot.Viewer(
+            tab: tab,
+            filePath: image.filePath,
+            key: model.sessionKey(ofFile: image.filePath),
+            selection: model.selectionPaths,
+            scale: Double(scale), panX: Double(panOffset.width), panY: Double(panOffset.height),
+            selectedNode: ownChain ? adjustments.selectedNodeID : nil,
+            expandedGroups: ownChain ? adjustments.expandedGroups.sorted() : [])
+        SessionState.shared.update { $0.viewer = viewer }
+    }
+
     private func resetTransform() {
         scale = 1.0
         gestureScaleBase = 1.0
@@ -1704,6 +1783,7 @@ struct ViewerView: View {
                 isLoadingImage = false
             }
             if adjustments.baseSize == .zero { adjustments.baseSize = cached.pixelDimensions ?? cached.size }
+            applyRestoredZoom(for: filePath)
             if await ServerImageLoader.shared.isFullResolutionKnown(filePath: filePath) {
                 fullResLoadedFor = filePath
             }
@@ -1743,6 +1823,7 @@ struct ViewerView: View {
                     isLoadingImage = false
                 }
                 if adjustments.baseSize == .zero { adjustments.baseSize = image.pixelDimensions ?? image.size }
+                applyRestoredZoom(for: filePath)
                 // Served best-available: when the preview is already full
                 // resolution (original file or materialized render), there is
                 // nothing to upgrade on zoom.
