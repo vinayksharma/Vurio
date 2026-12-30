@@ -6,7 +6,7 @@ import SwiftUI
 /// and writes the files the user picks.
 struct RecipesSection: View {
     @ObservedObject private var recipes = RecipesModel.shared
-    @State private var isCollapsed = true
+    @RememberedCollapsed("settings.recipes") private var isCollapsed // STATE-1
     @State private var selected: Set<String> = []
     @State private var renamingID: String?
     @State private var renameText = ""

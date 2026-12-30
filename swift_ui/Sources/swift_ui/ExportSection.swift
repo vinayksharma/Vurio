@@ -4,7 +4,7 @@ import SwiftUI
 /// export button opens, and below them export control: what those
 /// settings may offer. All of it is kept in the catalogue's database.
 struct ExportSection: View {
-    @State private var isCollapsed = true
+    @RememberedCollapsed("settings.export") private var isCollapsed // STATE-1
     @State private var allowQuality = ExportSettings.allowQualityAndDpi
     @State private var allowSource = ExportSettings.allowSourceFiles
 

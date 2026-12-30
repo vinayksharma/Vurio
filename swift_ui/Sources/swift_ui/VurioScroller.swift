@@ -48,6 +48,8 @@ final class ScrollAnchorHandle {
     // resize — the caller has already done the row arithmetic with the OLD
     // and NEW row heights, which the index form cannot express.
     fileprivate var pendingOffsetRestore: CGFloat?
+    /// STATE-1: called after each scroll, so the place can be remembered.
+    var onScroll: (() -> Void)?
 
     /// The document offset currently at the top of the viewport, or nil when
     /// not mounted.
@@ -180,12 +182,13 @@ struct VurioScroller<RowContent: View>: NSViewRepresentable {
             forName: NSView.boundsDidChangeNotification,
             object: scrollView.contentView,
             queue: nil
-        ) { [weak documentView] _ in
+        ) { [weak documentView, weak anchorHandle] _ in
             // Decouple the heavy SwiftUI math from the scroll event loop.
             // This allows the scrollbar thumb to track perfectly with the mouse pointer
             // without being blocked by view recycling and frame calculations.
             DispatchQueue.main.async {
                 documentView?.boundsDidChange()
+                MainActor.assumeIsolated { anchorHandle?.onScroll?() }
             }
         }
         // A window resize changes the clip view's FRAME, and AppKit posts no

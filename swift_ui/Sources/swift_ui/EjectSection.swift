@@ -13,7 +13,7 @@ extension Notification.Name {
 /// longer than the delay here it folds into its day's single tile at the
 /// tail of the reel. Kept in the open catalogue's database.
 struct EjectSection: View {
-    @State private var isCollapsed = true
+    @RememberedCollapsed("settings.eject") private var isCollapsed // STATE-1
     @State private var loaded = false
     @State private var fold = true
     @State private var amount = 1

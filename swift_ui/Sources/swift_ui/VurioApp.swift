@@ -28,6 +28,8 @@ struct VurioApp: App {
         VurioGrpcClient.shared.connect()
         // CAT-3: the catalogue list, and a word if the catalogue did not open.
         Task { @MainActor in CatalogueModel.shared.start() }
+        // STATE-1: the open catalogue's remembered state.
+        Task { @MainActor in SessionState.shared.start() }
         // OFFLINE-1: hear the server's events from the start.
         Task { await ServerImageLoader.shared.start() }
     }
@@ -344,12 +346,14 @@ struct ContentView: View {
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var visibilityBeforeViewer: NavigationSplitViewVisibility?
 
-    enum SidebarItem: Hashable {
+    enum SidebarItem: String, Hashable {
         case vu
         case binned
         case people
         case settings
     }
+    // STATE-1: the tab comes back, and each change of it is remembered.
+    @ObservedObject private var session = SessionState.shared
 
     var body: some View {
         let isCompact = sidebarWidth < 140
@@ -405,7 +409,15 @@ struct ContentView: View {
                 // consumes the payload itself.
                 if pending != nil { selection = .vu }
             }
-            .onChange(of: selection) { _, _ in viewerDismissals += 1 }
+            .onChange(of: selection) { _, now in
+                viewerDismissals += 1
+                if let now { session.update { $0.tab = now.rawValue } }
+            }
+            .onChange(of: session.restoring, initial: true) { _, saved in
+                guard let saved else { return }
+                if let tab = SidebarItem(rawValue: saved.tab), tab != selection { selection = tab }
+                session.restored("tab")
+            }
             } detail: {
                 ZStack {
                     // One panel drives both tabs: VU shows the day-based ALL view,
@@ -435,6 +447,7 @@ struct ContentView: View {
                 }
             }
         .frame(minWidth: 1027, minHeight: 800)
+        .background(SessionWindowReader()) // STATE-1
         .onChange(of: chrome.viewerActive) { _, open in
             withAnimation(.spring(response: 0.4, dampingFraction: 0.85)) {
                 if open {

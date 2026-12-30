@@ -197,7 +197,7 @@ private extension String {
 /// first: the open catalogue's own trail, or the app's (what was done to
 /// catalogues as a whole). Reading only; a row is never changed or removed.
 struct AuditSection: View {
-    @State private var isCollapsed = true
+    @RememberedCollapsed("settings.audit") private var isCollapsed // STATE-1
     @State private var appTrail = false
     @State private var kind = ""
     @State private var events: [Vurio_Dedup_AuditEventRecord] = []

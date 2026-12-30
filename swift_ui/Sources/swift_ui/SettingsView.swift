@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @StateObject private var viewModel = SettingsViewModel()
-    @State private var configSectionCollapsed = true
+    @RememberedCollapsed("settings.config") private var configSectionCollapsed // STATE-1
     
     var body: some View {
         ScrollView {

@@ -29,6 +29,10 @@ enum ViewerContent {
 struct ViewerRequest: Identifiable, Equatable {
     let id = UUID()
     let content: ViewerContent
+    /// STATE-1: what to put back once the photograph is up (the strip's
+    /// selection, zoom and pan, the adjustments panel); nil for a
+    /// double-click.
+    var restore: SessionSnapshot.Viewer? = nil
     static func == (lhs: ViewerRequest, rhs: ViewerRequest) -> Bool { lhs.id == rhs.id }
 }
 
@@ -162,6 +166,24 @@ final class ViewerViewModel: ObservableObject {
     private var loadingNewer = false
     private var loadingOlder = false
     private var handledRequestID: UUID?
+    /// STATE-1: the group on show in group mode.
+    private var groupID = ""
+
+    /// STATE-1: what finds the photograph's place again: its day in the
+    /// timeline, its group's id in a group.
+    func sessionKey(ofFile filePath: String) -> String {
+        if isGroupMode { return groupID }
+        return days.first { day in day.files.contains { $0.filePath == filePath } }?.day ?? ""
+    }
+
+    /// STATE-1: the strip's selection as it was left; paths no longer in
+    /// the strip are dropped.
+    func restoreSelection(paths: [String]) {
+        guard paths.count > 1 else { return }
+        let wanted = Set(paths)
+        let ids = Set(images.filter { wanted.contains($0.filePath) }.map(\.id))
+        if ids.count > 1 { selection = ids }
+    }
     /// The request currently on screen, so `retry()` can re-run it.
     private var lastRequest: ViewerRequest?
     /// Set by `fetchDays` when the failure was a cancellation rather than a
@@ -210,6 +232,7 @@ final class ViewerViewModel: ObservableObject {
         switch request.content {
         case .group(let group, let selectedIndex):
             isGroupMode = true
+            groupID = group.groupID
             days = []
             searchQuery = ""
             searchIncludeAi = true
@@ -248,8 +271,13 @@ final class ViewerViewModel: ObservableObject {
             days = fetched
             rebuildItems()
             // Anchor on the double-clicked file; if the server's day layout
-            // shifted since VU rendered (rescan), fall back to the first image.
-            let target = images.first { $0.filePath == file.filePath } ?? images.first
+            // shifted since VU rendered (rescan), or the photograph is gone
+            // (STATE-1: one remembered from the last start), fall back to
+            // the first image of the day asked for, then to the first image.
+            let anchorDay = fetched.indices.contains(anchorDayIndex - start) ? fetched[anchorDayIndex - start] : nil
+            let firstOfDay = anchorDay?.files.first { !$0.ejectedFolded }.map(\.filePath)
+            let target = images.first { $0.filePath == file.filePath }
+                ?? images.first { $0.filePath == firstOfDay } ?? images.first
             selectedID = target?.id
             if let id = selectedID {
                 scrollTarget = ScrollTarget(id: id, anchor: .center, animated: false)

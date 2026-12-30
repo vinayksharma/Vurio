@@ -507,6 +507,18 @@ final class AdjustmentsViewModel: ObservableObject {
         }
     }
 
+    /// STATE-1: the step whose controls were open and the recipes showing
+    /// their steps, put back after the photograph's chain has loaded. A
+    /// step or recipe no longer in the chain is left out.
+    func restorePanel(selected: String?, expanded: [String]) {
+        let groups = Set(expanded.filter { document.group($0) != nil })
+        if !groups.isEmpty { expandedGroups = groups }
+        if let selected, document.locate(selected) != nil || document.group(selected) != nil
+            || document.lane(selected) != nil {
+            selectedNodeID = selected
+        }
+    }
+
     private func apply(response: Vurio_Dedup_AdjustmentDocumentResponse) {
         renderRevision = Int(response.renderRevision)
         isSpooled = response.sidecarSpooled
