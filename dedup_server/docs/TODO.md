@@ -474,21 +474,36 @@ installed again, or a session started by hand.
   tests pass.*
 
 - **STATE-1 — the app comes back where it was left.** *Added 2026-12-27
-  (asked for by the owner). Not designed yet.* Vurio remembers the last
-  state of the application and returns to it on the next start.
-  To decide before building: what counts as state (the open tab; the
-  catalogue; the scroll position and selected day on VU; a search and
-  its filters; the photo open in the viewer and its strip position;
-  which panels are open and how wide; an expanded tool in the
-  adjustments panel; the People tab's selection); where it is kept (the
-  catalogue's `user_settings`, as the export settings are, so it follows
-  the catalogue, or the app's own defaults, so it follows the Mac); and
-  what happens when the remembered thing is gone (a deleted photo, an
-  unmounted drive, a catalogue that cannot be opened): the nearest thing
-  still there, without a message.
+  (asked for by the owner). Decided 2026-12-29; not built.* Vurio
+  remembers the last state of the application and returns to it on the
+  next start.
+
+  *Owner decisions (2026-12-29):*
+  1. *State is what the app looks like before it is closed: how far VU
+     and BINNED are scrolled, which photograph is open in the viewer,
+     whether Settings is open and which of its sections are open.*
+  2. *Also restored: the open tab; a search with its filters, run again,
+     with the place in its results and the photo opened from them; the
+     window's size and position; the adjustments panel (the expanded
+     tool, the selected step, its scroll position); the selected tiles
+     on VU and in the strip; the viewer's zoom and pan.*
+  3. *Not restored: the People tab's selection and scroll position.*
+  4. *Kept per catalogue, on this Mac: in the app's defaults, keyed by
+     catalogue, so each catalogue returns to its own place and nothing is
+     written into the catalogue.*
+  5. *Saved as it changes, a moment after each change, so a crash or a
+     forced quit comes back at nearly the same place.*
+
+  When the remembered thing is gone (a deleted photo, an unmounted
+  drive, a catalogue that cannot be opened): the nearest thing still
+  there, without a message.
+  Left to the build: a scroll position is remembered as the day or photo
+  at the top, not as a distance, so it survives a resized window and a
+  changed library.
   Done when quitting and starting again shows the same tab, the same
-  place in it and the same open photo, on a trial catalogue, and a
-  missing photo or catalogue falls back quietly.
+  place in it and the same open photo, on a trial catalogue, after a
+  clean quit and after a forced one, and a missing photo or catalogue
+  falls back quietly.
 
 - **FACE-FIX-1 — choosing a face for one person changes another person's
   face.** *Added 2026-12-27 (reported by the owner). A bug; needs
