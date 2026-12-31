@@ -4,6 +4,7 @@ struct AdvancedSection: View {
     @ObservedObject var viewModel: SettingsViewModel
     @RememberedCollapsed("settings.advanced") private var isCollapsed // STATE-1
     @AppStorage("advancedOverlayEnabled") private var advancedOverlayEnabled = false
+    @AppStorage(MenuBarServerLabel.shownKey) private var showMenuBarItem = true
     
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -144,6 +145,32 @@ struct AdvancedSection: View {
                     
                     // CHAIN-5 (docs §9.3): detected-mask backends and cache.
                     MaskStatusRow(viewModel: viewModel)
+
+                    // MENUBAR-1: the menu bar item is the user's to show or hide.
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Menu Bar")
+                                .font(.headline)
+                                .textCase(.uppercase)
+                            Text("Show the server in the Mac's menu bar while Vurio runs: its progress rings, its details on a click, and a button to pause and resume background processing.")
+                                .font(.subheadline)
+                                .foregroundColor(Theme.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Spacer(minLength: 20)
+
+                        Toggle("", isOn: $showMenuBarItem)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                    }
+                    .padding(.vertical, 8)
+                    .overlay(
+                        Rectangle()
+                            .frame(height: 1)
+                            .foregroundColor(Theme.border),
+                        alignment: .bottom
+                    )
 
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 4) {

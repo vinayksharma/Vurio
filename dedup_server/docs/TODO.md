@@ -261,6 +261,32 @@ installed again, or a session started by hand.
   Done when the menu bar rings move with the app's during a scan, the
   details match the app's callout, and a pause made in either place
   shows in the other.
+  *Built 2026-12-30, first version.* Taken as read, to be confirmed by
+  the owner: the item belongs to the app (it is there while the app
+  runs, window open or not, and goes when the app quits; no second
+  client); the app's own rings stay.
+  *Changed 2026-12-30 (owner), to follow Apple's guidance for menu bar
+  items:* the icon is a template image, one colour, 18pt, no glow
+  (`ServerRingsGlyph`): the logo's "V" in place of the dot (owner: a
+  lone dot reads as a record button), filling the icon while nothing
+  runs and stepping inside the rings when one does; dimmed and struck
+  through offline; the pause mark when paused; each ring over a faint
+  track of its circle.
+  The panel keeps its colours. Settings › Advanced › Menu Bar shows or
+  hides the item (`showMenuBarItem`, on by default). Seen in a trial
+  app: the V alone, the V inside both rings, the pause mark, and no
+  item when the setting is off at launch. Not seen: the switch clicked
+  in Settings, the offline mark.
+  `ServerRings.swift` holds one view for the rings and one for the
+  details, used by the status bar, the callout and the menu bar; the
+  menu bar's picture is the rings view rendered to an image each time
+  its reading changes. The status poller moved from the window to the
+  app, so the item is fed with the window closed. Seen in a trial app:
+  the dot; both rings moving during a first scan, in the menu bar and in
+  the panel; the panel's details; a pause made in the panel showing as
+  the pause mark in the menu bar and in the app; a resume made on the
+  app's dot showing in the menu bar. Not seen: the item with the window
+  closed, the offline state, a light menu bar.
 
 - **AUTO-2 status: complete 2026-12-28, except what needs a screen.**
   *Auto reads the photograph and its sky, skin and subject, and places a
