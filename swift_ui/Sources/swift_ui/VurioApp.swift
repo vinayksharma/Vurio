@@ -5,6 +5,7 @@ import CoreText
 @main
 struct VurioApp: App {
     @StateObject private var appState = AppState()
+    @AppStorage(MenuBarServerLabel.shownKey) private var showMenuBarItem = true
 
     init() {
         // Run as a regular macOS app so it has a menu and dock icon, and can be brought to foreground
@@ -49,6 +50,14 @@ struct VurioApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
         .commands { CatalogueCommands(model: CatalogueModel.shared) }
+
+        // MENUBAR-1: the server in the menu bar, as the status bar's rings.
+        MenuBarExtra(isInserted: $showMenuBarItem) {
+            MenuBarServerPanel(appState: appState)
+        } label: {
+            MenuBarServerLabel(appState: appState)
+        }
+        .menuBarExtraStyle(.window)
     }
 }
 
@@ -313,6 +322,31 @@ class AppState: ObservableObject {
         }
     }
     
+    private var poller: Task<Void, Never>?
+
+    /// The background status poller: every 2 s for as long as the app
+    /// runs. Started by whichever of the window and the menu bar item
+    /// appears first; a second call changes nothing.
+    @MainActor
+    func startPolling() {
+        guard poller == nil else { return }
+        poller = Task { [weak self] in
+            var tick = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.fetchStatus()
+                // Integrity checks are rare: poll every ~10 s to detect an
+                // externally started one, but at full 2 s cadence while one is
+                // running so the overlay's progress stays live.
+                if self.isIntegrityCheckRunning || tick % 5 == 0 {
+                    await self.fetchIntegrityCheckStatus()
+                }
+                tick += 1
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+    }
+
     @MainActor
     func togglePause() async {
         do {
@@ -475,21 +509,9 @@ struct ContentView: View {
         .onAppear {
             NSApp.activate(ignoringOtherApps: true)
         }
-        .task {
-            // Background status poller
-            var tick = 0
-            while !Task.isCancelled {
-                await appState.fetchStatus()
-                // Integrity checks are rare: poll every ~10 s to detect an
-                // externally started one, but at full 2 s cadence while one is
-                // running so the overlay's progress stays live.
-                if appState.isIntegrityCheckRunning || tick % 5 == 0 {
-                    await appState.fetchIntegrityCheckStatus()
-                }
-                tick += 1
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-            }
-        }
+        // MENUBAR-1: the poller belongs to the app, not to this window, so
+        // the menu bar's rings keep moving when the window is closed.
+        .task { appState.startPolling() }
     }
 }
 
@@ -717,8 +739,6 @@ struct CalloutOverlayView: View {
     /// never costs you the PROCESSED/DUPLICATES/ERRORS reading underneath.
     var showRepair: Bool = false
 
-    @AppStorage("advancedOverlayEnabled") private var advancedOverlayEnabled = false
-
     /// "2H 35M" / "9M 40S" / "45S" — coarse on purpose; the rate wanders.
     private static func durationText(_ seconds: Double) -> String {
         let s = Int(seconds.rounded())
@@ -731,19 +751,6 @@ struct CalloutOverlayView: View {
             return sec > 0 ? "\(m)M \(sec)S" : "\(m)M"
         }
         return "\(max(s, 1))S"
-    }
-
-    /// "(x/y)" — the raw numbers behind a stat, in the advanced-overlay
-    /// font (Menlo 9, dimmed) so the user can see how each percentage is
-    /// computed. Pure counts with no natural denominator show just "(x)".
-    private func counts(_ x: Int32, _ y: Int32? = nil) -> String {
-        if let y { return "(\(x.formatted(.number))/\(y.formatted(.number)))" }
-        return "(\(x.formatted(.number)))"
-    }
-
-    private func pctText(_ x: Int32, _ y: Int32) -> String {
-        guard y > 0 else { return "" }
-        return min(1.0, Double(x) / Double(y)).formatted(.percent.precision(.fractionLength(0)))
     }
 
     private var repairLines: String {
@@ -786,73 +793,10 @@ struct CalloutOverlayView: View {
         }
     }
     
-    /// The dot's rich panel: every pipeline stat, each with a splotch keyed
-    /// to its bar-segment or sweep-ring color, and the raw (x/y) behind each
-    /// percentage. Sweeps stay listed while caught up so the panel keeps a
-    /// stable shape.
-    @ViewBuilder
-    private var dotStatsPanel: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            statRow(Theme.surfaceElevated, "FILES SCANNED",
-                    counts(appState.scannedFilesCount))
-            statRow(Theme.accent,
-                    "FILES PROCESSED \(pctText(appState.processedFilesCount, appState.scannedFilesCount))",
-                    counts(appState.processedFilesCount, appState.scannedFilesCount))
-            statRow(Theme.similarityRing,
-                    appState.duplicateFindingTotal > 0
-                        ? "SIMILARITY SCAN \(pctText(appState.duplicateFindingCompleted, appState.duplicateFindingTotal))"
-                        : "SIMILARITY SCAN CAUGHT UP",
-                    appState.duplicateFindingTotal > 0
-                        ? counts(appState.duplicateFindingCompleted, appState.duplicateFindingTotal)
-                        : nil)
-            statRow(Theme.success, "SIMILAR IMAGES FOUND",
-                    counts(appState.duplicateFilesCount))
-            statRow(Theme.faceRing,
-                    appState.faceScanTotal > 0
-                        ? "FACE SCAN \(pctText(appState.faceScanCompleted, appState.faceScanTotal))"
-                        : "FACE SCAN CAUGHT UP",
-                    appState.faceScanTotal > 0
-                        ? counts(appState.faceScanCompleted, appState.faceScanTotal)
-                        : nil)
-            statRow(Theme.error, "ERRORS",
-                    counts(appState.errorFilesCount))
-            if advancedOverlayEnabled {
-                statRow(nil, "ACTIVE THREADS",
-                        counts(appState.threadCount, appState.maxThreads))
-            }
-            statRow(nil, "REGISTERED PATHS",
-                    counts(Int32(appState.registeredDirs.count)))
-            Text(appState.isPaused ? "CLICK THE CENTER TO RESUME ALL PROCESSING"
-                                   : "CLICK THE CENTER TO PAUSE ALL PROCESSING")
-                .font(.custom("Menlo", size: 8))
-                .foregroundColor(Color.gray)
-                .padding(.top, 2)
-        }
-    }
-
-    /// One stat line: splotch (clear when the stat has no bar/ring color, so
-    /// labels stay aligned), label, and the raw counts dimmed beside it.
-    @ViewBuilder
-    private func statRow(_ splotch: Color?, _ label: String, _ detail: String?) -> some View {
-        HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(splotch ?? Color.clear)
-                .frame(width: 6, height: 6)
-            Text(label)
-                .font(.custom("Menlo", size: 10))
-                .foregroundColor(.white)
-            if let detail {
-                Text(detail)
-                    .font(.custom("Menlo", size: 9))
-                    .foregroundColor(Color.gray)
-            }
-        }
-    }
-
     var body: some View {
         CalloutFrame(hoverX: hoverX, hoverY: hoverY, totalWidth: totalWidth) {
             if segment == .statusDot && appState.isOnline {
-                dotStatsPanel
+                ServerDetailsPanel(appState: appState)
             } else {
                 Text(calloutText)
                     .font(.custom("Menlo", size: 10))
@@ -927,7 +871,6 @@ struct StatusBarView: View {
     // Global frame of the padded status-bar container — hover points are
     // published to CalloutState in window coordinates against it.
     @State private var containerFrame: CGRect = .zero
-    @State private var isBreathing = false
     @ObservedObject private var catalogueModel = CatalogueModel.shared
 
     var body: some View {
@@ -1078,61 +1021,7 @@ struct StatusBarView: View {
                             await appState.togglePause()
                         }
                     }) {
-                        ZStack {
-                            if appState.isPaused {
-                                // Blinking Red Pause Indicator
-                                Image(systemName: "pause.fill")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundColor(Theme.error)
-                                    .shadow(color: Theme.error, radius: isBreathing ? 6 : 2)
-                                    .opacity(isBreathing ? 1.0 : 0.4)
-                                    .brightness(isBreathing ? 0.2 : 0.0)
-                                    .frame(width: 14, height: 14)
-                                    .onAppear {
-                                        withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
-                                            isBreathing = true
-                                        }
-                                    }
-                                    .onDisappear {
-                                        isBreathing = false
-                                    }
-                            } else {
-                                Circle()
-                                    .fill(appState.isOnline ? Theme.success : Theme.error)
-                                    .brightness(0.3)
-                                    .frame(width: 8, height: 8)
-                                    .shadow(color: appState.isOnline ? Theme.success : Theme.error, radius: 6)
-                            }
-                    
-                        if !appState.isPaused && appState.duplicateFindingTotal > 0 && appState.duplicateFindingCompleted < appState.duplicateFindingTotal {
-                            let findingPercent = appState.isOnline ? min(1.0, Double(appState.duplicateFindingCompleted) / Double(appState.duplicateFindingTotal)) : 0.0
-                            Circle()
-                                .trim(from: 0, to: CGFloat(findingPercent))
-                                .stroke(Theme.similarityRing, lineWidth: 2)
-                                .rotationEffect(.degrees(-90))
-                                .frame(width: 14, height: 14)
-                                .animation(.linear(duration: 0.5), value: findingPercent)
-                        }
-
-                        // Face sweep: the outer ring, one ring outside the
-                        // finder's. Both are trailing sweeps over processed
-                        // files, so they stack concentric on the dot — in the
-                        // pastel pair that keys the callout panel's splotches.
-                        if !appState.isPaused && appState.isFaceScanning {
-                            let facePercent = appState.isOnline ? min(1.0, appState.faceScanFraction) : 0.0
-                            Circle()
-                                .trim(from: 0, to: CGFloat(facePercent))
-                                .stroke(Theme.faceRing, lineWidth: 2)
-                                .rotationEffect(.degrees(-90))
-                                .frame(width: 19, height: 19)
-                                .animation(.linear(duration: 0.5), value: facePercent)
-                        }
-                    }
-                    // Constant footprint no matter what's showing (bare dot,
-                    // pause icon, rings) — the rings draw past these bounds into
-                    // the row padding instead of resizing the status bar, which
-                    // made everything jump when a sweep started.
-                    .frame(width: 14, height: 14)
+                        ServerRings(state: appState.rings)
                     }
                     .buttonStyle(.plain)
                     .onContinuousHover { phase in
