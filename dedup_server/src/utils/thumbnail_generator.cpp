@@ -63,6 +63,7 @@ namespace MediaDedup
         /// image is, at native resolution it is not — see the RAW branch.
         bool resolveInputPath(const std::string &source_path,
                               int size,
+                              int timeout_ms,
                               ResolvedInput &input,
                               TempFileCleanup &cleanup,
                               Poco::Logger &logger)
@@ -98,9 +99,23 @@ namespace MediaDedup
 
             if (RawFileDetector::IsRawFile(source_path))
             {
-                // Consolidated RAW path: the camera's embedded JPEG covers
-                // every cached size cheaply. Developing the sensor data is
-                // reserved for native resolution, where nothing else will do.
+                // PREVIEW-1: every picture of a RAW is Vurio's develop of
+                // its sensor data, so a tile, a preview and the full-size
+                // picture have one look. The camera's embedded JPEG (the
+                // camera's own rendering) is only the fallback below, for a
+                // file LibRaw cannot develop.
+                if (size != ThumbnailGenerator::kNativeResolution)
+                {
+                    RawDemosaicRenderer::Preview developed;
+                    if (RawDemosaicRenderer::renderPreviewToFile(source_path, size, timeout_ms, developed))
+                    {
+                        cleanup.path = developed.jpeg_path;
+                        read_path = "jpeg:" + developed.jpeg_path;
+                        return true;
+                    }
+                    logger.warning("RAW develop failed, the tile falls back to the embedded preview: %s",
+                                   source_path);
+                }
                 if (auto embedded = RawEmbeddedExtractor::extract(source_path))
                 {
                     cleanup.path = embedded->jpeg_path;
@@ -394,7 +409,7 @@ namespace MediaDedup
 
             TempFileCleanup cleanup;
             ResolvedInput input;
-            if (!resolveInputPath(source_path, size, input, cleanup, logger))
+            if (!resolveInputPath(source_path, size, timeout_ms, input, cleanup, logger))
                 return false;
 
             // Native resolution out of RAW sensor data: develop it in-process.
@@ -774,7 +789,7 @@ namespace MediaDedup
         {
             TempFileCleanup cleanup;
             ResolvedInput input;
-            if (!resolveInputPath(source_path, kNativeResolution, input, cleanup, logger))
+            if (!resolveInputPath(source_path, kNativeResolution, timeout_ms, input, cleanup, logger))
                 return {};
             if (!input.demosaic_source.empty())
             {

@@ -28,6 +28,7 @@ namespace MediaDedup
          */
         static bool TranscodeToJpeg(const std::string &file_path,
                                     std::vector<std::uint8_t> &jpeg_data,
-                                    int timeout_ms = 60000);
+                                    int timeout_ms = 60000,
+                                    bool raw_from_embedded = false);
     };
 }

@@ -558,6 +558,12 @@ namespace MediaDedup
         }
     }
 
+    bool DiskCache::hasRoomFor(size_t bytes) const
+    {
+        std::lock_guard<std::mutex> lock(cache_mutex_);
+        return current_size_bytes_ + bytes <= size_limit_bytes_;
+    }
+
     size_t DiskCache::getCurrentSizeMB() const
     {
         std::lock_guard<std::mutex> lock(cache_mutex_);

@@ -253,7 +253,8 @@ namespace MediaDedup
             }
             else
             {
-                success = ImageMagickAdapter::TranscodeToJpeg(source_file_path, jpeg_data, config.timeout_ms);
+                success = ImageMagickAdapter::TranscodeToJpeg(source_file_path, jpeg_data, config.timeout_ms,
+                                                              config.raw_from_embedded);
             }
 
             if (!success)

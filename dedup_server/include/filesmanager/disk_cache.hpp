@@ -125,6 +125,12 @@ namespace MediaDedup
          */
         size_t getCurrentSizeMB() const;
 
+        /// PREVIEW-1: whether `bytes` more fit under the limit without
+        /// evicting anything. Import asks before it stores a preview: it
+        /// fills free space only, and leaves evicting to a request from the
+        /// app (moveToCache evicts as before).
+        bool hasRoomFor(size_t bytes) const;
+
         /**
          * @brief Get the configured cache size limit in megabytes
          * @return Size limit in MB

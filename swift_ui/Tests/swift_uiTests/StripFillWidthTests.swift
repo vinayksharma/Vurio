@@ -82,6 +82,14 @@ final class StripFillWidthTests: XCTestCase {
         (scroll.documentView?.subviews ?? []).filter { !$0.isHidden }
     }
 
+    /// The width the list has in a window this wide. With a mouse attached
+    /// (or "Show scroll bars: Always") macOS gives the scroll bar its own
+    /// strip beside the content; with a trackpad it is drawn over it.
+    private func listWidth(_ scroll: VurioScrollView, inWindow width: CGFloat) -> CGFloat {
+        guard scroll.scrollerStyle == .legacy, let bar = scroll.verticalScroller, !bar.isHidden else { return width }
+        return width - bar.frame.width
+    }
+
     private func assertRowsFill(_ window: NSWindow, _ log: WidthLog, clipWidth expected: CGFloat? = nil,
                                 file: StaticString = #filePath, line: UInt = #line) throws {
         let scroll = try XCTUnwrap(scrollView(in: window.contentView), "no list in the window", file: file, line: line)
@@ -89,7 +97,7 @@ final class StripFillWidthTests: XCTestCase {
         let clip = scroll.contentView.bounds.width
         XCTAssertGreaterThan(clip, 0, file: file, line: line)
         if let expected {
-            XCTAssertEqual(clip, expected, accuracy: 0.5, "the list did not take the window's width", file: file, line: line)
+            XCTAssertEqual(clip, listWidth(scroll, inWindow: expected), accuracy: 0.5, "the list did not take the window's width", file: file, line: line)
         }
         XCTAssertEqual(document.frame.width, clip, accuracy: 0.5, "the document kept a stale width", file: file, line: line)
         let rows = shownRows(scroll)
@@ -137,7 +145,7 @@ final class StripFillWidthTests: XCTestCase {
             window.contentView?.layoutSubtreeIfNeeded()
             let scroll = try XCTUnwrap(scrollView(in: window.contentView))
             let clip = scroll.contentView.bounds.width
-            XCTAssertEqual(clip, width, accuracy: 0.5)
+            XCTAssertEqual(clip, listWidth(scroll, inWindow: width), accuracy: 0.5)
             // Synchronously, with no turn of the run loop: no frame is drawn
             // at the stale width.
             for row in shownRows(scroll) {

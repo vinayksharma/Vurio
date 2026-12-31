@@ -251,6 +251,17 @@ namespace MediaDedup
                     std::string processing_file_path = file_path_copy;
                     std::string transcoded_preview_path; // Track if we created a permanent preview
                     bool is_temporary_transcode = false; // Track if we need to delete processing_file_path
+                    // PREVIEW-1: files of this run that are in no cache; removed when it ends.
+                    struct TempFiles
+                    {
+                        std::vector<std::string> paths;
+                        ~TempFiles()
+                        {
+                            std::error_code ec;
+                            for (const auto &path : paths)
+                                std::filesystem::remove(path, ec);
+                        }
+                    } temp_files;
 
                     // Check if file needs QHD preview cache (RAW or large JPEG)
                     bool needs_qhd_cache = TranscodingPipeline::NeedsQhdPreviewCache(file_path_copy, config_manager);
@@ -286,7 +297,21 @@ namespace MediaDedup
                             if (transcode_success && std::filesystem::exists(temp_filename) && std::filesystem::file_size(temp_filename) > 0)
                             {
                                 std::string final_cached_path;
-                                if (disk_cache->moveToCache(temp_filename, final_cached_path)) {
+                                // PREVIEW-1: import fills the preview cache's
+                                // free space and evicts nothing: what is in
+                                // it was put there for the user, who has not
+                                // asked for this file. The preview still
+                                // serves this run (the thumbnail is made from
+                                // it) and is developed again, and cached with
+                                // an eviction, when the app asks for it.
+                                if (!disk_cache->hasRoomFor(std::filesystem::file_size(temp_filename))) {
+                                    temp_files.paths.push_back(temp_filename);
+                                    processing_file_path = temp_filename;
+                                    transcoded_preview_path = temp_filename;
+                                    Poco::Logger::get("MediaProcessor").debug(
+                                        "Preview cache full, preview not kept at import: %s", file_path_copy);
+                                }
+                                else if (disk_cache->moveToCache(temp_filename, final_cached_path)) {
                                     // Save to preview cache (QW-8: shared helper fills
                                     // the freshness fields consistently everywhere).
                                     // A lost row is not fatal here — this run still
@@ -355,6 +380,32 @@ namespace MediaDedup
                             ProcessingErrorsOps::insertError(*db_manager, file_path_copy, ServerMode::EMBEDDING, -1, "Failed to transcode image to JPEG for embedding", "ImageMagick");
                             ScannedFilesOps::markProcessedWithEscalation(*db_manager, file_path_copy, -1);
                             return;
+                        }
+                    }
+
+                    // PREVIEW-1: the preview of a RAW is Vurio's develop; the
+                    // analysis keeps reading the camera's embedded JPEG, as it
+                    // did when that was the preview, so embeddings, duplicate
+                    // matches against the camera's own JPEG and faces do not
+                    // shift between files imported before and after.
+                    if (RawFileDetector::IsRawFile(file_path_copy))
+                    {
+                        TranscodingConfig analysis_config = TranscodingPipeline::GetConfigFromManager(config_manager);
+                        analysis_config.raw_from_embedded = true;
+                        std::string analysis_path;
+                        if (TranscodingPipeline::TranscodeToFile(file_path_copy, analysis_path, analysis_config,
+                                                                 std::filesystem::temp_directory_path().string()) &&
+                            std::filesystem::exists(analysis_path) && std::filesystem::file_size(analysis_path) > 0)
+                        {
+                            temp_files.paths.push_back(analysis_path);
+                            processing_file_path = analysis_path;
+                        }
+                        else
+                        {
+                            if (!analysis_path.empty())
+                                temp_files.paths.push_back(analysis_path);
+                            Poco::Logger::get("MediaProcessor").debug(
+                                "No embedded preview to analyse, the developed preview is read: %s", file_path_copy);
                         }
                     }
 

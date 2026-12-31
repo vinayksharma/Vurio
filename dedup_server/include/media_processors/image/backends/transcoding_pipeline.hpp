@@ -16,6 +16,9 @@ namespace MediaDedup
         bool enabled = true;
         int timeout_ms = 60000;
         bool preserve_metadata = true;
+        /// PREVIEW-1: read a RAW from its embedded JPEG (the analysis's
+        /// input) and not from a develop of its sensor data (the preview).
+        bool raw_from_embedded = false;
     };
 
     /**

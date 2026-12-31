@@ -11,7 +11,8 @@ namespace MediaDedup
 
     bool ImageMagickAdapter::TranscodeToJpeg(const std::string &file_path,
                                              std::vector<std::uint8_t> &jpeg_data,
-                                             int timeout_ms)
+                                             int timeout_ms,
+                                             bool raw_from_embedded)
     {
         Poco::Logger &log = Poco::Logger::get("ImageMagickAdapter");
 
@@ -50,7 +51,7 @@ namespace MediaDedup
         }
 
         // Use the RAII transcoder for thread-safe parallel processing
-        bool result = transcoder.transcodeToJpeg(file_path, jpeg_data, timeout_ms);
+        bool result = transcoder.transcodeToJpeg(file_path, jpeg_data, timeout_ms, raw_from_embedded);
         if (!result)
         {
             log.warning("TranscodeToJpeg failed for file: %s", file_path);
