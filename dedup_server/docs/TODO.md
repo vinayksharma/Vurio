@@ -241,6 +241,44 @@ installed again, or a session started by hand.
 ## Open
 
 
+- **PREVIEW-1 — a RAW photograph looks the same at every size.**
+  *Added 2026-12-31 (owner). Approach proposed, not decided; nothing
+  measured yet.*
+  A RAW file's thumbnail and preview are the camera's embedded JPEG
+  whenever it is large enough (`image_magick_transcoder.cpp`,
+  `raw_embedded_extractor.cpp`), with the camera's own look. The full
+  size picture is Vurio's develop of the sensor data
+  (`raw_demosaic_renderer.cpp`). So the picture changes its look when
+  the full size takes the preview's place, for example on a zoom. That
+  is inconsistent: every picture Vurio shows of a RAW should be Vurio's
+  develop.
+  Proposed by the owner: develop a RAW's preview at import while the
+  cache has room; when the cache is full, develop on a request from the
+  app and let the usual purge make room for it.
+  Refinements proposed with it (2026-12-31), to be confirmed:
+  (1) thumbnails are small, so every RAW gets a developed thumbnail at
+  import and it is never purged, so the grid has one look throughout;
+  (2) import fills only free space and never purges, a request from the
+  app may purge; (3) while a preview is being developed the app shows
+  the developed thumbnail enlarged, never the embedded JPEG, so only
+  the sharpness changes; (4) the preview and thumbnail come from one
+  develop at half size (LibRaw `half_size`) when half the sensor still
+  covers the preview, the full develop otherwise; (5) the analysis
+  (CLIP, duplicates, faces) keeps reading what it reads today.
+  To measure first, on the trial RAW copies of each camera: the time of
+  a half-size and a full develop, the size of a developed preview, and
+  how far the half-size and the full develop differ once both are
+  scaled to the preview. The owner's library has about 51,000 RAW
+  files and its three caches are at their limits, so the numbers decide
+  how much is done at import and what the limits should be.
+  Known cost: Vurio's develop is plainer than the camera's JPEG (film
+  simulations above all); RAW-LOOK is the entry for reading the
+  camera's settings. Related: PIPE-OPT-RAW-1, FULLRES-1 (an edit's
+  frames and masks already stand on the develop).
+  Done when no picture of a RAW in the app comes from the embedded
+  JPEG, a zoom changes sharpness only, and the numbers are written
+  here.
+
 - **MENUBAR-1 — the server in the Mac's menu bar.** *Added 2026-12-30
   (asked for by the owner). Not designed yet.*
   The server shows in the menu bar as the concentric progress rings the
