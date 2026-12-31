@@ -326,18 +326,20 @@ private struct MaskStatusRow: View {
                 }
             }
             Spacer()
-            VStack(spacing: 8) {
-                Button(action: { Task { await viewModel.clearMaskCache() } }) {
-                    Label("Clear Masks", systemImage: "trash")
-                }
-                .vurioButtonStyle(tint: Theme.warning)
-                .disabled(viewModel.isAnyActionRunning || viewModel.maskStatus == nil)
-                Button(action: { Task { await viewModel.loadMaskStatus() } }) {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .vurioButtonStyle()
+            Button(action: { Task { await viewModel.clearMaskCache() } }) {
+                Text("Clear Mask Cache")
+                    .frame(minWidth: 150)
+            }
+            .vurioButtonStyle(tint: Theme.error)
+            .disabled(viewModel.isAnyActionRunning || viewModel.maskStatus == nil)
+        }
+        // The status is re-read while the panel is on screen (the cache grows
+        // and models load as photos are edited); the task ends with the view.
+        .task {
+            while !Task.isCancelled {
+                await viewModel.loadMaskStatus()
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
-        .task { await viewModel.loadMaskStatus() }
     }
 }
