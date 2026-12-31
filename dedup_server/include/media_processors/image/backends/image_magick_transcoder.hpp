@@ -48,8 +48,13 @@ namespace MediaDedup
          * @param jpeg_data Output vector to store transcoded JPEG data
          * @return true if transcoding succeeded, false otherwise
          */
+        /// `raw_from_embedded` (PREVIEW-1): a RAW is read from the camera's
+        /// embedded JPEG, as every RAW was before previews were developed.
+        /// The analysis (CLIP, duplicates, faces) asks for it, so a RAW
+        /// still compares with its camera JPEG as it always has. Without
+        /// it a RAW is developed from its sensor data.
         bool transcodeToJpeg(const std::string &file_path, std::vector<std::uint8_t> &jpeg_data,
-                             int timeout_ms = 60000);
+                             int timeout_ms = 60000, bool raw_from_embedded = false);
 
         /**
          * @brief Build the magick CLI argument vector for one QHD preview render.

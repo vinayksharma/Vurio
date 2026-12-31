@@ -278,6 +278,60 @@ installed again, or a session started by hand.
   Done when no picture of a RAW in the app comes from the embedded
   JPEG, a zoom changes sharpness only, and the numbers are written
   here.
+  *Measured 2026-12-31* (LibRaw, one thread, files on the internal
+  disk; unpack plus develop): X-T4 26 MP X-Trans, full 1.4 s, half size
+  0.13 s; RX100 VI 20 MP, full 0.25 s, half 0.07 s; EOS 20D 8 MP, full
+  0.2 s, half 0.1 s; X-Pro1 16 MP, full 1.0 s, half 0.06 s. Scaled to
+  the preview, half size and full differ by under 1.5 levels of 255 in
+  mean colour. Looked at: half size is clean on the Bayer files; on
+  X-Trans it leaves coloured speckle (a 2x2 cell of its pattern does
+  not hold all three colours), which goes once the picture is reduced
+  to half again. LibRaw has no quicker X-Trans develop (its one-pass
+  setting took as long). A developed preview is 0.4 to 1.3 MB.
+  *Built 2026-12-31, not yet merged.* (a) `RawDemosaicRenderer::
+  renderPreviewToFile`: the develop the full-size picture uses, at half
+  size on a Bayer sensor when half the sensor is within 5% of the
+  picture asked for, on X-Trans only for a picture half that again or
+  smaller (tiles), full otherwise (an X-Trans preview). Thumbnails
+  (`thumbnail_generator.cpp`) and previews
+  (`image_magick_transcoder.cpp`) of a RAW come from it; the embedded
+  JPEG is the fallback when LibRaw cannot develop the file. (b) Import
+  develops one preview per RAW and makes the thumbnail from it; the
+  preview is kept only when the preview cache has free space
+  (`DiskCache::hasRoomFor`), for large JPEGs too; a request from the
+  app develops and evicts as before. (c) The analysis reads the
+  embedded JPEG as before (`raw_from_embedded`), so embeddings,
+  duplicate matches against the camera's JPEG and faces do not shift.
+  (d) At each start, in the background, thumbnails and previews of RAW
+  files made before this build first opened the catalogue are removed
+  when their file can be reached
+  (`ThumbnailCacheOps::retireEmbeddedRawPictures`, mark in
+  `user_settings`), and made again when asked for.
+  Dropped from the refinements: "a RAW's thumbnail is never purged".
+  Every way to a thumbnail now develops, so a purged one comes back
+  with the same look; only the time differs.
+  Seen on a trial catalogue with 14 RAW copies (X-T4, RX100 VI, EOS
+  20D, DNG): all imported; thumbnail, preview and full develop of
+  three of them have the same mean colour to within one level and the
+  preview differs from the full develop by RMSE 0.015 to 0.049, where
+  the embedded JPEG is far off (X-T4: 44,64,45 against 114,150,80); in
+  the app the tiles show the develop and the viewer's picture has the
+  same colour one second after opening and eight seconds after.
+  1,045 unit tests pass (the one failure, ExportTest.AiFinishing, is on
+  main too). Not run: import with the preview cache full; the retiring
+  on a real library (the owner's has about 51,000 RAW files, most on a
+  network drive: the first start looks for each and the tiles are then
+  developed as the grid asks for them, X-Trans tiles at 0.13 s, the
+  rest quicker); a file LibRaw cannot develop.
+  *Owner, 2026-12-31:* the change of look and the cost of the first
+  start on the full library are both accepted.
+  Seen, and accepted by the owner: the develop is plainer than the
+  camera's JPEG and now every tile shows it. The X-T4 file is much
+  brighter and greener than its film simulation; the RX100 file shows
+  the lens's dark corners and distortion that the camera's JPEG had
+  corrected and cropped away (the Lens tool and Auto correct them, the
+  bare develop does not). RAW-LOOK and a default lens correction are
+  the entries that would close that gap.
 
 - **MENUBAR-1 — the server in the Mac's menu bar.** *Added 2026-12-30
   (asked for by the owner). Not designed yet.*

@@ -1,3 +1,4 @@
+#include "media_processors/image/backends/raw_file_detector.hpp"
 #include "database/scanned_files_ops.hpp"
 #include <nlohmann/json.hpp>
 #include "core/media_ready_bus.hpp"
@@ -226,6 +227,15 @@ namespace MediaDedup
                 return false;
             }
             logger.information("Preview cache table ensured");
+
+            // PREVIEW-1: thumbnails and previews of RAW files made from the
+            // camera's embedded JPEG give way to developed ones. Off the
+            // start-up path: the first run on a large catalogue looks for
+            // tens of thousands of files, some on network drives.
+            std::thread([db = database_manager_, thumbs = thumbnail_disk_cache_, views = transcoding_disk_cache_] {
+                ThumbnailCacheOps::retireEmbeddedRawPictures(*db, RawFileDetector::GetSupportedRawExtensions(),
+                                                             thumbs.get(), views.get());
+            }).detach();
 
             // A catalogue that has processed nothing yet has no image_artifacts
             // table until its first image; the duplicate finder joins on it

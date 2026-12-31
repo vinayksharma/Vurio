@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 #include <optional>
 #include <cstdint>
@@ -7,6 +8,8 @@
 
 namespace MediaDedup
 {
+    class DiskCache;
+
     class DatabaseManager;
 
     // THUMB-1: the render revision of an un-edited image. Every file is at
@@ -190,6 +193,40 @@ namespace MediaDedup
          * dangling rows survive (dangling rows caused regeneration storms).
          */
         static bool deleteByCachedPaths(DatabaseManager &db, const std::vector<std::string> &cached_paths);
+
+        /// What retireEmbeddedRawPictures removed and left.
+        struct RetiredRawPictures
+        {
+            int thumbnails = 0;
+            int previews = 0;
+            /// RAW files with old pictures whose source could not be reached
+            /// (a disconnected drive): kept, and retired at a later start.
+            int unreachable = 0;
+        };
+
+        /**
+         * @brief PREVIEW-1: remove the cached thumbnails and previews of RAW
+         * files that were made from the camera's embedded JPEG, so they are
+         * made again from a develop of the sensor data.
+         *
+         * The first call on a catalogue records the time
+         * (user_settings "preview.raw_developed_since"); a picture of a RAW
+         * file made before it is an old one. A thumbnail of an edited file
+         * (render_revision != 0) always came from a develop and stays. A file
+         * that cannot be reached keeps its old pictures, which are all there
+         * is to show of it, until a call that finds it. Safe to call at every
+         * start: once nothing old is left it reads two short queries.
+         *
+         * @param raw_extensions lower case, without the dot
+         *        (RawFileDetector::GetSupportedRawExtensions)
+         * @param thumbnails,previews the disk caches holding the files; may
+         *        be null (the files are then unlinked directly)
+         * @param source_reachable test seam; defaults to "the file exists"
+         */
+        static RetiredRawPictures retireEmbeddedRawPictures(
+            DatabaseManager &db, const std::vector<std::string> &raw_extensions, DiskCache *thumbnails,
+            DiskCache *previews,
+            const std::function<bool(const std::string &)> &source_reachable = {});
 };
 
 } // namespace MediaDedup

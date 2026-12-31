@@ -103,6 +103,24 @@ TEST_F(DiskCacheTest, LazyCreatesDirectory)
     EXPECT_TRUE(std::filesystem::is_directory(cache_path));
 }
 
+// PREVIEW-1: import asks whether a preview fits without an eviction.
+TEST_F(DiskCacheTest, HasRoomForCountsWhatIsAlreadyKept)
+{
+    ASSERT_TRUE(disk_cache_->initialize());
+    const size_t limit = disk_cache_->getSizeLimitMB() * 1024 * 1024;
+    ASSERT_GT(limit, 2u * 1024 * 1024);
+    EXPECT_TRUE(disk_cache_->hasRoomFor(limit));
+    EXPECT_FALSE(disk_cache_->hasRoomFor(limit + 1));
+
+    auto test_file = test_files_dir_ / "kept.bin";
+    createTestFile(test_file, 1024 * 1024);
+    std::string cached_path;
+    ASSERT_TRUE(disk_cache_->copyToCache(test_file.string(), cached_path));
+    EXPECT_FALSE(disk_cache_->hasRoomFor(limit));
+    EXPECT_TRUE(disk_cache_->hasRoomFor(limit - 1024 * 1024));
+    EXPECT_TRUE(std::filesystem::exists(cached_path)) << "asking evicts nothing";
+}
+
 TEST_F(DiskCacheTest, InitializeClearsExistingCache)
 {
     // Create some files in cache directory first

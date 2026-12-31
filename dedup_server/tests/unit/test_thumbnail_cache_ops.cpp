@@ -21,6 +21,11 @@
 #include "database/database_manager.hpp"
 #include "database/sql_constants.hpp"
 #include "database/thumbnail_cache_ops.hpp"
+#include "database/preview_cache_ops.hpp"
+#include "database/user_settings_ops.hpp"
+#include "media_processors/image/backends/raw_demosaic_renderer.hpp"
+#include <fstream>
+#include <set>
 
 using namespace MediaDedup;
 using Poco::Data::Keywords::into;
@@ -356,4 +361,100 @@ TEST_F(ThumbnailCacheOpsTest, PurgeSizeZeroReturnsTheirFilesAndLeavesTheRest)
     EXPECT_EQ(purged[1], "/cache/b_0.jpg");
     EXPECT_EQ(rowCount(), 1);
     EXPECT_TRUE(ThumbnailCacheOps::purgeSizeZeroThumbnails(*db_).empty());
+}
+
+// PREVIEW-1: pictures of a RAW made from its embedded JPEG give way to
+// developed ones. Only a RAW's, only those made before the mark, never an
+// edited file's thumbnail, and never those of a file that cannot be reached.
+TEST_F(ThumbnailCacheOpsTest, EmbeddedRawPicturesAreRetiredOnce)
+{
+    ASSERT_TRUE(ThumbnailCacheOps::ensureTable(*db_));
+    ASSERT_TRUE(PreviewCacheOps::ensureTable(*db_));
+    ASSERT_TRUE(UserSettingsOps::ensureTable(*db_));
+
+    const auto dir = std::filesystem::temp_directory_path() / ("mds_retire_" + std::to_string(std::time(nullptr)));
+    std::filesystem::create_directories(dir);
+    auto file = [&](const std::string &name) {
+        const std::string path = (dir / name).string();
+        std::ofstream(path) << "x";
+        return path;
+    };
+    const std::string raw_tile = file("raw_256.jpg"), raw_edited = file("raw_256_r7.jpg"),
+                      jpg_tile = file("jpg_256.jpg"), offline_tile = file("offline_256.jpg"),
+                      raw_preview = file("raw_preview.jpg"), jpg_preview = file("jpg_preview.jpg");
+
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/lib/a.RAF", 256, 0, raw_tile)));
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/lib/a.RAF", 256, 7, raw_edited)));
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/lib/b.jpg", 256, 0, jpg_tile)));
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, record("/gone/c.cr2", 256, 0, offline_tile)));
+    auto preview = [&](const std::string &src, const std::string &cached) {
+        PreviewCacheRecord r;
+        r.source_path = src;
+        r.cached_path = cached;
+        r.file_size_bytes = 1;
+        r.source_modified_at = 1;
+        r.created_at = 2;
+        r.last_accessed_at = 3;
+        return r;
+    };
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_, preview("/lib/a.RAF", raw_preview)));
+    ASSERT_TRUE(PreviewCacheOps::upsertPreview(*db_, preview("/lib/b.jpg", jpg_preview)));
+
+    const std::vector<std::string> raw = {"raf", "cr2"};
+    auto reachable = [](const std::string &source) { return source.rfind("/lib/", 0) == 0; };
+
+    auto first = ThumbnailCacheOps::retireEmbeddedRawPictures(*db_, raw, nullptr, nullptr, reachable);
+    EXPECT_EQ(first.thumbnails, 1);
+    EXPECT_EQ(first.previews, 1);
+    EXPECT_EQ(first.unreachable, 1);
+    EXPECT_FALSE(std::filesystem::exists(raw_tile));
+    EXPECT_FALSE(std::filesystem::exists(raw_preview));
+    EXPECT_TRUE(std::filesystem::exists(raw_edited)) << "an edited file's tile came from a develop";
+    EXPECT_TRUE(std::filesystem::exists(jpg_tile));
+    EXPECT_TRUE(std::filesystem::exists(jpg_preview));
+    EXPECT_TRUE(std::filesystem::exists(offline_tile)) << "all there is to show of an unreachable file";
+    EXPECT_FALSE(ThumbnailCacheOps::getThumbnail(*db_, "/lib/a.RAF", 256).has_value());
+    EXPECT_TRUE(ThumbnailCacheOps::getThumbnail(*db_, "/gone/c.cr2", 256).has_value());
+    EXPECT_FALSE(PreviewCacheOps::getPreview(*db_, "/lib/a.RAF").has_value());
+    EXPECT_TRUE(PreviewCacheOps::getPreview(*db_, "/lib/b.jpg").has_value());
+
+    // A tile made after the mark is a developed one and stays.
+    std::string since;
+    ASSERT_TRUE(UserSettingsOps::get(*db_, "preview.raw_developed_since", since));
+    const std::string fresh_tile = file("raw_256_new.jpg");
+    ThumbnailCacheRecord fresh = record("/lib/a.RAF", 256, 0, fresh_tile);
+    fresh.created_at = std::stoll(since) + 1;
+    ASSERT_TRUE(ThumbnailCacheOps::upsertThumbnail(*db_, fresh));
+    auto second = ThumbnailCacheOps::retireEmbeddedRawPictures(*db_, raw, nullptr, nullptr, reachable);
+    EXPECT_EQ(second.thumbnails, 0);
+    EXPECT_EQ(second.previews, 0);
+    EXPECT_TRUE(std::filesystem::exists(fresh_tile));
+
+    // The drive comes back: its old tile goes at the next start.
+    auto third = ThumbnailCacheOps::retireEmbeddedRawPictures(*db_, raw, nullptr, nullptr,
+                                                              [](const std::string &) { return true; });
+    EXPECT_EQ(third.thumbnails, 1);
+    EXPECT_FALSE(std::filesystem::exists(offline_tile));
+
+    std::filesystem::remove_all(dir);
+}
+
+// PREVIEW-1: when a RAW's preview is developed at half size.
+TEST_F(ThumbnailCacheOpsTest, RawPreviewHalfSizeRule)
+{
+    using R = RawDemosaicRenderer;
+    // Bayer: half the sensor within 5% of the picture asked for.
+    EXPECT_TRUE(R::previewUsesHalfSize(5496, false, 2560));  // 20 MP Sony, preview
+    EXPECT_TRUE(R::previewUsesHalfSize(4952, false, 2560));  // 2476, within 5%
+    EXPECT_FALSE(R::previewUsesHalfSize(3522, false, 2560)); // 8 MP Canon: full
+    EXPECT_TRUE(R::previewUsesHalfSize(3522, false, 512));   // its tile
+    // X-Trans: half size only when it is reduced to half again or less.
+    EXPECT_FALSE(R::previewUsesHalfSize(6246, true, 2560)); // X-T4 preview: full
+    EXPECT_TRUE(R::previewUsesHalfSize(6246, true, 512));   // X-T4 tile
+    EXPECT_TRUE(R::previewUsesHalfSize(6246, true, 1024));
+    EXPECT_FALSE(R::previewUsesHalfSize(0, false, 512));
+    // A file LibRaw cannot read fails and leaves nothing behind.
+    R::Preview preview;
+    EXPECT_FALSE(R::renderPreviewToFile("/nowhere/not-a-raw.raf", 512, 1000, preview));
+    EXPECT_TRUE(preview.jpeg_path.empty());
 }

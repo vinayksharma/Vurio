@@ -2,6 +2,12 @@
 #include "database/database_manager.hpp"
 #include "database/db_retry.hpp"
 #include "database/sql_constants.hpp"
+#include "database/user_settings_ops.hpp"
+#include "filesmanager/disk_cache.hpp"
+#include <cctype>
+#include <chrono>
+#include <filesystem>
+#include <unordered_map>
 #include <Poco/Logger.h>
 #include <Poco/Data/Session.h>
 #include <Poco/Data/Statement.h>
@@ -532,5 +538,120 @@ namespace MediaDedup
                 return ref.path;
         return refs.empty() ? std::string() : refs.back().path;
     }
+
+    // ---- PREVIEW-1: retire pictures made from a RAW's embedded JPEG ------
+
+    ThumbnailCacheOps::RetiredRawPictures ThumbnailCacheOps::retireEmbeddedRawPictures(
+        DatabaseManager &db, const std::vector<std::string> &raw_extensions, DiskCache *thumbnails,
+        DiskCache *previews, const std::function<bool(const std::string &)> &source_reachable)
+    {
+        RetiredRawPictures out;
+        Poco::Logger &logger = Poco::Logger::get("ThumbnailCacheOps");
+        static const char *kSinceKey = "preview.raw_developed_since";
+        try
+        {
+            std::string stored;
+            if (!UserSettingsOps::get(db, kSinceKey, stored) || stored.empty())
+            {
+                const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                                     std::chrono::system_clock::now().time_since_epoch())
+                                     .count();
+                stored = std::to_string(now);
+                if (!UserSettingsOps::upsert(db, kSinceKey, stored))
+                    return out; // no mark, nothing can be told apart: try at the next start
+            }
+            const int64_t since = std::stoll(stored);
+
+            // RAW by extension: the sources are not opened here (many are on
+            // drives that should not be woken for a look at their headers).
+            std::string is_raw;
+            for (const std::string &ext : raw_extensions)
+                if (std::all_of(ext.begin(), ext.end(), [](unsigned char c) { return std::isalnum(c); }))
+                    is_raw += (is_raw.empty() ? "" : " OR ") + std::string("lower(source_path) LIKE '%.") + ext + "'";
+            if (is_raw.empty())
+                return out;
+
+            struct Row { std::string source, cached; };
+            auto read = [&](const std::string &table, const std::string &extra) {
+                std::vector<Row> rows;
+                auto lease = db.acquireSessionLease();
+                Session &sess = lease.get();
+                int64_t before = since;
+                Statement stmt(sess);
+                stmt << "SELECT source_path, cached_path FROM " + table + " WHERE created_at < ?" + extra +
+                            " AND (" + is_raw + ")",
+                    use(before);
+                stmt.execute();
+                Poco::Data::RecordSet rs(stmt);
+                for (bool more = rs.moveFirst(); more; more = rs.moveNext())
+                    rows.push_back({rs[0].convert<std::string>(), rs[1].convert<std::string>()});
+                return rows;
+            };
+
+            std::unordered_map<std::string, bool> reachable;
+            auto isReachable = [&](const std::string &source) {
+                auto it = reachable.find(source);
+                if (it != reachable.end())
+                    return it->second;
+                bool ok = false;
+                if (source_reachable)
+                    ok = source_reachable(source);
+                else
+                {
+                    std::error_code ec;
+                    ok = std::filesystem::exists(source, ec);
+                }
+                reachable.emplace(source, ok);
+                return ok;
+            };
+            auto retire = [&](const std::vector<Row> &rows, DiskCache *cache) {
+                std::vector<std::string> gone;
+                for (const Row &row : rows)
+                {
+                    if (!isReachable(row.source))
+                        continue;
+                    if (!(cache && cache->deleteFromCache(row.cached)))
+                    {
+                        std::error_code ec;
+                        std::filesystem::remove(row.cached, ec);
+                    }
+                    gone.push_back(row.cached);
+                }
+                return gone;
+            };
+
+            const auto thumbs = retire(read("thumbnail_cache", " AND render_revision = 0"), thumbnails);
+            if (deleteByCachedPaths(db, thumbs))
+                out.thumbnails = static_cast<int>(thumbs.size());
+            const auto views = retire(read("preview_cache", ""), previews);
+            {
+                // As PreviewCacheOps::deleteByCachedPaths, kept here so this
+                // file needs nothing the smaller test programs do not link.
+                auto lease = db.acquireSessionLease();
+                Session &sess = lease.get();
+                for (const std::string &path : views)
+                {
+                    std::string cached = path;
+                    Statement stmt(sess);
+                    stmt << "DELETE FROM preview_cache WHERE cached_path = ?", use(cached), now;
+                }
+                out.previews = static_cast<int>(views.size());
+            }
+            for (const auto &entry : reachable)
+                if (!entry.second)
+                    out.unreachable++;
+
+            if (out.thumbnails > 0 || out.previews > 0 || out.unreachable > 0)
+                logger.information("RAW pictures made from embedded previews retired: %d thumbnail(s), %d "
+                                   "preview(s); %d file(s) unreachable, kept for a later start",
+                                   out.thumbnails, out.previews, out.unreachable);
+        }
+        catch (const std::exception &e)
+        {
+            logger.error("retireEmbeddedRawPictures: %s", std::string(e.what()));
+        }
+        return out;
+    }
+
 
 } // namespace MediaDedup

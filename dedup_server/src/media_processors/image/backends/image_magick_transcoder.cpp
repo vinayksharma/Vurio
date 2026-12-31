@@ -1,5 +1,6 @@
 #include "media_processors/image/backends/image_magick_transcoder.hpp"
 #include "media_processors/image/backends/raw_file_detector.hpp"
+#include "media_processors/image/backends/raw_demosaic_renderer.hpp"
 #include "media_processors/image/backends/raw_embedded_extractor.hpp"
 #include "utils/subprocess_runner.hpp"
 #include "utils/temp_paths.hpp"
@@ -158,7 +159,7 @@ namespace MediaDedup
     }
 
     bool ImageMagickTranscoder::transcodeToJpeg(const std::string &file_path, std::vector<std::uint8_t> &jpeg_data,
-                                                int timeout_ms)
+                                                int timeout_ms, bool raw_from_embedded)
     {
         if (!valid_)
         {
@@ -217,7 +218,19 @@ namespace MediaDedup
             // prefer the camera's embedded JPEG when it can carry a QHD
             // preview; fall back to the slow full demosaic only when the
             // embedded image is absent or smaller than the output target.
-            if (auto embedded = RawEmbeddedExtractor::extract(file_path))
+            // PREVIEW-1: the preview is Vurio's develop of the sensor data,
+            // the same look as the full-size picture that takes its place on
+            // a zoom. The embedded JPEG is the fallback for a file LibRaw
+            // cannot develop.
+            RawDemosaicRenderer::Preview developed;
+            if (!raw_from_embedded &&
+                RawDemosaicRenderer::renderPreviewToFile(file_path, static_cast<int>(MAX_PREVIEW_DIMENSION),
+                                                         timeout_ms, developed))
+            {
+                embedded_temp_path = developed.jpeg_path;
+                read_path = "jpeg:" + embedded_temp_path;
+            }
+            else if (auto embedded = RawEmbeddedExtractor::extract(file_path))
             {
                 if (embedded->longEdge() >= static_cast<int>(MAX_PREVIEW_DIMENSION))
                 {
