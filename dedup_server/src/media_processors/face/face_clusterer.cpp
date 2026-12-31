@@ -79,19 +79,6 @@ namespace MediaDedup
                          clusters_.size(), cannot_links_.size());
     }
 
-    void FaceClusterer::persist(int id, const Cluster &c)
-    {
-        FacesOps::ClusterRow row;
-        row.id = id;
-        row.centroid = c.centroid;
-        row.size = c.size;
-        row.cover_face_id = c.cover_face_id;
-        row.cover_quality = c.cover_quality;
-        row.cover_pinned = c.cover_pinned;
-        row.person_id = c.person_id;
-        FacesOps::updateCluster(*db_, row);
-    }
-
     double FaceClusterer::score(const Cluster &c, const std::vector<float> &embedding) const
     {
         double best = cosine(embedding, c.centroid);
@@ -147,7 +134,9 @@ namespace MediaDedup
                 c.cover_quality = quality;
                 c.cover_face_id = face_id;
             }
-            persist(best_id, c);
+            // FACE-FIX-1: the mirror's cover is a guess (the user may have
+            // pinned one since load()); the row decides.
+            FacesOps::joinCluster(*db_, best_id, c.centroid, c.size, face_id, quality);
             exemplars_dirty_.insert(best_id);
             FacesOps::setFaceCluster(*db_, face_id, best_id);
             if (forbidden_it != cannot_links_.end())
@@ -296,6 +285,10 @@ namespace MediaDedup
                         w.cover_face_id = l.cover_face_id;
                         w.cover_pinned = l.cover_pinned;
                     }
+                    // FACE-FIX-1: the winner's row takes the cover by the
+                    // same rule, read from both rows as they are now, while
+                    // the loser's row still exists.
+                    FacesOps::absorbCluster(*db_, win->first, lose->first, w.centroid, w.size);
                     FacesOps::moveClusterMembers(*db_, lose->first, win->first);
                     // Constraints against the dissolved cluster follow the
                     // identity into the winner — in the DB and in both
@@ -331,7 +324,6 @@ namespace MediaDedup
                         w.exemplars.resize(2 * options_.exemplar_k);
                     exemplars_dirty_.insert(win->first);
                     exemplars_dirty_.erase(lose->first);
-                    persist(win->first, w);
                     clusters_.erase(lose->first);
                     merges++;
                     merged_any = true; // iterators invalidated — restart scan

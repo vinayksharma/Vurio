@@ -88,7 +88,6 @@ namespace MediaDedup
             std::vector<std::vector<float>> exemplars;
         };
 
-        void persist(int id, const Cluster &c);
         bool mergeViolatesCannotLink(int lose, int win) const;
         /// FACE-7b: max cosine over centroid and exemplars.
         double score(const Cluster &c, const std::vector<float> &embedding) const;
