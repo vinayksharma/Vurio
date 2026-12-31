@@ -196,7 +196,10 @@ class SettingsViewModel: ObservableObject {
 
     func loadMaskStatus() async {
         guard let client = VurioGrpcClient.shared.adjustments else { return }
-        maskStatus = try? await client.maskStatus(Vurio_Dedup_Empty())
+        let status = try? await client.maskStatus(Vurio_Dedup_Empty())
+        // Polled by the panel: publish only a change, so an idle poll does
+        // not redraw the settings.
+        if status != maskStatus { maskStatus = status }
     }
 
     func clearMaskCache() async {
