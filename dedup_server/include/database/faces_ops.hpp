@@ -132,6 +132,22 @@ namespace MediaDedup
         static std::vector<ClusterRow> listClusters(DatabaseManager &db);
         static int insertCluster(DatabaseManager &db, const ClusterRow &row);
         static bool updateCluster(DatabaseManager &db, const ClusterRow &row);
+        /// FACE-FIX-1: what the sweep writes when a face joins a cluster. The
+        /// centroid and size come from the caller; the cover is decided on
+        /// the row as it is NOW, in the same statement, so a cover the user
+        /// pinned after the sweep loaded its mirror is never written over.
+        /// The face becomes the cover only when the cluster's cover is not
+        /// pinned and is of lower quality.
+        static bool joinCluster(DatabaseManager &db, int cluster_id,
+                                const std::vector<float> &centroid, int size,
+                                int face_id, double quality);
+        /// FACE-FIX-1: what the sweep writes to the winner of an automatic
+        /// merge, before the loser's row is deleted. Same rule as
+        /// mergeClusters, read from both rows as they are now: a pinned
+        /// winner keeps its cover; otherwise the loser's cover is taken when
+        /// it is pinned or of higher quality.
+        static bool absorbCluster(DatabaseManager &db, int win_id, int lose_id,
+                                  const std::vector<float> &centroid, int size);
         /// Delete a cluster, its exemplars, and — unless the caller is about
         /// to hand the name to another cluster (mergeClusters) — the person
         /// it was the last cluster of.

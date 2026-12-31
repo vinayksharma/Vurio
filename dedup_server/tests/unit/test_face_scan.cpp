@@ -1151,6 +1151,101 @@ namespace MediaDedup
             EXPECT_EQ(coverOf(c1), std::make_pair(f2, true));
         }
 
+        // FACE-FIX-1: the sweep loads a mirror of the clusters at the start
+        // of a tick; a cover the user pins during the tick is not in it. A
+        // face joining the cluster later in the tick must not write the old
+        // cover back, and no other cluster's cover may change.
+        TEST_F(FaceScanTest, APinMadeDuringATickSurvivesAJoin)
+        {
+            int fid = insertProcessed("/nowhere/fix1.jpg");
+            auto mkFace = [&](std::vector<float> v, double q) {
+                FacesOps::FaceRow r;
+                r.file_id = fid;
+                r.quality = q;
+                r.embedding.resize(v.size() * sizeof(float));
+                std::memcpy(r.embedding.data(), v.data(), r.embedding.size());
+                return FacesOps::insertFace(*db_, r);
+            };
+            auto coverOf = [&](int id) {
+                for (const auto &r : FacesOps::listClusters(*db_))
+                    if (r.id == id)
+                        return std::make_pair(r.cover_face_id, r.cover_pinned);
+                return std::make_pair(0, false);
+            };
+            FaceClusterer::Options opts;
+            FaceClusterer sweep(db_.get(), opts);
+            sweep.load();
+            const int f1 = mkFace(unit4(1, 0, 0, 0), 0.9);
+            const int f2 = mkFace(unit4(1, 0, 0, 0), 0.5);
+            const int other = mkFace(unit4(0, 1, 0, 0), 0.7);
+            const int c1 = sweep.assign(f1, unit4(1, 0, 0, 0), 0.9);
+            ASSERT_EQ(sweep.assign(f2, unit4(1, 0, 0, 0), 0.5), c1);
+            const int c2 = sweep.assign(other, unit4(0, 1, 0, 0), 0.7);
+            ASSERT_TRUE(c2 > 0 && c2 != c1);
+
+            sweep.load();                                         // a tick starts
+            ASSERT_TRUE(FacesOps::setClusterCover(*db_, c1, f2)); // the user, mid-tick
+            const int f3 = mkFace(unit4(1, 0, 0, 0), 0.95);
+            ASSERT_EQ(sweep.assign(f3, unit4(1, 0, 0, 0), 0.95), c1); // later in the tick
+            EXPECT_EQ(coverOf(c1), std::make_pair(f2, true));
+            EXPECT_EQ(coverOf(c2), std::make_pair(other, false));
+
+            // Without a pin the better face is still elected, on the row.
+            const int better = mkFace(unit4(0, 1, 0, 0), 0.8);
+            ASSERT_EQ(sweep.assign(better, unit4(0, 1, 0, 0), 0.8), c2);
+            EXPECT_EQ(coverOf(c2), std::make_pair(better, false));
+            const int worse = mkFace(unit4(0, 1, 0, 0), 0.3);
+            ASSERT_EQ(sweep.assign(worse, unit4(0, 1, 0, 0), 0.3), c2);
+            EXPECT_EQ(coverOf(c2), std::make_pair(better, false));
+        }
+
+        // FACE-FIX-1: the same for an automatic merge. The pin is made after
+        // the mirror was loaded, on the winner in one case and on the loser
+        // in the other.
+        TEST_F(FaceScanTest, APinMadeDuringATickSurvivesAMerge)
+        {
+            int fid = insertProcessed("/nowhere/fix1m.jpg");
+            auto mkFace = [&](std::vector<float> v, double q) {
+                FacesOps::FaceRow r;
+                r.file_id = fid;
+                r.quality = q;
+                r.embedding.resize(v.size() * sizeof(float));
+                std::memcpy(r.embedding.data(), v.data(), r.embedding.size());
+                return FacesOps::insertFace(*db_, r);
+            };
+            FaceClusterer::Options opts;
+            opts.join_threshold = 0.999; // force separate clusters
+            opts.merge_threshold = 0.9;
+            for (const bool pin_winner : {true, false})
+            {
+                ASSERT_TRUE(FacesOps::clearAllFaceGroups(*db_));
+                FaceClusterer build(db_.get(), opts);
+                build.load();
+                // c1 is the larger cluster, so it wins the merge.
+                const int f1 = mkFace(unit4(1, 0, 0, 0), 0.9);
+                const int f1b = mkFace(unit4(1, 0.01f, 0, 0), 0.4);
+                const int f2 = mkFace(unit4(0.99f, 0.14f, 0, 0), 0.95);
+                const int c1 = build.assign(f1, unit4(1, 0, 0, 0), 0.9);
+                ASSERT_EQ(build.assign(f1b, unit4(1, 0.01f, 0, 0), 0.4), c1);
+                const int c2 = build.assign(f2, unit4(0.99f, 0.14f, 0, 0), 0.95);
+                ASSERT_TRUE(c1 > 0 && c2 > 0 && c1 != c2);
+
+                FaceClusterer sweep(db_.get(), opts);
+                sweep.load(); // a tick starts
+                if (pin_winner)
+                    ASSERT_TRUE(FacesOps::setClusterCover(*db_, c1, f1b));
+                else
+                    ASSERT_TRUE(FacesOps::setClusterCover(*db_, c2, f2));
+                EXPECT_EQ(sweep.consolidate(), 1);
+                auto rows = FacesOps::listClusters(*db_);
+                ASSERT_EQ(rows.size(), 1u);
+                EXPECT_EQ(rows[0].id, c1);
+                EXPECT_EQ(rows[0].cover_face_id, pin_winner ? f1b : f2);
+                EXPECT_TRUE(rows[0].cover_pinned);
+                EXPECT_EQ(rows[0].size, 3);
+            }
+        }
+
         TEST_F(FaceScanTest, ConsolidationRespectsAndCarriesPins)
         {
             int fid = insertProcessed("/nowhere/y.jpg");

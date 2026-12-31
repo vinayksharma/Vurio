@@ -572,6 +572,63 @@ namespace MediaDedup
         });
     }
 
+    bool FacesOps::joinCluster(DatabaseManager &db, int cluster_id,
+                               const std::vector<float> &centroid, int size,
+                               int face_id, double quality)
+    {
+        return DbRetry::withBusyRetry("FacesOps", "joinCluster", [&]() {
+            auto lease = db.acquireSessionLease();
+            Poco::Data::Session &sess = lease.get();
+            Poco::Data::BLOB blob = floatsToBlob(centroid);
+            int id = cluster_id, sz = size, face = face_id;
+            double q1 = quality, q2 = quality, q3 = quality;
+            // Every expression reads the row as it was before this
+            // statement, so the two CASEs agree.
+            Poco::Data::Statement stmt(sess);
+            stmt << "UPDATE face_clusters SET centroid = ?, size = ?, "
+                    "cover_face_id = CASE WHEN cover_pinned = 0 AND cover_quality < ? "
+                    "  THEN ? ELSE cover_face_id END, "
+                    "cover_quality = CASE WHEN cover_pinned = 0 AND cover_quality < ? "
+                    "  THEN ? ELSE cover_quality END "
+                    "WHERE id = ?",
+                use(blob), use(sz), use(q1), use(face), use(q2), use(q3), use(id), now;
+            return true;
+        });
+    }
+
+    bool FacesOps::absorbCluster(DatabaseManager &db, int win_id, int lose_id,
+                                 const std::vector<float> &centroid, int size)
+    {
+        return DbRetry::withBusyRetry("FacesOps", "absorbCluster", [&]() {
+            auto lease = db.acquireSessionLease();
+            Poco::Data::Session &sess = lease.get();
+            Poco::Data::BLOB blob = floatsToBlob(centroid);
+            int win = win_id, sz = size;
+            int l1 = lose_id, l2 = lose_id, l3 = lose_id, l4 = lose_id, l5 = lose_id,
+                l6 = lose_id;
+            // "takes the loser's cover" is the same test three times, on the
+            // winner's row as it was before this statement.
+            const std::string takes =
+                "(cover_pinned = 0 AND EXISTS (SELECT 1 FROM face_clusters l WHERE l.id = ? "
+                " AND (l.cover_pinned = 1 OR l.cover_quality > face_clusters.cover_quality)))";
+            Poco::Data::Statement stmt(sess);
+            stmt << "UPDATE face_clusters SET centroid = ?, size = ?, "
+                    "cover_face_id = CASE WHEN " + takes +
+                    "  THEN (SELECT l.cover_face_id FROM face_clusters l WHERE l.id = ?) "
+                    "  ELSE cover_face_id END, "
+                    "cover_quality = CASE WHEN " + takes +
+                    "  THEN (SELECT l.cover_quality FROM face_clusters l WHERE l.id = ?) "
+                    "  ELSE cover_quality END, "
+                    "cover_pinned = CASE WHEN " + takes +
+                    "  THEN (SELECT l.cover_pinned FROM face_clusters l WHERE l.id = ?) "
+                    "  ELSE cover_pinned END "
+                    "WHERE id = ?",
+                use(blob), use(sz), use(l1), use(l2), use(l3), use(l4), use(l5), use(l6),
+                use(win), now;
+            return true;
+        });
+    }
+
     bool FacesOps::deleteCluster(DatabaseManager &db, int cluster_id,
                                  bool reap_orphaned_person)
     {

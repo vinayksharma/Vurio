@@ -241,6 +241,27 @@ installed again, or a session started by hand.
 ## Open
 
 
+- **MENUBAR-1 — the server in the Mac's menu bar.** *Added 2026-12-30
+  (asked for by the owner). Not designed yet.*
+  The server shows in the menu bar as the concentric progress rings the
+  app has in its status bar: the dot (online, offline, paused), the
+  duplicate finding ring and, outside it, the face scan ring
+  (`VurioApp.swift`). Clicking it shows the server's details as the
+  app's callout does when the rings are clicked there, and offers to
+  pause and resume background processing (`PauseProcessing`,
+  `ResumeProcessing`, as the centre of the app's rings does today).
+  To decide first: whether the item belongs to the app or outlives its
+  window (the server takes one client, the app, so an item that stays
+  when the app quits needs its own way to reach the server, see
+  AGENT-1); whether the rings keep their colours in the menu bar or
+  follow its one-colour style; and whether the app's own rings stay.
+  To build: one view for the rings and one for the details, used by
+  both places, so the two cannot drift apart; the item's state follows
+  the same status the app already receives.
+  Done when the menu bar rings move with the app's during a scan, the
+  details match the app's callout, and a pause made in either place
+  shows in the other.
+
 - **AUTO-2 status: complete 2026-12-28, except what needs a screen.**
   *Auto reads the photograph and its sky, skin and subject, and places a
   group named Auto at the front of the chain, under any look: white
@@ -553,6 +574,23 @@ installed again, or a session started by hand.
   Done when the cause is found and written here, the change is fixed,
   and a test chooses a face for one person and checks that every other
   person's face is unchanged.
+  *Cause found and fixed 2026-12-30.* Stored by the server, not a
+  drawing fault: the choice is sent by cluster id and face id, and the
+  two people share nothing. The face scan loads a copy of every group at
+  the start of a tick (every 15 s; a tick was seen to take 12 to 14 s)
+  and, when a face joined a group or a group won an automatic merge,
+  wrote the group's whole row back from that copy, cover and "chosen by
+  the user" mark included. A cover chosen during the tick was written
+  over and its mark cleared. The People tab reloads only after an
+  action, so the loss showed when the next person's face was chosen.
+  Now the scan writes the centroid and size, and the cover is decided in
+  the same statement on the row as it is then (`FacesOps::joinCluster`,
+  `absorbCluster`): a chosen cover is never replaced. Tests
+  `FaceScanTest.APinMadeDuringATickSurvivesAJoin` (also checks another
+  group's cover is unchanged) and `...SurvivesAMerge`; the first failed
+  before the fix. Not seen in the app. Left as it is: a group's size and
+  centroid changed by the user during a tick ("not this person") can
+  still be written over from the copy until the next recompute.
 
 - **TIP-1 — the app shows what a control does.** *Added 2026-12-27
   (from API-FIX-1).* The server now sends a sentence for every tool and
