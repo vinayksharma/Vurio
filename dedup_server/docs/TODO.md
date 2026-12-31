@@ -241,6 +241,53 @@ installed again, or a session started by hand.
 ## Open
 
 
+- **PATH-1 — the file's path at the top of the viewer opens Finder or
+  copies itself.**
+  *Added 2026-12-31 (owner). Not started.*
+  The full path shown at the top of the viewer reads as plain text
+  until the pointer is over it, when it becomes a button. A click
+  opens a Finder window with the file selected. A right click copies
+  the path to the clipboard and does nothing else: no menu, no Finder.
+  To decide while building: how the copy is acknowledged, since
+  nothing else happens (a brief "Copied" in place of the path is the
+  proposal); what a click does when the file cannot be reached (a
+  disconnected drive: the proposal is to say so and open nothing);
+  which path is used for a photograph that has been relinked or
+  ejected (the one the file is at now).
+  Sits beside INFO-1, whose button goes next to the same file name.
+  Done when hovering the path shows it as a button, a click selects
+  the file in Finder, a right click leaves the path on the clipboard
+  and opens nothing, and an unreachable file is handled without an
+  empty Finder window.
+
+- **INFO-1 — an info button in the viewer that calls out facts about
+  the photograph.**
+  *Added 2026-12-31 (owner). Not started.*
+  Next to the file name at the top of the viewer, an info button. A
+  click opens a callout: field names on the left, their values on the
+  right. Which fields are shown is the user's choice. At the bottom of
+  the callout a searchable dropdown lists the fields not yet shown, and
+  picking one adds it as the next row. The same list of fields can be
+  set on the Settings page.
+  To decide first: the default set. Proposed, to be checked against
+  what the server can already answer per file: file name and folder;
+  date taken; pixel size and megapixels; file size and type; camera;
+  lens; focal length; aperture; shutter speed; ISO; place, when the
+  file has one. Offered in the dropdown but not shown by default:
+  exposure compensation, flash, white balance, metering, colour space,
+  GPS coordinates and altitude, orientation, software, date imported,
+  date modified, duplicate group, people, rating or bin state, whether
+  the photograph is edited and with which recipes.
+  Also to decide: whether a field with no value for this photograph is
+  hidden or shown empty; whether rows can be removed and reordered in
+  the callout itself or only in Settings; whether the callout stays
+  open while stepping through photographs; whether a value can be
+  copied or clicked to search for it.
+  Done when the button opens the callout on any photograph, the
+  default set shows without set-up, a field added in the callout or in
+  Settings is there on the next photograph and after a restart, and
+  the two places agree.
+
 - **PREVIEW-1 — a RAW photograph looks the same at every size.**
   *Added 2026-12-31 (owner). Approach proposed, not decided; nothing
   measured yet.*
